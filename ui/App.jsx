@@ -161,8 +161,57 @@ function LegalDialog({close}) {
           <li><strong>按现状提供与合法使用</strong>：本应用按「现状」提供服务。请勿在公共设备长期留存登录状态，亦不得将本应用用于干扰校园网络正常运行或侵害他人合法权益的用途。</li>
         </ul>
       </div>
+      <div className="legal-section">
+        <h3>五、开源协议（GNU GPL-3.0）</h3>
+        <p>本软件基于 <strong>GNU General Public License v3.0 (GPL-3.0)</strong> 开源发布（Copyright © 2026 violet27chen），无广告、无商业追踪。任何修改或衍生版本对外分发时必须同样以 GPL-3.0 协议开放源代码并保留原始版权与协议声明。</p>
+      </div>
     </div>
     <footer><button type="button" className="btn-primary" onClick={close}>已阅读并同意</button></footer>
+  </Dialog>;
+}
+
+const REPO_URL = "https://github.com/violet27chen/gz-class/";
+const LICENSE_URL = "https://github.com/violet27chen/gz-class/blob/main/LICENSE";
+
+function AboutDialog({api,close,openLegal,onNotify}) {
+  const [copied,setCopied]=useState(false);
+  async function handleCopyRepo() {
+    const ok=await copyText("https://github.com/violet27chen/gz-class", api);
+    if(ok) {
+      setCopied(true);
+      onNotify?.("ok","已复制开源仓库地址。");
+      setTimeout(()=>setCopied(false),2200);
+    }
+  }
+  return <Dialog title="关于与开源协议" close={close} className="legal-dialog about-dialog">
+    <div className="legal-content">
+      <div className="legal-badge"><Icon name="shield" size={15}/>GNU GPL-3.0 开源软件 · 无广告 · 免费使用</div>
+      <div className="legal-section">
+        <h3>广职课表（广西职业技术大学专用）</h3>
+        <p>纯净跨平台校园课表工具，连接校园网即可直接导入与自动更新，离校离线秒看。Copyright © 2026 violet27chen。</p>
+      </div>
+      <div className="legal-section">
+        <h3>开源许可：GNU General Public License v3.0</h3>
+        <ul>
+          <li><strong>自由使用与修改</strong>：你可以免费使用、学习、修改与分享本项目源代码。</li>
+          <li><strong>衍生作品须同协议开源</strong>：任何基于本项目的修改或再打包版本，在对外分发时必须同样采用 GPL-3.0 协议开放源代码，并保留原始版权声明与协议说明。</li>
+          <li><strong>无担保声明</strong>：本软件按「现状」提供（WITHOUT ANY WARRANTY），不附带任何明示或默示担保。</li>
+        </ul>
+      </div>
+      <div className="about-repo-row">
+        <code className="about-repo-url">https://github.com/violet27chen/gz-class</code>
+        <button type="button" className="btn-ghost" onClick={handleCopyRepo}>
+          <Icon name={copied?"check":"copy"} size={14}/>{copied?"已复制":"复制地址"}
+        </button>
+      </div>
+    </div>
+    <footer>
+      <button type="button" className="btn-ghost" onClick={()=>api.openUpdateUrl?.(LICENSE_URL)}>GPL-3.0 全文</button>
+      <button type="button" className="btn-primary" onClick={()=>api.openUpdateUrl?.(REPO_URL)}>打开开源仓库</button>
+    </footer>
+    <div className="alt-action">
+      <button type="button" className="link-btn" onClick={openLegal}>查看隐私政策与免责声明</button>
+    </div>
   </Dialog>;
 }
 
@@ -1008,7 +1057,7 @@ function App(){
   const [noteDraft,setNoteDraft]=useState("");
   const [floorEditOpen,setFloorEditOpen]=useState(false);
   const [floorDraft,setFloorDraft]=useState("");
-  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[moreOpen,setMoreOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
+  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[moreOpen,setMoreOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[aboutOpen,setAboutOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
   const permCheckedRef=useRef(false);
   const lastUpdateNonceRef=useRef(0);
   const moreRef=useRef(null);
@@ -1475,6 +1524,10 @@ function App(){
                   {model.update?.checking?<Spinner size={15}/>:<Icon name="sync" size={15}/>}
                   <span>{model.update?.checking?"正在检查更新…":"检查软件更新"}</span>
                 </button>
+                <button type="button" role="menuitem" onClick={()=>{setMoreOpen(false);setAboutOpen(true);}}>
+                  <Icon name="shield" size={15}/>
+                  <span>关于与开源协议</span>
+                </button>
                 {lessons.length>0 && <div className="more-sep"/>}
                 {lessons.length>0 && <button type="button" role="menuitem" className="danger" onClick={()=>{setMoreOpen(false);askClearTimetable();}}>
                   <Icon name="trash" size={15}/>
@@ -1573,6 +1626,7 @@ function App(){
     {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
     {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
+    {aboutOpen&&<AboutDialog api={api} close={()=>setAboutOpen(false)} openLegal={()=>{setAboutOpen(false);setLegalOpen(true);}} onNotify={notifyUi}/>}
     {confirmAction&&<ConfirmDialog title={confirmAction.title} message={confirmAction.message} confirmText={confirmAction.confirmText} onConfirm={confirmAction.run} close={()=>setConfirmAction(null)}/>}
     {detail&&(()=>{const ri=roomInfoFor(detail); return <Dialog title={(detail.IsExam?"[考试] ":"")+detail.Name} close={()=>setDetail(null)} className="detail-dialog">
       <dl>

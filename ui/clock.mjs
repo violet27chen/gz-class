@@ -314,6 +314,14 @@ function guessBuildingShort(room, explicitBuilding) {
 
 // 广西职大已实地核验的特殊阶梯教室楼层对照表（绝不瞎猜未核验的 x-yT 楼层）
 const KNOWN_SPECIAL_FLOORS={
+  "2-1T": { building: "第二教学楼", floor: "3楼", badge: "3楼阶梯", roomType: "阶梯教室" },
+  "二教1T": { building: "第二教学楼", floor: "3楼", badge: "3楼阶梯", roomType: "阶梯教室" },
+  "2教1T": { building: "第二教学楼", floor: "3楼", badge: "3楼阶梯", roomType: "阶梯教室" },
+  "第二教学楼1T": { building: "第二教学楼", floor: "3楼", badge: "3楼阶梯", roomType: "阶梯教室" },
+  "2-2T": { building: "第二教学楼", floor: "4楼", badge: "4楼阶梯", roomType: "阶梯教室" },
+  "二教2T": { building: "第二教学楼", floor: "4楼", badge: "4楼阶梯", roomType: "阶梯教室" },
+  "2教2T": { building: "第二教学楼", floor: "4楼", badge: "4楼阶梯", roomType: "阶梯教室" },
+  "第二教学楼2T": { building: "第二教学楼", floor: "4楼", badge: "4楼阶梯", roomType: "阶梯教室" },
   "2-3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" },
   "二教3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" },
   "2教3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" },

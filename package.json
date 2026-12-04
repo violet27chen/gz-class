@@ -2,7 +2,8 @@
   "name": "guangzhi-schedule",
   "version": "0.0.1",
   "description": "广职课表桌面端（React + Electron）",
-  "author": "Guangzhi Schedule",
+  "author": "violet27chen",
+  "license": "GPL-3.0-only",
   "private": true,
   "main": "electron/main.cjs",
   "scripts": {
@@ -39,6 +40,7 @@
       "assets/icon.ico",
       "assets/icon.png",
       "ui/bundle.html",
+      "LICENSE",
       "package.json"
     ],
     "win": {
