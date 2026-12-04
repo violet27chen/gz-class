@@ -230,6 +230,10 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         return (start != null && !start.isEmpty()) ? (start + "课") : "即将上课";
     }
 
+    static void sendChangeAlert(Context ctx, String title, String body) {
+        showNotification(ctx, 2046, title, body);
+    }
+
     static void sendTest(Context ctx, JSONObject snapshot, boolean liveIslandEnabled) {
         long now = System.currentTimeMillis();
         List<Upcoming> list = findUpcomingList(snapshot, now, null, 1);
@@ -426,6 +430,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         } catch (Exception ignored) { }
 
         try {
+            ScheduleWidgetProvider.refreshAll(ctx);
             SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
             boolean enabled = prefs.getBoolean("enabled", true);
             boolean liveIsland = prefs.getBoolean("live_island", true);

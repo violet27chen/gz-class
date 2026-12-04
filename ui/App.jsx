@@ -3,9 +3,14 @@ import {createRoot} from "react-dom/client";
 import {academicCalendar,buildColorMap,campusTime,courseToneIndex,findNextLesson,formatCountdown,lessonColorKey,lessonEndTime,lessonStartTime,lessonsForView,level,occurs,periods,weekDates,weekday,weekNumber} from "./clock.mjs";
 import {timetable} from "./timetable.mjs";
 import {CampusMapDialog,prefetchAmapSdk} from "./campusMap.jsx";
+import {buildIcsCalendar} from "./icsExport.mjs";
 
 const days=["周一","周二","周三","周四","周五","周六","周日"];
+const fullDays=["星期一","星期二","星期三","星期四","星期五","星期六","星期日"];
 const CACHE_KEY="gz_schedule_offline_cache_v1";
+const THEME_KEY="gz_theme_v1";
+const CUSTOM_LESSONS_KEY="gz_custom_lessons_v1";
+const COURSE_NOTES_KEY="gz_course_notes_v1";
 
 function safeApi() {
   const raw=window.gzSchedule;
@@ -77,7 +82,11 @@ function Icon({name,size=17}) {
     chevron:<path d="m8 10 4 4 4-4"/>,
     logout:<><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></>,
     trash:<><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></>,
-    map:<><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></>
+    map:<><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></>,
+    plus:<><path d="M12 5v14M5 12h14"/></>,
+    download:<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>,
+    note:<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></>,
+    monitor:<><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></>
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -267,6 +276,7 @@ function ShareDialog({model,api,initialTab="publish",close,openLegal}) {
               <input type="text" readOnly value={share.publishUrl} onFocus={e=>e.target.select()}/>
               <button type="button" className="btn-primary" onClick={handleCopy}><Icon name="copy" size={14}/>{copied?"已复制":"复制"}</button>
             </div>
+            <p className="hint" style={{fontSize:"12px",margin:"2px 0 0"}}>同学用浏览器或微信直接打开此链接即可<strong>免装 App 网页直看课表</strong>，也可在软件内粘贴导入同步。</p>
             <footer className="share-actions">
               <button type="button" className="btn-danger" disabled={share.busy} onClick={()=>api.stopShare()}>停止共享</button>
               <button type="button" className="btn-ghost" disabled={share.busy} onClick={()=>api.startShare({hideName})}>{share.busy?"推送中…":"立即更新"}</button>
@@ -362,13 +372,14 @@ function PermissionGuideDialog({model,api,onSkip}) {
   </Dialog>;
 }
 
-function ReminderDialog({model,api,close}) {
-  const n=model.notify||{enabled:true,liveIsland:true,calendarSync:false,closeToTray:true,platform:"desktop"};
+function ReminderDialog({model,api,close,onExportIcs}) {
+  const n=model.notify||{enabled:true,liveIsland:true,calendarSync:false,closeToTray:true,autoStart:false,platform:"desktop"};
   const isAndroid=n.platform==="android";
   const update=(patch)=>api.updateNotify({
     enabled:n.enabled!==false,
     liveIsland:n.liveIsland!==false,
     closeToTray:n.closeToTray!==false,
+    autoStart:Boolean(n.autoStart),
     ...patch
   });
   return <Dialog title="上课提醒与灵动岛" close={close} className="notify-dialog">
@@ -395,17 +406,93 @@ function ReminderDialog({model,api,close}) {
           </div>
         </div>
         <AndroidPermissionChecklist n={n} api={api} showNextAlarm={true}/>
-      </> : (
+      </> : <>
         <label className="check-row">
           <input type="checkbox" checked={n.closeToTray!==false} onChange={e=>update({closeToTray:e.target.checked})}/>
           <span>关闭窗口时最小化至托盘</span>
         </label>
-      )}
+        <label className="check-row">
+          <input type="checkbox" checked={Boolean(n.autoStart)} onChange={e=>update({autoStart:e.target.checked})}/>
+          <span>Windows 开机静默自启进托盘（自动守护课前提醒）</span>
+        </label>
+      </>}
+      <div className="notify-card">
+        <strong>标准日历文件导出（iPhone / macOS / Windows 通用）</strong>
+        <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
+          <button type="button" className="diag-btn" onClick={onExportIcs}><Icon name="download" size={13}/>一键导出 .ics 日历</button>
+        </div>
+      </div>
       <footer>
         <button type="button" className="btn-ghost" onClick={()=>api.testNotify()}><Icon name="bell" size={14}/>{isAndroid?"测试灵动岛与通知":"测试通知"}</button>
         <button type="button" className="btn-primary" onClick={close}>完成</button>
       </footer>
     </div>
+  </Dialog>;
+}
+
+function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
+  const [isExam,setIsExam]=useState(false);
+  const [name,setName]=useState("");
+  const [dayIdx,setDayIdx]=useState(defaultDay>=0&&defaultDay<7?defaultDay:0);
+  const [period,setPeriod]=useState("1-2节");
+  const [weeks,setWeeks]=useState(defaultWeek>0?`${defaultWeek}周`:"1-16周");
+  const [room,setRoom]=useState("");
+  const [teacher,setTeacher]=useState("");
+  const [note,setNote]=useState("");
+  const [err,setErr]=useState("");
+
+  function submit(e) {
+    e.preventDefault();
+    const n=name.trim();
+    if(!n) { setErr("请输入课程或考试名称"); return; }
+    const w=weeks.trim() || (defaultWeek>0?`${defaultWeek}周`:"1-16周");
+    onAdd({
+      id:"c_"+Date.now()+"_"+Math.random().toString(36).slice(2,6),
+      Name:n,
+      Day:fullDays[dayIdx]||"星期一",
+      Period:period.trim()||"1-2节",
+      Weeks:w,
+      Room:room.trim(),
+      Teacher:teacher.trim(),
+      Note:note.trim(),
+      IsCustom:true,
+      IsExam:isExam
+    });
+    close();
+  }
+
+  return <Dialog title="添加自定义课程 / 考试日程" close={close} className="custom-dialog">
+    <form className="custom-form" onSubmit={submit}>
+      <div className="custom-kind-row" role="group" aria-label="类型">
+        <button type="button" className={!isExam?"active":""} onClick={()=>{setIsExam(false);if(weeks===`${defaultWeek}周`)setWeeks("1-16周");}}>自定义课程</button>
+        <button type="button" className={isExam?"active exam":""} onClick={()=>{setIsExam(true);if(defaultWeek>0)setWeeks(`${defaultWeek}周`);}}>考试日程</button>
+      </div>
+      <label className="field"><span>{isExam?"考试科目":"课程 / 活动名称"}</span><input autoFocus value={name} onChange={e=>{setName(e.target.value);setErr("");}} placeholder={isExam?"例如：高等数学期末考":"例如：选修课 / 社团例会"}/></label>
+      <div className="custom-grid-2">
+        <label className="field"><span>星期</span>
+          <select value={dayIdx} onChange={e=>setDayIdx(Number(e.target.value))}>
+            {days.map((d,i)=><option key={d} value={i}>{d}</option>)}
+          </select>
+        </label>
+        <label className="field"><span>节次</span>
+          <select value={period} onChange={e=>setPeriod(e.target.value)}>
+            {["1-2节","3-4节","6-7节","8-9节","10-11节","12-13节","1-4节","6-9节"].map(p=><option key={p} value={p}>{p}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="custom-grid-2">
+        <label className="field"><span>周次</span><input value={weeks} onChange={e=>setWeeks(e.target.value)} placeholder="如 16周 或 1-16周"/></label>
+        <label className="field"><span>教室 / 考场</span><input value={room} onChange={e=>setRoom(e.target.value)} placeholder="如 第一教学楼 305"/></label>
+      </div>
+      <label className="field"><span>教师 / 监考（选填）</span><input value={teacher} onChange={e=>setTeacher(e.target.value)} placeholder="选填"/></label>
+      <label className="field"><span>备注（选填）</span><input value={note} onChange={e=>setNote(e.target.value)} placeholder="例如：闭卷考试、带计算器与学生证"/></label>
+      {err && <p className="err-msg">{err}</p>}
+      <p className="hint" style={{fontSize:"12px",marginTop:"-2px"}}>自定义日程与备注仅保存在本机，教务系统自动同步时不会被覆盖。</p>
+      <footer>
+        <button type="button" className="btn-ghost" onClick={close}>取消</button>
+        <button type="submit" className="btn-primary">{isExam?"保存考试日程":"添加课程"}</button>
+      </footer>
+    </form>
   </Dialog>;
 }
 
@@ -488,13 +575,15 @@ function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor,onOpen
   </div>;
 }
 
-function Card({lesson,tone,colorIdx,onOpen,style,range,nextMeta,tall}) {
+function Card({lesson,tone,colorIdx,onOpen,style,range,nextMeta,tall,noteText}) {
   const palette=(tone==="weekly" || tone==="quiet") ? " p-"+colorIdx : "";
-  return <button className={"course "+tone+palette+(tall?" tall":"")} data-tone={tone} style={style} onClick={()=>onOpen(lesson)}>
+  return <button className={"course "+tone+palette+(tall?" tall":"")+(lesson.IsExam?" is-exam":"")} data-tone={tone} style={style} onClick={()=>onOpen(lesson)}>
     <span className="card-top">
       {tone==="live"&&<><i/>正在上课 · </>}
       {tone==="next"&&<><i/>下节课{nextMeta?" · "+nextMeta:""}</>}
+      {lesson.IsExam&&<span className="exam-pill">考试</span>}
       {tone!=="next"&&(range||lesson.Period||lesson.Day||"时间待定")}
+      {noteText&&<span className="note-dot" title={"备注："+noteText}>注</span>}
     </span>
     <strong>{lesson.Name}</strong>
     <span className="room"><Icon name="pin" size={12}/><span>{lesson.Room||"地点待定"}</span></span>
@@ -692,7 +781,7 @@ function MobileWeekView({filtered,columns,rows,breaks,now,dates,activeViewWeek,w
   </div>;
 }
 
-function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,breaks=[],calendar,viewArg,nextInfo,colorFor,onOpen}) {
+function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,breaks=[],calendar,viewArg,nextInfo,colorFor,onOpen,getNote}) {
   const isToday=dayIndex===now.day && (activeViewWeek===null || activeViewWeek===week);
   const lunchBrk=breaks.find(b=>b.kind==="lunch") || {start:"11:10",end:"14:00"};
   const dinnerBrk=breaks.find(b=>b.kind==="dinner") || {start:"17:10",end:"19:00"};
@@ -758,12 +847,15 @@ function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,
                 <div className="ac-badges">
                   {item.tone==="live"&&<span className="ac-tag live"><i/>正在上课</span>}
                   {item.tone==="next"&&<span className="ac-tag next"><i/>下节课 · {nextInfo?.dayLabel}</span>}
+                  {item.lesson.IsExam&&<span className="ac-tag exam">考试</span>}
+                  {getNote && getNote(item.lesson)&&<span className="ac-tag memo">备注</span>}
                 </div>
                 <strong>{item.lesson.Name}</strong>
                 <div className="ac-meta">
                   <span><Icon name="pin" size={13}/>{item.lesson.Room||"地点待定"}</span>
                   {item.lesson.Teacher&&<span><Icon name="teacher" size={13}/>{item.lesson.Teacher}</span>}
                 </div>
+                {getNote && getNote(item.lesson) && <div className="ac-note-line"><Icon name="note" size={12}/>{getNote(item.lesson)}</div>}
               </div>
             </button>;
           })}
@@ -773,13 +865,25 @@ function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,
   </div>;
 }
 
-function readOfflineSnapshot() {
+function readLocalJson(key,fallback) {
   try {
-    const raw=localStorage.getItem(CACHE_KEY);
-    if(!raw) return null;
+    const raw=localStorage.getItem(key);
+    if(!raw) return fallback;
     const obj=JSON.parse(raw);
-    return obj && Array.isArray(obj.Lessons) ? obj : null;
-  } catch { return null; }
+    return obj!==null && obj!==undefined ? obj : fallback;
+  } catch { return fallback; }
+}
+
+function readOfflineSnapshot() {
+  const obj=readLocalJson(CACHE_KEY,null);
+  return obj && Array.isArray(obj.Lessons) ? obj : null;
+}
+
+function readSavedTheme() {
+  try {
+    const t=localStorage.getItem(THEME_KEY);
+    return (t==="light" || t==="dark" || t==="auto") ? t : "auto";
+  } catch { return "auto"; }
 }
 
 function App(){
@@ -805,9 +909,87 @@ function App(){
   const [viewportW,setViewportW]=useState(()=>window.innerWidth);
   const [pickedMode,setPickedMode]=useState(null);
   const [selectedDay,setSelectedDay]=useState(()=>campusTime().day);
-  const [detail,setDetail]=useState(null),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
+  const [themeMode,setThemeMode]=useState(()=>readSavedTheme());
+  const [customLessons,setCustomLessons]=useState(()=>{const a=readLocalJson(CUSTOM_LESSONS_KEY,[]);return Array.isArray(a)?a:[];});
+  const [courseNotes,setCourseNotes]=useState(()=>{const o=readLocalJson(COURSE_NOTES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
+  const [noteDraft,setNoteDraft]=useState("");
+  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
   const permCheckedRef=useRef(false);
   const api=useMemo(()=>safeApi(),[]);
+
+  useEffect(()=>{
+    try { localStorage.setItem(THEME_KEY,themeMode); } catch {}
+    const mq=window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const apply=()=>{
+      const resolved=themeMode==="auto" ? (mq?.matches ? "dark" : "light") : themeMode;
+      document.documentElement.dataset.theme=resolved;
+      document.documentElement.style.colorScheme=resolved;
+    };
+    apply();
+    if(themeMode==="auto" && mq) {
+      if(mq.addEventListener) mq.addEventListener("change",apply);
+      else if(mq.addListener) mq.addListener(apply);
+      return ()=>{
+        if(mq.removeEventListener) mq.removeEventListener("change",apply);
+        else if(mq.removeListener) mq.removeListener(apply);
+      };
+    }
+  },[themeMode]);
+
+  const cycleTheme=()=>{
+    setThemeMode(m=>m==="auto"?"dark":m==="dark"?"light":"auto");
+  };
+
+  const getNote=(l)=>{
+    if(!l) return "";
+    const k=lessonColorKey(l);
+    return String(courseNotes[k] || l.Note || "").trim();
+  };
+
+  const saveNoteForLesson=(l,text)=>{
+    if(!l) return;
+    const k=lessonColorKey(l);
+    const val=String(text||"").trim();
+    setCourseNotes(prev=>{
+      const next={...prev};
+      if(val) next[k]=val;
+      else delete next[k];
+      try { localStorage.setItem(COURSE_NOTES_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+    if(l.IsCustom && l.id) {
+      setCustomLessons(prev=>{
+        const next=prev.map(x=>x.id===l.id?{...x,Note:val}:x);
+        try { localStorage.setItem(CUSTOM_LESSONS_KEY,JSON.stringify(next)); } catch {}
+        return next;
+      });
+    }
+    setUiToast({id:Date.now(),kind:"ok",message:val?"课程备注已保存。":"已清除该课程备注。"});
+  };
+
+  const addCustomLesson=(item)=>{
+    setCustomLessons(prev=>{
+      const next=[...prev,item];
+      try { localStorage.setItem(CUSTOM_LESSONS_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+    setUiToast({id:Date.now(),kind:"ok",message:`已添加${item.IsExam?"考试日程":"自定义课程"}「${item.Name}」。`});
+  };
+
+  const removeCustomLesson=(item)=>{
+    if(!item?.id) return;
+    setCustomLessons(prev=>{
+      const next=prev.filter(x=>x.id!==item.id);
+      try { localStorage.setItem(CUSTOM_LESSONS_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+    setDetail(null);
+    setUiToast({id:Date.now(),kind:"info",message:`已删除自定义日程「${item.Name}」。`});
+  };
+
+  useEffect(()=>{
+    setNoteDraft(detail ? getNote(detail) : "");
+  },[detail]);
 
   useEffect(()=>{
     const n=model.notify;
@@ -881,7 +1063,8 @@ function App(){
   const isPhone=viewportW<=640;
   const activeMode=pickedMode || (isPhone?"day":"week");
 
-  const snap=model.snapshot,lessons=snap?.Lessons||[];
+  const snap=model.snapshot;
+  const lessons=useMemo(()=>[...(snap?.Lessons||[]),...customLessons],[snap?.Lessons,customLessons]);
   const share=model.share||{mode:"account"};
   const isSharedMode=share.mode==="shared";
   const student=model.student||snap?.Student||null;
@@ -914,8 +1097,37 @@ function App(){
   const dates=useMemo(()=>weekDates(calendar.Monday,activeViewWeek),[calendar.Monday,activeViewWeek]);
   const nextMeta=nextInfo ? `${nextInfo.dayLabel} ${nextInfo.start}` : "";
 
-  const displayCard=(l,i,style,range,tall=false)=><Card key={i} lesson={l} style={style} range={range} nextMeta={nextMeta} tall={tall} colorIdx={colorFor(l)} tone={level(l,calendar,now,viewArg,nextInfo)} onOpen={setDetail}/>;
+  const displayCard=(l,i,style,range,tall=false)=><Card key={i} lesson={l} style={style} range={range} nextMeta={nextMeta} tall={tall} colorIdx={colorFor(l)} tone={level(l,calendar,now,viewArg,nextInfo)} noteText={getNote(l)} onOpen={setDetail}/>;
   const onSyncClick=()=>{if(model.login && !isSharedMode)setLoginOpen(true);else api.sync();};
+
+  const handleExportIcs=()=>{
+    if(!lessons.length) {
+      setUiToast({id:Date.now(),kind:"warn",message:"当前暂无课程可导出，请先同步课表或手动添加课程。"});
+      return;
+    }
+    const {filename,content,eventCount}=buildIcsCalendar(lessons,calendar,{term:snap?.Term||"2026-2027",noteLookup:getNote});
+    if(!eventCount || !content) {
+      setUiToast({id:Date.now(),kind:"warn",message:"未解析到带日期的有效课程，请先同步完整校历。"});
+      return;
+    }
+    if(api.saveIcsFile) {
+      api.saveIcsFile(filename,content);
+      return;
+    }
+    try {
+      const blob=new Blob([content],{type:"text/calendar;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");
+      a.href=url; a.download=filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(()=>URL.revokeObjectURL(url),1500);
+      setUiToast({id:Date.now(),kind:"ok",message:`已导出 ${eventCount} 节日程至 ${filename}（含课前 30 分钟提醒）`});
+    } catch {
+      setUiToast({id:Date.now(),kind:"error",message:"导出 .ics 文件失败，请稍后重试。"});
+    }
+  };
 
   const askClearTimetable=()=>setConfirmAction({
     title:"清空本地课表",
@@ -978,6 +1190,9 @@ function App(){
       </div>
       <div className="top-right">
         <span className="stamp" title="北京时间"><Icon name="clock" size={14}/><span className="stamp-date">{now.date.slice(5).replace("-",".")} {days[now.day]}</span><b>{now.time}</b></span>
+        <button id="theme-btn" className="chip-btn theme-chip" title={themeMode==="auto"?"主题：跟随系统（点此切深色）":themeMode==="dark"?"主题：深色模式（点此切浅色）":"主题：浅色模式（点此切跟随系统）"} onClick={cycleTheme}>
+          <Icon name={themeMode==="dark"?"moon":themeMode==="light"?"sun":"monitor"} size={14}/>
+        </button>
         <button id="map-btn" className="chip-btn" title="广西职业技术大学校园地图" onClick={()=>setMapState({room:""})}>
           <Icon name="map" size={14}/>
           <span className="btn-label hide-xs">地图</span>
@@ -1080,6 +1295,12 @@ function App(){
               <span><i className="next-dot"/>下节课</span>
               <span><i className="week-dot"/>课程</span>
             </div>
+            <button type="button" id="add-custom-btn" className="pill-toggle" title="手动添加自定义课程或考试日程" onClick={()=>setAddCustomOpen(true)}>
+              <Icon name="plus" size={13}/><span>加课/考试</span>
+            </button>
+            {lessons.length>0 && <button type="button" id="export-ics-btn" className="pill-toggle" title="一键导出标准 .ics 日历文件（含课前 30 分钟提醒）" onClick={handleExportIcs}>
+              <Icon name="download" size={13}/><span>导出.ics</span>
+            </button>}
             {lessons.length>0 && <button type="button" id="clear-timetable-btn" className="pill-toggle danger-pill" title="清空本地缓存的课表数据" onClick={askClearTimetable}>
               <Icon name="trash" size={13}/><span>清空课表</span>
             </button>}
@@ -1099,7 +1320,7 @@ function App(){
           <AllWeeksView lessons={lessons} calendar={calendar} currentWeek={week} now={now} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail}/>
         ) : activeMode==="day" ? (
           <div className="view-day active-view">
-            <DayAgenda filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail}/>
+            <DayAgenda filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} getNote={getNote}/>
           </div>
         ) : isPhone ? (
           <MobileWeekView filtered={filtered} columns={columns} rows={rows} breaks={breaks} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} onJumpDay={d=>{setSelectedDay(d);setPickedMode("day");}} onStepWeek={stepWeek}/>
@@ -1161,12 +1382,13 @@ function App(){
 
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable}/>}
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)}/>}
-    {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)}/>}
+    {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs}/>}
+    {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
     {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
     {confirmAction&&<ConfirmDialog title={confirmAction.title} message={confirmAction.message} confirmText={confirmAction.confirmText} onConfirm={confirmAction.run} close={()=>setConfirmAction(null)}/>}
-    {detail&&<Dialog title={detail.Name} close={()=>setDetail(null)} className="detail-dialog">
+    {detail&&<Dialog title={(detail.IsExam?"[考试] ":"")+detail.Name} close={()=>setDetail(null)} className="detail-dialog">
       <dl>
         {[
           ["上课时间",[detail.Day,detail.Period,lessonStartTime(detail,calendar)?`${lessonStartTime(detail,calendar)}–${lessonEndTime(detail,calendar)||""}`:""].filter(Boolean).join(" · ")],
@@ -1175,7 +1397,17 @@ function App(){
           ["任课教师",detail.Teacher]
         ].map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v||"待定"}</dd></React.Fragment>)}
       </dl>
-      {detail.Room && <footer><button type="button" className="btn-ghost" onClick={()=>{const r=detail.Room;setDetail(null);setMapState({room:r});}}><Icon name="map" size={14}/>在校园地图查看</button></footer>}
+      <div className="detail-note-box">
+        <label className="detail-note-label"><Icon name="note" size={13}/>个人备注（本地保存，教务同步不覆盖）</label>
+        <div className="detail-note-row">
+          <input type="text" value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="如：带实验报告、闭卷考、临时调课说明…"/>
+          <button type="button" className="btn-primary" onClick={()=>saveNoteForLesson(detail,noteDraft)}>保存备注</button>
+        </div>
+      </div>
+      <footer>
+        {detail.IsCustom && <button type="button" className="btn-danger" onClick={()=>removeCustomLesson(detail)}><Icon name="trash" size={14}/>删除日程</button>}
+        {detail.Room && <button type="button" className="btn-ghost" onClick={()=>{const r=detail.Room;setDetail(null);setMapState({room:r});}}><Icon name="map" size={14}/>在校园地图查看</button>}
+      </footer>
     </Dialog>}
   </div>;
 }

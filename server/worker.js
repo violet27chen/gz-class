@@ -108,7 +108,136 @@ async function computeContentHash(obj) {
   return (await sha256Hex(canonical)).slice(0, 24);
 }
 
-async function handleRead(code, request, env) {
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+}
+
+function renderShareWebPage(code, jsonText) {
+  let data = {};
+  try { data = JSON.parse(jsonText); } catch {}
+  const title = `${data.sharedBy || data.className || "同班同学"} 的广职课表`;
+  const term = data.term || "广西职业技术大学";
+  const safeJson = String(jsonText || "{}").replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const safeCode = escapeHtml(code);
+  const safeTitle = escapeHtml(title);
+  const safeTerm = escapeHtml(term);
+
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${safeTitle}</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--line:#e6ebf4;--ink:#0f172a;--ink2:#475569;--brand:#3b5bdb;--soft:#eef2ff}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--line:#233046;--ink:#f1f5f9;--ink2:#94a3b8;--brand:#6366f1;--soft:rgba(99,102,241,.22)}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:1020px;margin:0 auto;padding:14px 12px 32px}
+.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px;margin-bottom:12px}
+.brand{display:flex;align-items:center;gap:10px}.logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#fff;border:1.5px solid #cde0d6;color:#168048;font-size:20px;font-weight:800}
+.title b{display:block;font-size:15.5px}.title span{font-size:12px;color:var(--ink2)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:7px 12px;font-weight:600;font-size:13px;cursor:pointer}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.spot{background:#0f172a;color:#f8fafc;border:1.5px solid #facc15;border-radius:14px;padding:10px 14px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.spot .tag{background:#facc15;color:#0f172a;font-weight:800;font-size:11.5px;padding:2px 8px;border-radius:99px}
+.bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.wctl{display:flex;align-items:center;gap:6px}.wctl select{height:34px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px;font-weight:600}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:10px}
+.day-btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:7px 2px;font-weight:700;font-size:12.5px;cursor:pointer;text-align:center}
+.day-btn.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.day-btn small{display:block;font-size:10.5px;opacity:.75;font-weight:500}
+.cards{display:flex;flex-direction:column;gap:9px}
+.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:12px;padding:11px 14px;display:flex;gap:12px;align-items:center}
+.card .tm{min-width:64px;text-align:center;font-variant-numeric:tabular-nums}.card .tm b{display:block;font-size:14px}.card .tm span{font-size:11.5px;color:var(--ink2)}
+.card .bd{min-width:0;flex:1}.card .bd strong{display:block;font-size:14.5px;margin-bottom:3px}.card .bd p{margin:0;font-size:12.5px;color:var(--ink2)}
+.empty{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:34px 16px;text-align:center;color:var(--ink2)}
+.foot{margin-top:16px;text-align:center;font-size:12px;color:var(--ink2)}
+</style></head><body><div class="wrap">
+<div class="head">
+  <div class="brand"><div class="logo">广</div><div class="title"><b>${safeTitle}</b><span>${safeTerm} · 免装 App 网页直看</span></div></div>
+  <div class="acts">
+    <button class="btn" id="copyBtn">复制短码 ${safeCode}</button>
+    <button class="btn pri" id="icsBtn">导出 .ics 日历</button>
+  </div>
+</div>
+<div id="spot"></div>
+<div class="bar">
+  <div class="wctl">
+    <button class="btn" id="prevW">‹</button>
+    <select id="weekSel"></select>
+    <button class="btn" id="nextW">›</button>
+    <button class="btn" id="nowW">本周</button>
+  </div>
+  <span id="meta" style="font-size:12px;color:var(--ink2)"></span>
+</div>
+<div class="days" id="dayBar"></div>
+<div class="cards" id="list"></div>
+<div class="foot">由「广职课表」公网共享服务提供 · 仅展示脱敏课程安排 · 也可在 App 内粘贴短码 <b>${safeCode}</b> 订阅自动提醒</div>
+</div>
+<script id="gz-data" type="application/json">${safeJson}</script>
+<script>
+(function(){
+const data=JSON.parse(document.getElementById("gz-data").textContent||"{}");
+const lessons=Array.isArray(data.lessons)?data.lessons:[];
+const DEF={1:{Start:"08:00",End:"08:40"},2:{Start:"08:45",End:"09:25"},3:{Start:"09:45",End:"10:25"},4:{Start:"10:30",End:"11:10"},5:{Start:"11:20",End:"12:00"},6:{Start:"14:00",End:"14:40"},7:{Start:"14:45",End:"15:25"},8:{Start:"15:45",End:"16:25"},9:{Start:"16:30",End:"17:10"},10:{Start:"19:00",End:"19:40"},11:{Start:"19:45",End:"20:25"},12:{Start:"20:35",End:"21:15"},13:{Start:"21:20",End:"22:00"}};
+const bells=(data.clock&&data.clock.Bells&&Object.keys(data.clock.Bells).length)?data.clock.Bells:DEF;
+const monday=(data.clock&&data.clock.Monday)||"2026-08-31";
+const DAY_NAMES=["周一","周二","周三","周四","周五","周六","周日"];
+const COLORS=["#3b82f6","#ec4899","#f59e0b","#8b5cf6","#06b6d4","#d946ef","#ea580c","#ef4444"];
+function wd(s){const d=String(s||"").trim().replace(/^(星期|礼拜|周)/,"").replace("天","日");if(/^[1-7]$/.test(d))return +d-1;return "一二三四五六日".indexOf(d);}
+function ps(t){const out=[];const p=String(t||"").replace(/[（(]\\s*\\d{1,2}[:：].*$/,"");for(const x of p.replace(/第|节|\\s/g,"").split(/[,，、]/)){const m=x.match(/^(\\d+)(?:[-~～—–至](\\d+))?$/);if(!m)continue;for(let i=+m[1];i<=+(m[2]||m[1]);i++)out.push(i);}return out;}
+function occ(r,w){for(const part of String(r||"").replace(/\\s/g,"").split(/[,，、;；]/)){if(part==="每周"||part==="全周")return true;const m=part.match(/^第?(\\d+)(?:[-~～—–至](\\d+))?周?(?:[（(]?([单双])周?[）)]?)?$/);if(!m)continue;if(w>=+m[1]&&w<=+(m[2]||m[1])&&(!m[3]||(m[3]==="单")===(w%2===1)))return true;}return false;}
+function times(l){const a=ps(l.Period);let s=l.Starts||"",e=l.Ends||"";for(const k of a)if(bells[k]&&bells[k].Start){s=bells[k].Start;break;}for(let i=a.length-1;i>=0;i--)if(bells[a[i]]&&bells[a[i]].End){e=bells[a[i]].End;break;}return {s,e,p0:a[0]||99};}
+const nowD=new Date(Date.now()+8*3600000), todayIso=nowD.toISOString().slice(0,10), nowHm=nowD.toISOString().slice(11,16), todayDay=(nowD.getUTCDay()+6)%7;
+const curWeek=Math.max(1,Math.min(24,Math.floor((Date.parse(todayIso+"T00:00:00Z")-Date.parse(monday+"T00:00:00Z"))/86400000/7)+1));
+let selWeek=curWeek, selDay=todayDay;
+const sel=document.getElementById("weekSel");
+for(let w=1;w<=24;w++){const o=document.createElement("option");o.value=w;o.textContent=w===curWeek?("本周 · 第 "+w+" 周"):("第 "+w+" 周");sel.appendChild(o);}
+function render(){
+  sel.value=String(selWeek);
+  const wList=lessons.filter(l=>occ(l.Weeks,selWeek));
+  document.getElementById("meta").textContent="第 "+selWeek+" 周共 "+wList.length+" 节课";
+  const db=document.getElementById("dayBar"); db.innerHTML="";
+  for(let d=0;d<7;d++){
+    const cnt=wList.filter(l=>wd(l.Day)===d).length;
+    const b=document.createElement("button"); b.className="day-btn"+(d===selDay?" on":"");
+    b.innerHTML=DAY_NAMES[d]+"<small>"+(cnt?cnt+"节":"无")+"</small>";
+    b.onclick=()=>{selDay=d;render();}; db.appendChild(b);
+  }
+  const dList=wList.filter(l=>wd(l.Day)===selDay).map(l=>({l,t:times(l)})).sort((a,b)=>a.t.p0-b.t.p0);
+  const box=document.getElementById("list"); box.innerHTML="";
+  if(!dList.length){box.innerHTML='<div class="empty">'+DAY_NAMES[selDay]+'无课，好好休息一下～</div>';}
+  else dList.forEach((it,idx)=>{
+    const c=document.createElement("div"); c.className="card"; c.style.borderLeftColor=COLORS[idx%COLORS.length];
+    c.innerHTML='<div class="tm"><b>'+(it.t.s||"--:--")+'</b><span>'+(it.t.e||"")+'<br>'+(it.l.Period||"")+'</span></div>'
+      +'<div class="bd"><strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p>📍 '+(it.l.Room||"地点待定").replace(/</g,"&lt;")+(it.l.Teacher?" · 👤 "+it.l.Teacher.replace(/</g,"&lt;"):"")+' · '+(it.l.Weeks||"")+'</p></div>';
+    box.appendChild(c);
+  });
+  const nextToday=lessons.filter(l=>occ(l.Weeks,curWeek)&&wd(l.Day)===todayDay).map(l=>({l,t:times(l)})).filter(x=>x.t.s&&x.t.s>nowHm).sort((a,b)=>a.t.s.localeCompare(b.t.s))[0];
+  document.getElementById("spot").innerHTML=nextToday?('<div class="spot"><span class="tag">今日下节课</span><b>'+nextToday.t.s+' '+nextToday.l.Name.replace(/</g,"&lt;")+'</b><span>📍 '+(nextToday.l.Room||"地点待定").replace(/</g,"&lt;")+'</span></div>'):"";
+}
+sel.onchange=()=>{selWeek=+sel.value;render();};
+document.getElementById("prevW").onclick=()=>{if(selWeek>1){selWeek--;render();}};
+document.getElementById("nextW").onclick=()=>{if(selWeek<24){selWeek++;render();}};
+document.getElementById("nowW").onclick=()=>{selWeek=curWeek;selDay=todayDay;render();};
+document.getElementById("copyBtn").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText("${safeCode}");document.getElementById("copyBtn").textContent="已复制 ${safeCode}";};
+document.getElementById("icsBtn").onclick=()=>{
+  const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guangzhi Schedule//Web//ZH-CN","X-WR-TIMEZONE:Asia/Shanghai"];
+  for(let w=1;w<=20;w++)lessons.forEach((l,i)=>{
+    const d=wd(l.Day); if(d<0||!occ(l.Weeks,w))return; const t=times(l); if(!t.s||!t.e)return;
+    const iso=new Date(Date.parse(monday+"T00:00:00Z")+((w-1)*7+d)*86400000).toISOString().slice(0,10).replace(/-/g,"");
+    lines.push("BEGIN:VEVENT","UID:gz-"+iso+"-"+i+"-"+w+"@class.violet27chen.com","DTSTART;TZID=Asia/Shanghai:"+iso+"T"+t.s.replace(":","")+"00","DTEND;TZID=Asia/Shanghai:"+iso+"T"+t.e.replace(":","")+"00","SUMMARY:"+String(l.Name||"").replace(/[,;\\\\]/g,""),"LOCATION:"+String(l.Room||"").replace(/[,;\\\\]/g,""),"BEGIN:VALARM","ACTION:DISPLAY","TRIGGER:-PT30M","DESCRIPTION:即将上课","END:VALARM","END:VEVENT");
+  });
+  lines.push("END:VCALENDAR");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([lines.join("\\r\\n")],{type:"text/calendar;charset=utf-8"})); a.download="广职课表_${safeCode}.ics"; a.click();
+};
+render();
+})();
+</script></body></html>`;
+}
+
+async function handleRead(code, request, env, forceHtml = false) {
+  const url = new URL(request.url);
+  const accept = (request.headers.get("Accept") || "").toLowerCase();
+  const wantHtml = forceHtml || (url.searchParams.get("format") !== "json" && accept.includes("text/html") && !accept.includes("application/json"));
   const cache = getEdgeCache();
   const cacheKey = shareCacheRequest(code);
   const inm = request.headers.get("If-None-Match");
@@ -117,6 +246,13 @@ async function handleRead(code, request, env) {
     try {
       const cached = await cache.match(cacheKey);
       if (cached) {
+        if (wantHtml) {
+          const txt = await cached.text();
+          return new Response(renderShareWebPage(code, txt), {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60", "X-Cache": "HIT" }
+          });
+        }
         const cachedEtag = cached.headers.get("ETag") || "";
         if (cachedEtag && inm && inm === cachedEtag) {
           return new Response(null, { status: 304, headers: { ETag: cachedEtag, "Cache-Control": "no-store", ...CORS_HEADERS } });
@@ -135,6 +271,9 @@ async function handleRead(code, request, env) {
 
   const { value, metadata } = await env.SCHEDULES.getWithMetadata(code, "text");
   if (!value) {
+    if (wantHtml) {
+      return new Response("<!DOCTYPE html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>共享课表不存在</title><body style='font-family:sans-serif;text-align:center;padding:60px 20px;color:#334155'><h2>该共享课表不存在或已停止共享</h2><p>请向分享者索取最新的广职课表共享链接。</p></body></html>", { status: 404, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
     return json({ ok: false, error: "共享课表不存在或已停止共享" }, 404);
   }
   const etag = metadata && metadata.etag ? `"${metadata.etag}"` : "";
@@ -148,6 +287,13 @@ async function handleRead(code, request, env) {
       if (etag) cacheHeaders["ETag"] = etag;
       await cache.put(cacheKey, new Response(value, { status: 200, headers: cacheHeaders }));
     } catch {}
+  }
+
+  if (wantHtml) {
+    return new Response(renderShareWebPage(code, value), {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=60", "X-Cache": "MISS" }
+    });
   }
 
   if (etag && inm && inm === etag) {
@@ -361,21 +507,30 @@ export default {
         return json({ ok: false, error: "服务端未绑定 Cloudflare KV 命名空间 SCHEDULES" }, 500);
       }
 
-      // /api/share/:code -> GET / PUT / DELETE
+      // /api/share/:code -> GET / PUT / DELETE（始终返回 JSON）
       const apiMatch = pathname.match(/^\/api\/share\/([^/]+)\/?$/);
       if (apiMatch) {
         const code = apiMatch[1];
         if (!CODE_RE.test(code)) return json({ ok: false, error: "共享短码格式无效" }, 400);
-        if (method === "GET") return await handleRead(code, request, env);
+        if (method === "GET") {
+          const jsonReq = new Request(request.url, { method: "GET", headers: { Accept: "application/json", ...(request.headers.get("If-None-Match") ? { "If-None-Match": request.headers.get("If-None-Match") } : {}) } });
+          return await handleRead(code, jsonReq, env, false);
+        }
         if (method === "PUT") return await handlePut(code, request, env);
         if (method === "DELETE") return await handleDelete(code, request, env);
         return json({ ok: false, error: "不支持的请求方法" }, 405);
       }
 
-      // /:code -> GET（同班同学直接导入 https://class.violet27chen.com/xxxxxx）
+      // /view/:code -> 免装 App 网页直看课表
+      const viewMatch = pathname.match(/^\/view\/([^/]+)\/?$/);
+      if (method === "GET" && viewMatch && CODE_RE.test(viewMatch[1])) {
+        return await handleRead(viewMatch[1], request, env, true);
+      }
+
+      // /:code -> 浏览器打开返回网页直看，客户端/API 返回 JSON
       const shortMatch = pathname.match(/^\/([^/]+)\/?$/);
       if (method === "GET" && shortMatch && CODE_RE.test(shortMatch[1])) {
-        return await handleRead(shortMatch[1], request, env);
+        return await handleRead(shortMatch[1], request, env, false);
       }
 
       return json({ ok: false, error: "Not Found" }, 404);

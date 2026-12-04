@@ -37,7 +37,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final long POLL_MS = 30000L;
+    private static final long POLL_MS = 3600000L;
 
     private WebView webView;
     private SecureStore store;
@@ -154,6 +154,7 @@ public final class MainActivity extends Activity {
         String json = snap.toString();
         try { store.writeString("timetable.bin", json); } catch (Exception ignored) { }
         writePlainCache("timetable.cache.json", json);
+        ScheduleWidgetProvider.refreshAll(this);
         if (calendarSyncEnabled && CalendarSync.hasPermission(this)) {
             int h = snap.optJSONArray("Lessons") != null ? snap.optJSONArray("Lessons").toString().hashCode() : 0;
             if (h != lastCalendarHash) {
@@ -564,6 +565,132 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static String normTxt(String s) {
+        return s == null ? "" : s.trim().replaceAll("\\s+", " ");
+    }
+
+    private static String lessonExactSig(JSONObject l) {
+        return normTxt(l.optString("Name")) + "|" + normTxt(l.optString("Day")) + "|"
+                + normTxt(l.optString("Period")) + "|" + normTxt(l.optString("Weeks")) + "|"
+                + normTxt(l.optString("Room")) + "|" + normTxt(l.optString("Teacher"));
+    }
+
+    private static String lessonSlotSig(JSONObject l) {
+        return normTxt(l.optString("Name")) + "|" + normTxt(l.optString("Day")) + "|"
+                + normTxt(l.optString("Period")) + "|" + normTxt(l.optString("Weeks"));
+    }
+
+    private void notifyIfTimetableChanged(JSONObject prevSnap, JSONObject nextSnap) {
+        if (prevSnap == null || nextSnap == null) return;
+        String pt = normTxt(prevSnap.optString("Term"));
+        String nt = normTxt(nextSnap.optString("Term"));
+        if (!pt.isEmpty() && !nt.isEmpty() && !pt.equals(nt)) return;
+        org.json.JSONArray prevArr = prevSnap.optJSONArray("Lessons");
+        org.json.JSONArray nextArr = nextSnap.optJSONArray("Lessons");
+        if (prevArr == null || nextArr == null || prevArr.length() == 0 || nextArr.length() == 0) return;
+
+        java.util.HashMap<String, Integer> prevCounts = new java.util.HashMap<>();
+        java.util.HashMap<String, Integer> nextCounts = new java.util.HashMap<>();
+        for (int i = 0; i < prevArr.length(); i++) {
+            JSONObject l = prevArr.optJSONObject(i);
+            if (l == null) continue;
+            String sig = lessonExactSig(l);
+            prevCounts.put(sig, prevCounts.containsKey(sig) ? prevCounts.get(sig) + 1 : 1);
+        }
+        for (int i = 0; i < nextArr.length(); i++) {
+            JSONObject l = nextArr.optJSONObject(i);
+            if (l == null) continue;
+            String sig = lessonExactSig(l);
+            nextCounts.put(sig, nextCounts.containsKey(sig) ? nextCounts.get(sig) + 1 : 1);
+        }
+
+        java.util.ArrayList<JSONObject> added = new java.util.ArrayList<>();
+        java.util.ArrayList<JSONObject> removed = new java.util.ArrayList<>();
+        for (int i = 0; i < nextArr.length(); i++) {
+            JSONObject l = nextArr.optJSONObject(i);
+            if (l == null) continue;
+            String sig = lessonExactSig(l);
+            int c = prevCounts.containsKey(sig) ? prevCounts.get(sig) : 0;
+            if (c > 0) prevCounts.put(sig, c - 1);
+            else added.add(l);
+        }
+        for (int i = 0; i < prevArr.length(); i++) {
+            JSONObject l = prevArr.optJSONObject(i);
+            if (l == null) continue;
+            String sig = lessonExactSig(l);
+            int c = nextCounts.containsKey(sig) ? nextCounts.get(sig) : 0;
+            if (c > 0) nextCounts.put(sig, c - 1);
+            else removed.add(l);
+        }
+        if (added.isEmpty() && removed.isEmpty()) return;
+
+        java.util.ArrayList<String> lines = new java.util.ArrayList<>();
+        boolean[] usedA = new boolean[added.size()];
+        boolean[] usedR = new boolean[removed.size()];
+
+        for (int ai = 0; ai < added.size(); ai++) {
+            JSONObject a = added.get(ai);
+            String slotA = lessonSlotSig(a);
+            for (int ri = 0; ri < removed.size(); ri++) {
+                if (usedR[ri]) continue;
+                JSONObject r = removed.get(ri);
+                if (slotA.equals(lessonSlotSig(r))) {
+                    usedA[ai] = true;
+                    usedR[ri] = true;
+                    String oldR = normTxt(r.optString("Room")); if (oldR.isEmpty()) oldR = "待定";
+                    String newR = normTxt(a.optString("Room")); if (newR.isEmpty()) newR = "待定";
+                    String when = (normTxt(a.optString("Day")) + " " + normTxt(a.optString("Period"))).trim();
+                    if (!oldR.equals(newR)) {
+                        lines.add("换教室：《" + normTxt(a.optString("Name")) + "》（" + when + "）" + oldR + " → " + newR);
+                    } else {
+                        lines.add("信息更新：《" + normTxt(a.optString("Name")) + "》（" + when + "）教师变更");
+                    }
+                    break;
+                }
+            }
+        }
+        for (int ai = 0; ai < added.size(); ai++) {
+            if (usedA[ai]) continue;
+            JSONObject a = added.get(ai);
+            String nameA = normTxt(a.optString("Name"));
+            for (int ri = 0; ri < removed.size(); ri++) {
+                if (usedR[ri]) continue;
+                JSONObject r = removed.get(ri);
+                if (nameA.equals(normTxt(r.optString("Name")))) {
+                    usedA[ai] = true;
+                    usedR[ri] = true;
+                    String oldD = (normTxt(r.optString("Day")) + " " + normTxt(r.optString("Period")) + " " + normTxt(r.optString("Room"))).trim();
+                    String newD = (normTxt(a.optString("Day")) + " " + normTxt(a.optString("Period")) + " " + normTxt(a.optString("Room"))).trim();
+                    lines.add("调课：《" + nameA + "》" + oldD + " → " + newD);
+                    break;
+                }
+            }
+        }
+        for (int ai = 0; ai < added.size(); ai++) {
+            if (usedA[ai]) continue;
+            JSONObject a = added.get(ai);
+            lines.add("新增课程：《" + normTxt(a.optString("Name")) + "》（" + normTxt(a.optString("Day")) + " " + normTxt(a.optString("Period")) + "）");
+        }
+        for (int ri = 0; ri < removed.size(); ri++) {
+            if (usedR[ri]) continue;
+            JSONObject r = removed.get(ri);
+            lines.add("取消/调整：《" + normTxt(r.optString("Name")) + "》（原 " + normTxt(r.optString("Day")) + " " + normTxt(r.optString("Period")) + "）");
+        }
+        if (lines.isEmpty()) return;
+
+        String title = "广职课表 · 检测到 " + lines.size() + " 处课表变动";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(3, lines.size()); i++) {
+            if (i > 0) sb.append("\n");
+            sb.append(lines.get(i));
+        }
+        if (lines.size() > 3) sb.append("\n…等共 ").append(lines.size()).append(" 项变动");
+        emitToast("warn", title + "：" + lines.get(0) + (lines.size() > 1 ? (" 等 " + lines.size() + " 处") : ""));
+        if (notifyEnabled) {
+            ClassReminderReceiver.sendChangeAlert(MainActivity.this, title, sb.toString());
+        }
+    }
+
     private void syncAsync() { syncAsync(false); }
 
     private void syncAsync(boolean isAuto) {
@@ -574,22 +701,24 @@ public final class MainActivity extends Activity {
             if (busy || authBusy) return;
             if (isAuto && autoSyncPaused) return;
             if ("shared".equals(shareMode) && !subscribeUrl.isEmpty()) {
-                if (isAuto && System.currentTimeMillis() - lastSharedAutoSyncMs < 5L * 60L * 1000L) return;
+                if (isAuto && System.currentTimeMillis() - lastSharedAutoSyncMs < 60L * 60L * 1000L) return;
                 busy = true;
                 status = "正在从公网共享链接拉取最新课表…";
                 publish();
                 try {
                     ShareClient.FetchResult res = ShareClient.fetch(subscribeUrl);
                     lastSharedAutoSyncMs = System.currentTimeMillis();
+                    JSONObject prevSnap = saved;
                     persistTimetable(res.snapshot);
                     saved = res.snapshot;
+                    notifyIfTimetableChanged(prevSnap, saved);
                     ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
                     subscribeUpdatedAt = res.updatedAt;
                     sharedBy = res.sharedBy;
                     shareClassName = res.className;
                     shareError = "";
                     persistShareConfig();
-                    status = "已从公网共享课表同步 · 每 5 分钟自动检查更新";
+                    status = "已从公网共享课表同步 · 每 1 小时自动检查更新";
                 } catch (Exception e) {
                     String msg = e.getMessage() == null ? "公网共享链接拉取失败" : e.getMessage();
                     shareError = msg;
@@ -613,8 +742,9 @@ public final class MainActivity extends Activity {
                 persistTimetable(next);
                 saved = next;
                 needsLogin = false;
+                notifyIfTimetableChanged(prev, saved);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
-                status = "已同步 · 每 30 秒自动检查调课";
+                status = "已同步 · 每 1 小时自动检查调课";
                 client.persistSession();
                 pushShareUpdateIfNeeded(next);
             } catch (SchoolClient.SignInRequiredException e) {
@@ -767,6 +897,7 @@ public final class MainActivity extends Activity {
             io.execute(() -> {
                 store.remove("timetable.bin");
                 removePlainCache("timetable.cache.json");
+                ScheduleWidgetProvider.refreshAll(MainActivity.this);
                 saved = null;
                 autoSyncPaused = true;
                 ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
@@ -800,6 +931,7 @@ public final class MainActivity extends Activity {
                 client.clearAuth();
                 store.remove("timetable.bin");
                 removePlainCache("timetable.cache.json");
+                ScheduleWidgetProvider.refreshAll(MainActivity.this);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
                 shareMode = "account";
                 publishEnabled = false;
@@ -920,7 +1052,7 @@ public final class MainActivity extends Activity {
                     persistShareConfig();
                     autoSyncPaused = false;
                     needsLogin = false;
-                    status = "已订阅公网共享课表 · 每 30 秒自动检查更新（无需校园网）";
+                    status = "已订阅公网共享课表 · 每 1 小时自动检查更新（无需校园网）";
                     emitToast("ok", "已成功订阅「" + res.sharedBy + "」的课表，后续将通过公网自动同步！");
                 } catch (Exception e) {
                     shareError = e.getMessage() == null ? "导入共享链接失败，请检查链接和公网连接。" : e.getMessage();
@@ -947,6 +1079,7 @@ public final class MainActivity extends Activity {
                     saved = null;
                     store.remove("timetable.bin");
                     removePlainCache("timetable.cache.json");
+                ScheduleWidgetProvider.refreshAll(MainActivity.this);
                     needsLogin = true;
                     credState = "none";
                     credMsg = "尚未登录教务账号";
@@ -1086,6 +1219,41 @@ public final class MainActivity extends Activity {
                         startActivity(fb);
                     } catch (Exception ignored) { }
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveIcsFile(String filename, String content) {
+            io.execute(() -> {
+                String name = (filename == null || filename.trim().isEmpty()) ? "广职课表.ics" : filename.trim();
+                if (!name.endsWith(".ics")) name = name + ".ics";
+                byte[] data = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
+                try {
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        android.content.ContentValues cv = new android.content.ContentValues();
+                        cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                        cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/calendar");
+                        cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                        Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                        if (uri == null) throw new IOException("无法创建下载文件");
+                        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                            if (os == null) throw new IOException("无法写入文件");
+                            os.write(data);
+                        }
+                    } else {
+                        File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+                        if (dir == null) dir = getFilesDir();
+                        if (!dir.exists()) dir.mkdirs();
+                        File out = new File(dir, name);
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            fos.write(data);
+                        }
+                    }
+                    emitToast("ok", "已导出日历文件至系统「下载」目录：" + name);
+                } catch (Exception e) {
+                    emitToast("error", "导出 .ics 失败：" + (e.getMessage() == null ? "存储不可用" : e.getMessage()));
+                }
+                publish();
             });
         }
 

@@ -9,7 +9,7 @@ const crypto = require("node:crypto");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
-const { findDueReminders, findNextClassSummary } = require("./notifier.cjs");
+const { findDueReminders, findNextClassSummary, diffTimetables } = require("./notifier.cjs");
 
 function createFakeSafeStorage() {
   const key = crypto.randomBytes(32);
@@ -424,6 +424,14 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
   const cachedGet = await worker.fetch(new Request(pub.url, { headers: { "If-None-Match": etag } }), env);
   assert.equal(cachedGet.status, 304);
 
+  // 验证浏览器打开短链（Accept: text/html）返回免装 App 网页直看版，同时 /api/share/:code 仍返回 JSON
+  const htmlRes = await worker.fetch(new Request(pub.url, { headers: { Accept: "text/html,application/xhtml+xml" } }), env);
+  assert.equal(htmlRes.status, 200);
+  assert.match(htmlRes.headers.get("Content-Type") || "", /text\/html/);
+  const htmlText = await htmlRes.text();
+  assert.match(htmlText, /免装 App 网页直看/);
+  assert.match(htmlText, /导出 \.ics 日历/);
+
   // 4. 错误令牌尝试篡改或删除必须返回 403
   await assert.rejects(
     () => publishShared(code, buildSharedPayload(snap, { hideName: true }), { token: "wrong-token", transport: workerTransport }),
@@ -501,4 +509,44 @@ test("课前 30 分钟提醒引擎：仅在 (0, 30] 分钟窗口内触发一次�
   const friNight = findNextClassSummary(snapshot, Date.parse("2026-09-04T22:30:00+08:00"));
   assert.equal(friNight.label, "下周一");
   assert.equal(friNight.lesson.Name, "高等数学");
+});
+
+test("调课/换教室差异对比引擎与标准 .ics 日历导出", async () => {
+  const prev = {
+    Term: "2026-2027 · 第 1 学期",
+    Clock: { Monday: "2026-08-31", Bells: {} },
+    Lessons: [
+      { Day: "星期一", Period: "1-2节", Name: "高等数学", Room: "第一教学楼 101", Weeks: "1-16周", Teacher: "李老师" },
+      { Day: "星期三", Period: "3-4节", Name: "数据库原理", Room: "综合实训楼 304", Weeks: "1-16周", Teacher: "韦老师" }
+    ]
+  };
+  const same = JSON.parse(JSON.stringify(prev));
+  assert.equal(diffTimetables(prev, same).changed, false);
+
+  const next = {
+    Term: "2026-2027 · 第 1 学期",
+    Clock: { Monday: "2026-08-31", Bells: {} },
+    Lessons: [
+      { Day: "星期一", Period: "1-2节", Name: "高等数学", Room: "第二教学楼 208", Weeks: "1-16周", Teacher: "李老师" },
+      { Day: "星期四", Period: "6-7节", Name: "数据库原理", Room: "综合实训楼 501", Weeks: "1-16周", Teacher: "韦老师" },
+      { Day: "星期五", Period: "1-2节", Name: "期末考试", Room: "第一教学楼 305", Weeks: "16周", Teacher: "", IsExam: true, Note: "带学生证" }
+    ]
+  };
+  const diff = diffTimetables(prev, next);
+  assert.equal(diff.changed, true);
+  assert.equal(diff.count, 3);
+  assert.ok(diff.lines.some(l => l.includes("换教室") && l.includes("第二教学楼 208")));
+  assert.ok(diff.lines.some(l => l.includes("调课") && l.includes("数据库原理")));
+  assert.ok(diff.lines.some(l => l.includes("新增课程") && l.includes("期末考试")));
+
+  const { buildIcsCalendar } = await import("../ui/icsExport.mjs");
+  const { academicCalendar } = await import("../ui/clock.mjs");
+  const cal = academicCalendar(next.Term, next.Clock, null);
+  const ics = buildIcsCalendar(next.Lessons, cal, { term: next.Term });
+  assert.equal(ics.eventCount, 33); // 16 + 16 + 1
+  assert.match(ics.content, /BEGIN:VCALENDAR/);
+  assert.match(ics.content, /TZID:Asia\/Shanghai/);
+  assert.match(ics.content, /TRIGGER:-PT30M/);
+  assert.match(ics.content, /SUMMARY:\[考试\] 期末考试/);
+  assert.match(ics.content, /带学生证/);
 });

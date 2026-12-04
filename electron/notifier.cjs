@@ -165,4 +165,119 @@ function findNextClassSummary(snapshot, nowMs = Date.now()) {
   return null;
 }
 
-module.exports = { findDueReminders, findNextClassSummary, beijingNow };
+function normText(s) {
+  return String(s || "").trim().replace(/\s+/g, " ");
+}
+
+function lessonExactSig(l) {
+  return [normText(l?.Name), normText(l?.Day), normText(l?.Period), normText(l?.Weeks), normText(l?.Room), normText(l?.Teacher)].join("|");
+}
+
+function lessonSlotKey(l) {
+  return [normText(l?.Name), normText(l?.Day), normText(l?.Period), normText(l?.Weeks)].join("|");
+}
+
+function diffTimetables(prevSnap, nextSnap) {
+  if (!prevSnap || !nextSnap) return { changed: false, count: 0, lines: [], title: "", summary: "" };
+  const prevTerm = normText(prevSnap.Term);
+  const nextTerm = normText(nextSnap.Term);
+  if (prevTerm && nextTerm && prevTerm !== nextTerm) {
+    return { changed: false, count: 0, lines: [], title: "", summary: "" };
+  }
+  const prevList = Array.isArray(prevSnap.Lessons) ? prevSnap.Lessons : [];
+  const nextList = Array.isArray(nextSnap.Lessons) ? nextSnap.Lessons : [];
+  if (!prevList.length || !nextList.length) {
+    return { changed: false, count: 0, lines: [], title: "", summary: "" };
+  }
+
+  // Cancel out exact unchanged entries (multiset)
+  const prevCounts = new Map();
+  for (const l of prevList) {
+    const sig = lessonExactSig(l);
+    prevCounts.set(sig, (prevCounts.get(sig) || 0) + 1);
+  }
+  const addedPool = [];
+  for (const l of nextList) {
+    const sig = lessonExactSig(l);
+    const cnt = prevCounts.get(sig) || 0;
+    if (cnt > 0) prevCounts.set(sig, cnt - 1);
+    else addedPool.push(l);
+  }
+  const removedPool = [];
+  const prevExactUsed = new Map();
+  for (const l of nextList) {
+    const sig = lessonExactSig(l);
+    prevExactUsed.set(sig, (prevExactUsed.get(sig) || 0) + 1);
+  }
+  for (const l of prevList) {
+    const sig = lessonExactSig(l);
+    const cnt = prevExactUsed.get(sig) || 0;
+    if (cnt > 0) prevExactUsed.set(sig, cnt - 1);
+    else removedPool.push(l);
+  }
+
+  if (!addedPool.length && !removedPool.length) {
+    return { changed: false, count: 0, lines: [], title: "", summary: "" };
+  }
+
+  const lines = [];
+  const usedRemoved = new Set();
+  const usedAdded = new Set();
+
+  // 1. Match same course + slot (room or teacher changed)
+  for (let ai = 0; ai < addedPool.length; ai++) {
+    const a = addedPool[ai];
+    const slotA = lessonSlotKey(a);
+    const ri = removedPool.findIndex((r, idx) => !usedRemoved.has(idx) && lessonSlotKey(r) === slotA);
+    if (ri >= 0) {
+      usedAdded.add(ai);
+      usedRemoved.add(ri);
+      const r = removedPool[ri];
+      const oldRoom = normText(r.Room) || "待定";
+      const newRoom = normText(a.Room) || "待定";
+      const when = [normText(a.Day), normText(a.Period)].filter(Boolean).join(" ");
+      if (oldRoom !== newRoom) {
+        lines.push(`换教室：《${normText(a.Name)}》（${when}）${oldRoom} → ${newRoom}`);
+      } else {
+        lines.push(`信息更新：《${normText(a.Name)}》（${when}）任课教师 ${normText(r.Teacher) || "待定"} → ${normText(a.Teacher) || "待定"}`);
+      }
+    }
+  }
+
+  // 2. Match same course name (rescheduled time / period / weeks)
+  for (let ai = 0; ai < addedPool.length; ai++) {
+    if (usedAdded.has(ai)) continue;
+    const a = addedPool[ai];
+    const nameA = normText(a.Name);
+    const ri = removedPool.findIndex((r, idx) => !usedRemoved.has(idx) && normText(r.Name) === nameA);
+    if (ri >= 0) {
+      usedAdded.add(ai);
+      usedRemoved.add(ri);
+      const r = removedPool[ri];
+      const oldDesc = [normText(r.Day), normText(r.Period), normText(r.Room)].filter(Boolean).join(" ");
+      const newDesc = [normText(a.Day), normText(a.Period), normText(a.Room)].filter(Boolean).join(" ");
+      lines.push(`调课：《${nameA}》${oldDesc} → ${newDesc}`);
+    }
+  }
+
+  // 3. Remaining added / removed
+  for (let ai = 0; ai < addedPool.length; ai++) {
+    if (usedAdded.has(ai)) continue;
+    const a = addedPool[ai];
+    const desc = [normText(a.Day), normText(a.Period), normText(a.Room)].filter(Boolean).join(" ");
+    lines.push(`新增课程：《${normText(a.Name)}》（${desc}）`);
+  }
+  for (let ri = 0; ri < removedPool.length; ri++) {
+    if (usedRemoved.has(ri)) continue;
+    const r = removedPool[ri];
+    const desc = [normText(r.Day), normText(r.Period)].filter(Boolean).join(" ");
+    lines.push(`取消/调整：《${normText(r.Name)}》（原 ${desc}）`);
+  }
+
+  const count = lines.length;
+  const title = `广职课表 · 检测到 ${count} 处课表变动`;
+  const summary = lines.slice(0, 3).join("\n") + (count > 3 ? `\n…等共 ${count} 项变动` : "");
+  return { changed: count > 0, count, lines, title, summary };
+}
+
+module.exports = { findDueReminders, findNextClassSummary, beijingNow, diffTimetables };

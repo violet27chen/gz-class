@@ -1126,8 +1126,169 @@ dd { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); }
 }
 
 @media (max-width: 390px) {
-  .chip-btn { width: 29px; height: 30px; }
-  .chip-btn.user-chip { width: auto; max-width: 78px; padding: 0 6px 0 5px; }
-  .chip-btn.user-chip .btn-label { max-width: 48px; }
-  .top-sync { padding: 0 8px; height: 30px; font-size: 11.5px; }
+  .top-right { gap: 3px; }
+  .chip-btn { width: 27px; height: 29px; }
+  .chip-btn.user-chip { width: auto; max-width: 70px; padding: 0 5px 0 4px; }
+  .chip-btn.user-chip .btn-label { max-width: 38px; }
+  .top-sync { padding: 0 7px; height: 29px; font-size: 11px; }
+  .tools-right { flex-wrap: wrap; }
 }
+
+/* Custom Courses / Exams / Course Notes */
+.exam-pill {
+  display: inline-flex; align-items: center; padding: 0 5px; margin-right: 4px;
+  border-radius: 4px; background: #dc2626; color: #fff; font-size: 9.5px; font-weight: 800; line-height: 1.45;
+}
+.note-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-left: auto; padding: 0 4px; border-radius: 4px;
+  background: rgba(15, 23, 42, 0.12); color: inherit; font-size: 9px; font-weight: 700;
+}
+.ac-tag.exam { background: #dc2626; color: #fff; }
+.ac-tag.memo { background: rgba(59, 91, 219, 0.14); color: #2f4cc9; }
+.ac-note-line {
+  margin-top: 4px; display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11.5px; opacity: 0.85;
+}
+.custom-dialog { max-width: 440px; }
+.custom-form { display: flex; flex-direction: column; gap: 10px; }
+.custom-kind-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 3px; border-radius: 10px; background: var(--line-soft); }
+.custom-kind-row button { border: 0; border-radius: 8px; padding: 7px 10px; font-weight: 700; font-size: 13px; background: transparent; color: var(--ink-2); }
+.custom-kind-row button.active { background: var(--surface); color: var(--brand); box-shadow: 0 1px 4px rgba(15,23,42,0.08); }
+.custom-kind-row button.active.exam { color: #dc2626; }
+.custom-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.custom-form .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+.custom-form .field input, .custom-form .field select {
+  height: 36px; padding: 0 10px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+}
+.custom-form .err-msg { color: #dc2626; font-size: 12.5px; font-weight: 600; }
+.detail-note-box {
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.detail-note-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.detail-note-row { display: flex; gap: 8px; }
+.detail-note-row input {
+  flex: 1; min-width: 0; height: 36px; padding: 0 10px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px;
+}
+
+/* ==================== DARK MODE THEME ==================== */
+:root[data-theme="dark"] {
+  color: #e2e8f0;
+  background: #0b1120;
+  --bg: #0b1120;
+  --surface: #111827;
+  --line: #233046;
+  --line-soft: #1a2436;
+  --ink: #f1f5f9;
+  --ink-2: #cbd5e1;
+  --ink-3: #94a3b8;
+  --brand: #6366f1;
+  --brand-hover: #4f46e5;
+  --brand-soft: rgba(99, 102, 241, 0.2);
+  --brand-ring: rgba(99, 102, 241, 0.45);
+}
+:root[data-theme="dark"] html,
+:root[data-theme="dark"] body {
+  background: radial-gradient(circle at 12% 0%, #172038 0%, #0b1120 48%, #090e1a 100%);
+  color: #e2e8f0;
+}
+:root[data-theme="dark"] .top {
+  background: rgba(15, 23, 42, 0.86);
+  border-bottom-color: rgba(51, 65, 85, 0.72);
+}
+:root[data-theme="dark"] .brand-text strong,
+:root[data-theme="dark"] .stamp b { color: #f8fafc; }
+:root[data-theme="dark"] .guang-logo { background: #172033; border-color: #244a38; color: #34d399; }
+:root[data-theme="dark"] .stamp { background: #1e293b; color: #cbd5e1; }
+:root[data-theme="dark"] .chip-btn { background: #162032; border-color: #26354d; color: #e2e8f0; }
+:root[data-theme="dark"] .chip-btn:hover { background: #1e2c44; border-color: #3b4f6e; }
+:root[data-theme="dark"] .chip-btn.user-chip { background: rgba(99, 102, 241, 0.22); border-color: rgba(129, 140, 248, 0.45); color: #e0e7ff; }
+:root[data-theme="dark"] .chip-btn.share-active { background: rgba(14, 116, 144, 0.28); border-color: rgba(34, 211, 238, 0.45); color: #67e8f9; }
+:root[data-theme="dark"] .chip-btn.notify-on { background: rgba(234, 88, 12, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fdba74; }
+:root[data-theme="dark"] .chip-btn.danger-chip { background: rgba(220, 38, 38, 0.16); border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
+:root[data-theme="dark"] .health-pill { background: #141d2e; border-color: #243248; color: #cbd5e1; }
+:root[data-theme="dark"] .health-pill.net-ok { background: rgba(16, 185, 129, 0.14); border-color: rgba(52, 211, 153, 0.32); color: #6ee7b7; }
+:root[data-theme="dark"] .health-pill.cred-verified { background: rgba(59, 130, 246, 0.14); border-color: rgba(96, 165, 250, 0.32); color: #93c5fd; }
+:root[data-theme="dark"] .board,
+:root[data-theme="dark"] .tools,
+:root[data-theme="dark"] .corner,
+:root[data-theme="dark"] .day,
+:root[data-theme="dark"] .period,
+:root[data-theme="dark"] .mw-corner,
+:root[data-theme="dark"] .mw-day,
+:root[data-theme="dark"] .mw-period,
+:root[data-theme="dark"] .mw-sticky,
+:root[data-theme="dark"] .aw-group,
+:root[data-theme="dark"] .day-pill,
+:root[data-theme="dark"] dialog {
+  background: #111827;
+  border-color: #233046;
+  color: #e2e8f0;
+}
+:root[data-theme="dark"] .slot,
+:root[data-theme="dark"] .mw-slot { background: #0f172a; border-color: #1c2638; }
+:root[data-theme="dark"] .slot.today-col,
+:root[data-theme="dark"] .mw-slot.today-col { background: rgba(99, 102, 241, 0.08); }
+:root[data-theme="dark"] .day.today,
+:root[data-theme="dark"] .mw-day.today { background: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+:root[data-theme="dark"] .nav-step,
+:root[data-theme="dark"] .pill-toggle,
+:root[data-theme="dark"] .mweek-toggle,
+:root[data-theme="dark"] .mw-jp,
+:root[data-theme="dark"] .diag-btn,
+:root[data-theme="dark"] .btn-ghost,
+:root[data-theme="dark"] .icon-close,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] textarea {
+  background: #172033;
+  border-color: #2a3952;
+  color: #e2e8f0;
+}
+:root[data-theme="dark"] .pill-toggle.active,
+:root[data-theme="dark"] .mweek-toggle.active,
+:root[data-theme="dark"] .mode-switch button.active {
+  background: #273452;
+  color: #c7d2fe;
+}
+:root[data-theme="dark"] .mode-switch,
+:root[data-theme="dark"] .tab-bar { background: #0d1424; }
+:root[data-theme="dark"] .tab-bar button.active { background: #1e293b; color: #c7d2fe; }
+:root[data-theme="dark"] .rest-band,
+:root[data-theme="dark"] .mw-rest { background: #151e30; border-color: #233046; }
+:root[data-theme="dark"] .rest-pill { background: #1b263b; border-color: #2e3f5e; color: #cbd5e1; }
+:root[data-theme="dark"] .agenda-rest { background: #162033; border-color: #26354d; color: #cbd5e1; }
+:root[data-theme="dark"] .notify-card,
+:root[data-theme="dark"] .notify-status-list,
+:root[data-theme="dark"] .share-box,
+:root[data-theme="dark"] .legal-section { background: #151f33; border-color: #243248; }
+:root[data-theme="dark"] dialog::backdrop { background: rgba(2, 6, 23, 0.72); }
+
+/* Dark Mode 14-color readable jewel palettes */
+:root[data-theme="dark"] .p-0  { --c-bg: #172554; --c-bd: #3b82f6; --c-tx: #dbeafe; --c-ac: #60a5fa; background: #172554; border-color: #3b82f6; color: #dbeafe; }
+:root[data-theme="dark"] .p-1  { --c-bg: #4c1d3d; --c-bd: #ec4899; --c-tx: #fce7f3; --c-ac: #f472b6; background: #4c1d3d; border-color: #ec4899; color: #fce7f3; }
+:root[data-theme="dark"] .p-2  { --c-bg: #451a03; --c-bd: #f59e0b; --c-tx: #fef3c7; --c-ac: #fbbf24; background: #451a03; border-color: #f59e0b; color: #fef3c7; }
+:root[data-theme="dark"] .p-3  { --c-bg: #2e1065; --c-bd: #a855f7; --c-tx: #f3e8ff; --c-ac: #c084fc; background: #2e1065; border-color: #a855f7; color: #f3e8ff; }
+:root[data-theme="dark"] .p-4  { --c-bg: #083344; --c-bd: #06b6d4; --c-tx: #cffafe; --c-ac: #22d3ee; background: #083344; border-color: #06b6d4; color: #cffafe; }
+:root[data-theme="dark"] .p-5  { --c-bg: #4a044e; --c-bd: #d946ef; --c-tx: #fae8ff; --c-ac: #e879f9; background: #4a044e; border-color: #d946ef; color: #fae8ff; }
+:root[data-theme="dark"] .p-6  { --c-bg: #431407; --c-bd: #ea580c; --c-tx: #ffedd5; --c-ac: #fb923c; background: #431407; border-color: #ea580c; color: #ffedd5; }
+:root[data-theme="dark"] .p-7  { --c-bg: #4c0519; --c-bd: #f43f5e; --c-tx: #ffe4e6; --c-ac: #fb7185; background: #4c0519; border-color: #f43f5e; color: #ffe4e6; }
+:root[data-theme="dark"] .p-8  { --c-bg: #1e293b; --c-bd: #64748b; --c-tx: #f1f5f9; --c-ac: #94a3b8; background: #1e293b; border-color: #64748b; color: #f1f5f9; }
+:root[data-theme="dark"] .p-9  { --c-bg: #450a0a; --c-bd: #ef4444; --c-tx: #fee2e2; --c-ac: #f87171; background: #450a0a; border-color: #ef4444; color: #fee2e2; }
+:root[data-theme="dark"] .p-10 { --c-bg: #0c4a6e; --c-bd: #38bdf8; --c-tx: #e0f2fe; --c-ac: #7dd3fc; background: #0c4a6e; border-color: #38bdf8; color: #e0f2fe; }
+:root[data-theme="dark"] .p-11 { --c-bg: #1e1b4b; --c-bd: #818cf8; --c-tx: #e0e7ff; --c-ac: #a5b4fc; background: #1e1b4b; border-color: #818cf8; color: #e0e7ff; }
+:root[data-theme="dark"] .p-12 { --c-bg: #422006; --c-bd: #eab308; --c-tx: #fef9c3; --c-ac: #facc15; background: #422006; border-color: #eab308; color: #fef9c3; }
+:root[data-theme="dark"] .p-13 { --c-bg: #1f2937; --c-bd: #6b7280; --c-tx: #f3f4f6; --c-ac: #9ca3af; background: #1f2937; border-color: #6b7280; color: #f3f4f6; }
+:root[data-theme="dark"] .course.weekly strong,
+:root[data-theme="dark"] .agenda-card.weekly strong,
+:root[data-theme="dark"] .mw-tile.weekly strong,
+:root[data-theme="dark"] .aw-item strong { color: #f8fafc; }
+:root[data-theme="dark"] .course.weekly .room,
+:root[data-theme="dark"] .course.weekly .card-top,
+:root[data-theme="dark"] .agenda-card.weekly .ac-meta,
+:root[data-theme="dark"] .mw-tile.weekly .mw-room { color: rgba(241, 245, 249, 0.82); }
+:root[data-theme="dark"] .day-pill.active { background: #4f46e5; border-color: #6366f1; color: #fff; }
+:root[data-theme="dark"] .ac-tag.memo { background: rgba(129, 140, 248, 0.25); color: #c7d2fe; }

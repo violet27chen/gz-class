@@ -7,14 +7,15 @@ const { app, BrowserWindow, ipcMain, Menu, Notification, Tray, powerMonitor, saf
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
-const { findDueReminders, findNextClassSummary, beijingNow } = require("./notifier.cjs");
+const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables } = require("./notifier.cjs");
 
 app.setAppUserModelId("com.guangzhi.schedule");
 
 const testDir = process.env.GZSCHEDULE_TEST_DIR || "";
 const baseUrl = process.env.GZSCHEDULE_BASE_URL || "http://172.20.1.12";
-const pollMs = Math.max(500, Number(process.env.GZSCHEDULE_TEST_INTERVAL) || 30000);
+const pollMs = Math.max(500, Number(process.env.GZSCHEDULE_TEST_INTERVAL) || 3600000);
 const headlessTest = process.env.GZSCHEDULE_HEADLESS === "1";
+const startHidden = process.argv.includes("--hidden");
 
 if (!testDir) {
   const gotLock = app.requestSingleInstanceLock();
@@ -33,7 +34,7 @@ let reminderTimer = null;
 let isQuitting = false;
 let dataDir = "";
 
-let notifyConfig = { enabled: true, closeToTray: true };
+let notifyConfig = { enabled: true, closeToTray: true, autoStart: false };
 let notifiedSet = new Set();
 
 let saved = null;
@@ -146,13 +147,37 @@ function loadShareConfig() {
   }
 }
 
+function applyAutoStart(enabled) {
+  if (headlessTest || testDir) return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: process.execPath,
+      args: ["--hidden"]
+    });
+  } catch {}
+}
+
+function readSystemAutoStart() {
+  if (headlessTest || testDir) return false;
+  try {
+    return Boolean(app.getLoginItemSettings({ path: process.execPath, args: ["--hidden"] })?.openAtLogin);
+  } catch {
+    return false;
+  }
+}
+
 function loadNotifyConfig() {
   const loaded = readPlainCache("notify.config.json");
+  const sysAuto = readSystemAutoStart();
   if (loaded && typeof loaded === "object") {
     notifyConfig = {
       enabled: loaded.enabled !== false,
-      closeToTray: loaded.closeToTray !== false
+      closeToTray: loaded.closeToTray !== false,
+      autoStart: typeof loaded.autoStart === "boolean" ? loaded.autoStart : sysAuto
     };
+  } else {
+    notifyConfig.autoStart = sysAuto;
   }
   const seen = readPlainCache("notified.cache.json");
   const today = beijingNow().date;
@@ -249,6 +274,15 @@ function sendTestNotification() {
   publish();
 }
 
+function notifyIfTimetableChanged(prevSnap, nextSnap) {
+  const diff = diffTimetables(prevSnap, nextSnap);
+  if (!diff.changed) return;
+  emitToast("warn", `${diff.title}：${diff.lines[0]}${diff.count > 1 ? ` 等 ${diff.count} 处` : ""}`);
+  if (notifyConfig.enabled) {
+    fireOsNotification(diff.title, diff.summary);
+  }
+}
+
 function buildState() {
   const isShared = shareConfig.mode === "shared" && Boolean(shareConfig.subscribeUrl);
   return {
@@ -281,7 +315,7 @@ function buildState() {
       error: shareError
     },
     toast,
-    notify: { enabled: notifyConfig.enabled, closeToTray: notifyConfig.closeToTray, platform: "desktop" },
+    notify: { enabled: notifyConfig.enabled, closeToTray: notifyConfig.closeToTray, autoStart: notifyConfig.autoStart, platform: "desktop" },
     auth: {
       busy: authBusy,
       error: authError,
@@ -370,15 +404,17 @@ async function syncShared() {
   try {
     const res = await fetchShared(shareConfig.subscribeUrl);
     lastSharedAutoSyncMs = Date.now();
+    const prevSnap = saved;
     persistTimetable(res.snapshot);
     saved = res.snapshot;
+    notifyIfTimetableChanged(prevSnap, saved);
     checkReminders();
     shareConfig.subscribeUpdatedAt = res.updatedAt;
     shareConfig.sharedBy = res.sharedBy;
     shareConfig.className = res.className;
     shareError = "";
     persistShareConfig();
-    status = "已从公网共享课表同步 · 每 5 分钟自动检查更新";
+    status = "已从公网共享课表同步 · 每 1 小时自动检查更新";
   } catch (err) {
     const msg = err?.message || "公网共享链接拉取失败";
     shareError = msg;
@@ -396,7 +432,7 @@ async function sync(isAuto = false) {
   if (isAuto && autoSyncPaused) return;
   if (!isAuto) autoSyncPaused = false;
     if (shareConfig.mode === "shared" && shareConfig.subscribeUrl) {
-      if (isAuto && Date.now() - lastSharedAutoSyncMs < 5 * 60 * 1000) return;
+      if (isAuto && Date.now() - lastSharedAutoSyncMs < 60 * 60 * 1000) return;
       await syncShared();
       return;
     }
@@ -417,11 +453,13 @@ async function sync(isAuto = false) {
         }
       }
     }
+    const prevSnap = saved;
     persistTimetable(next);
     saved = next;
     needsLogin = false;
+    notifyIfTimetableChanged(prevSnap, saved);
     checkReminders();
-    status = "已同步 · 每 30 秒自动检查调课";
+    status = "已同步 · 每 1 小时自动检查调课";
     try { client.persistSession(); } catch { status = "课表已更新，但会话缓存写入失败。"; }
     await pushSharedUpdateIfNeeded(next);
   } catch (err) {
@@ -582,7 +620,7 @@ async function subscribeShare(payload) {
     persistShareConfig();
     autoSyncPaused = false;
     needsLogin = false;
-    status = "已订阅公网共享课表 · 每 30 秒自动检查更新（无需校园网）";
+    status = "已订阅公网共享课表 · 每 1 小时自动检查更新（无需校园网）";
     emitToast("ok", `已成功订阅「${res.sharedBy}」的课表，后续将通过公网自动同步！`);
   } catch (err) {
     shareError = err?.message || "导入共享链接失败，请检查链接和公网连接。";
@@ -737,7 +775,7 @@ function createWindow() {
     title: "广职课表",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     backgroundColor: "#f4f6fb",
-    show: !headlessTest,
+    show: !headlessTest && !startHidden,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -824,6 +862,10 @@ app.whenReady().then(() => {
     if (payload && typeof payload === "object") {
       if (typeof payload.enabled === "boolean") notifyConfig.enabled = payload.enabled;
       if (typeof payload.closeToTray === "boolean") notifyConfig.closeToTray = payload.closeToTray;
+      if (typeof payload.autoStart === "boolean") {
+        notifyConfig.autoStart = payload.autoStart;
+        applyAutoStart(notifyConfig.autoStart);
+      }
       persistNotifyConfig();
       checkReminders();
       publish();
