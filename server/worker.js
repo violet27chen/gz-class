@@ -82,19 +82,81 @@ function sanitizePayload(raw) {
   };
 }
 
+function getEdgeCache() {
+  return (typeof caches !== "undefined" && caches && caches.default) ? caches.default : null;
+}
+
+function shareCacheRequest(code) {
+  return new Request(`${DOMAIN}/__edge_cache/share/${encodeURIComponent(code)}`, { method: "GET" });
+}
+
+function assetCacheRequest(pathname) {
+  return new Request(`${DOMAIN}/__edge_cache/asset${pathname}`, { method: "GET" });
+}
+
+async function computeContentHash(obj) {
+  if (!obj || typeof obj !== "object") return "";
+  const canonical = JSON.stringify({
+    term: String(obj.term || ""),
+    className: String(obj.className || ""),
+    sharedBy: String(obj.sharedBy || ""),
+    lessons: Array.isArray(obj.lessons) ? obj.lessons : [],
+    clock: (obj.clock && typeof obj.clock === "object")
+      ? { Monday: obj.clock.Monday || null, Bells: obj.clock.Bells || {} }
+      : { Monday: null, Bells: {} }
+  });
+  return (await sha256Hex(canonical)).slice(0, 24);
+}
+
 async function handleRead(code, request, env) {
+  const cache = getEdgeCache();
+  const cacheKey = shareCacheRequest(code);
+  const inm = request.headers.get("If-None-Match");
+
+  if (cache) {
+    try {
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const cachedEtag = cached.headers.get("ETag") || "";
+        if (cachedEtag && inm && inm === cachedEtag) {
+          return new Response(null, { status: 304, headers: { ETag: cachedEtag, "Cache-Control": "no-store", ...CORS_HEADERS } });
+        }
+        const headers = {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Cache": "HIT",
+          ...CORS_HEADERS
+        };
+        if (cachedEtag) headers["ETag"] = cachedEtag;
+        return new Response(cached.body, { status: 200, headers });
+      }
+    } catch {}
+  }
+
   const { value, metadata } = await env.SCHEDULES.getWithMetadata(code, "text");
   if (!value) {
     return json({ ok: false, error: "共享课表不存在或已停止共享" }, 404);
   }
   const etag = metadata && metadata.etag ? `"${metadata.etag}"` : "";
-  const inm = request.headers.get("If-None-Match");
+
+  if (cache) {
+    try {
+      const cacheHeaders = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=120"
+      };
+      if (etag) cacheHeaders["ETag"] = etag;
+      await cache.put(cacheKey, new Response(value, { status: 200, headers: cacheHeaders }));
+    } catch {}
+  }
+
   if (etag && inm && inm === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store", ...CORS_HEADERS } });
   }
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    "X-Cache": "MISS",
     ...CORS_HEADERS
   };
   if (etag) headers["ETag"] = etag;
@@ -131,17 +193,47 @@ async function handlePut(code, request, env) {
   }
 
   const clean = sanitizePayload(parsed);
+  const contentHash = await computeContentHash(clean);
+
+  // 关键省流优化：课表内容实质未变化时直接跳过 KV put（0 次 KV 写入），防止免费版每日 1000 次写入额度被轮询耗尽
+  if (existing && existing.value) {
+    let existingContentHash = existing.metadata && existing.metadata.contentHash ? String(existing.metadata.contentHash) : "";
+    if (!existingContentHash) {
+      try {
+        existingContentHash = await computeContentHash(JSON.parse(existing.value));
+      } catch {}
+    }
+    if (existingContentHash && existingContentHash === contentHash) {
+      const prevEtag = (existing.metadata && existing.metadata.etag) || contentHash.slice(0, 16);
+      const prevUpdatedAt = (existing.metadata && existing.metadata.updatedAt) || clean.updatedAt;
+      return json({
+        ok: true,
+        unchanged: true,
+        code,
+        url: `${DOMAIN}/${code}`,
+        updatedAt: prevUpdatedAt,
+        etag: prevEtag
+      }, 200, { ETag: `"${prevEtag}"` });
+    }
+  }
+
   const serialized = JSON.stringify(clean);
   const etag = (await sha256Hex(serialized)).slice(0, 16);
   const ownerHash = (existing && existing.metadata && existing.metadata.tokenHash) || tokenHash;
 
   await env.SCHEDULES.put(code, serialized, {
     expirationTtl: TTL_SECONDS,
-    metadata: { tokenHash: ownerHash, etag, updatedAt: clean.updatedAt }
+    metadata: { tokenHash: ownerHash, etag, contentHash, updatedAt: clean.updatedAt }
   });
+
+  const cache = getEdgeCache();
+  if (cache) {
+    try { await cache.delete(shareCacheRequest(code)); } catch {}
+  }
 
   return json({
     ok: true,
+    unchanged: false,
     code,
     url: `${DOMAIN}/${code}`,
     updatedAt: clean.updatedAt,
@@ -162,6 +254,10 @@ async function handleDelete(code, request, env) {
     }
   }
   await env.SCHEDULES.delete(code);
+  const cache = getEdgeCache();
+  if (cache) {
+    try { await cache.delete(shareCacheRequest(code)); } catch {}
+  }
   return json({ ok: true, deleted: true });
 }
 
@@ -234,12 +330,20 @@ export default {
         if (!env || !env.SCHEDULES) {
           return json({ ok: false, error: "KV 未配置" }, 500);
         }
+        const cache = getEdgeCache();
+        const assetKey = assetCacheRequest(pathname);
+        if (cache) {
+          try {
+            const hit = await cache.match(assetKey);
+            if (hit) return hit;
+          } catch {}
+        }
         const kvKey = pathname === "/campus-overlay.jpg" ? "_asset:campus-overlay-2026.jpg" : "_asset:campus-map-2026.jpg";
         const buf = await env.SCHEDULES.get(kvKey, "arrayBuffer");
         if (!buf) {
           return json({ ok: false, error: "校园平面图暂未上传" }, 404);
         }
-        return new Response(buf, {
+        const res = new Response(buf, {
           status: 200,
           headers: {
             "Content-Type": "image/jpeg",
@@ -247,6 +351,10 @@ export default {
             ...CORS_HEADERS
           }
         });
+        if (cache) {
+          try { await cache.put(assetKey, res.clone()); } catch {}
+        }
+        return res;
       }
 
       if (!env || !env.SCHEDULES) {

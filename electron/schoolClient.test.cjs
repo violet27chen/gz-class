@@ -343,8 +343,9 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
   const workerMod = await import("../server/worker.js");
   const worker = workerMod.default;
 
-  // 模拟 Cloudflare KV Namespace (getWithMetadata / put / delete)
+  // 模拟 Cloudflare KV Namespace (getWithMetadata / put / delete) 并统计写入次数
   const kvStore = new Map();
+  let kvPutCalls = 0;
   const env = {
     SCHEDULES: {
       async getWithMetadata(k) {
@@ -352,6 +353,7 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
         return entry ? { value: entry.value, metadata: entry.metadata } : { value: null, metadata: null };
       },
       async put(k, value, opts = {}) {
+        kvPutCalls++;
         kvStore.set(k, { value, metadata: opts.metadata || null, ttl: opts.expirationTtl || 0 });
       },
       async delete(k) {
@@ -395,6 +397,22 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
   };
   const pub = await publishShared(code, buildSharedPayload(snap, { hideName: true }), { token: ownerToken, transport: workerTransport });
   assert.equal(pub.url, `https://class.violet27chen.com/${code}`);
+  assert.equal(kvPutCalls, 1, "首次发布应执行 1 次 KV 写入");
+
+  // 关键省流验证：重复推送相同课表（哪怕 updatedAt 不同）必须跳过 KV 写入（0 次新增写入）
+  for (let i = 0; i < 4; i++) {
+    const dupPayload = buildSharedPayload(snap, { hideName: true });
+    dupPayload.updatedAt = new Date(Date.now() + (i + 1) * 30000).toISOString();
+    const dupRes = await worker.fetch(new Request(`https://class.violet27chen.com/api/share/${code}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Share-Token": ownerToken },
+      body: JSON.stringify(dupPayload)
+    }), env);
+    assert.equal(dupRes.status, 200);
+    const dupJson = await dupRes.json();
+    assert.equal(dupJson.unchanged, true);
+  }
+  assert.equal(kvPutCalls, 1, "内容未变化时绝不可重复写入 KV");
 
   const sub = await fetchShared(pub.url, workerTransport);
   assert.equal(sub.snapshot.Lessons[0].Room, "A101");
@@ -420,6 +438,7 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
   // 5. 正确令牌更新与删除后返回 404
   snap.Lessons[0].Room = "B308";
   await publishShared(code, buildSharedPayload(snap, { hideName: true }), { token: ownerToken, transport: workerTransport });
+  assert.equal(kvPutCalls, 2, "教室发生真实变化时应执行第 2 次 KV 写入");
   const sub2 = await fetchShared(pub.url, workerTransport);
   assert.equal(sub2.snapshot.Lessons[0].Room, "B308");
 

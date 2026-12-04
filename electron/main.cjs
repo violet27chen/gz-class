@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { app, BrowserWindow, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
@@ -59,6 +60,7 @@ let shareConfig = {
   publishUrl: "",
   publishUpdatedAt: "",
   publishError: "",
+  publishHash: "",
   hideName: true,
   subscribeUrl: "",
   subscribeUpdatedAt: "",
@@ -67,6 +69,18 @@ let shareConfig = {
 };
 let shareBusy = false;
 let shareError = "";
+let lastSharedAutoSyncMs = 0;
+
+function sharePayloadDigest(payload) {
+  const canonical = JSON.stringify({
+    term: String(payload?.term || ""),
+    className: String(payload?.className || ""),
+    sharedBy: String(payload?.sharedBy || ""),
+    lessons: Array.isArray(payload?.lessons) ? payload.lessons : [],
+    clock: payload?.clock || { Monday: null, Bells: {} }
+  });
+  return crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 24);
+}
 
 function emitToast(kind, message) {
   toastSeq++;
@@ -333,9 +347,13 @@ async function pushSharedUpdateIfNeeded(snapshot) {
   if (shareConfig.mode !== "account" || !shareConfig.publishEnabled || !shareConfig.publishKey) return;
   try {
     const payload = buildSharedPayload(snapshot, { hideName: shareConfig.hideName });
+    const digest = sharePayloadDigest(payload);
+    // 课表内容未变化时不重复推送，避免无谓消耗 Cloudflare KV 免费写入额度
+    if (digest && digest === shareConfig.publishHash && shareConfig.publishUrl) return;
     const res = await publishShared(shareConfig.publishKey, payload, { token: shareConfig.publishToken });
     shareConfig.publishUrl = res.url;
     shareConfig.publishUpdatedAt = res.updatedAt;
+    shareConfig.publishHash = digest;
     shareConfig.publishError = "";
     persistShareConfig();
   } catch (err) {
@@ -351,6 +369,7 @@ async function syncShared() {
   publish();
   try {
     const res = await fetchShared(shareConfig.subscribeUrl);
+    lastSharedAutoSyncMs = Date.now();
     persistTimetable(res.snapshot);
     saved = res.snapshot;
     checkReminders();
@@ -359,7 +378,7 @@ async function syncShared() {
     shareConfig.className = res.className;
     shareError = "";
     persistShareConfig();
-    status = "已从公网共享课表同步 · 每 30 秒自动检查更新";
+    status = "已从公网共享课表同步 · 每 5 分钟自动检查更新";
   } catch (err) {
     const msg = err?.message || "公网共享链接拉取失败";
     shareError = msg;
@@ -376,10 +395,11 @@ async function sync(isAuto = false) {
   if (busy || authBusy || !client) return;
   if (isAuto && autoSyncPaused) return;
   if (!isAuto) autoSyncPaused = false;
-  if (shareConfig.mode === "shared" && shareConfig.subscribeUrl) {
-    await syncShared();
-    return;
-  }
+    if (shareConfig.mode === "shared" && shareConfig.subscribeUrl) {
+      if (isAuto && Date.now() - lastSharedAutoSyncMs < 5 * 60 * 1000) return;
+      await syncShared();
+      return;
+    }
   busy = true;
   status = "正在连接校园内网获取课表…";
   publish();
@@ -498,12 +518,14 @@ async function startShare(payload) {
     const key = shareConfig.publishKey || createShareKey();
     const token = shareConfig.publishToken || createShareToken();
     const data = buildSharedPayload(saved, { hideName });
+    const digest = sharePayloadDigest(data);
     const res = await publishShared(key, data, { token });
     shareConfig.publishEnabled = true;
     shareConfig.publishKey = res.key;
     shareConfig.publishToken = token;
     shareConfig.publishUrl = res.url;
     shareConfig.publishUpdatedAt = res.updatedAt;
+    shareConfig.publishHash = digest;
     shareConfig.publishError = "";
     shareConfig.hideName = hideName;
     persistShareConfig();
@@ -529,6 +551,7 @@ async function stopShare() {
     shareConfig.publishToken = "";
     shareConfig.publishUrl = "";
     shareConfig.publishUpdatedAt = "";
+    shareConfig.publishHash = "";
     shareConfig.publishError = "";
     persistShareConfig();
     emitToast("info", "已停止共享并清除公网共享数据。");

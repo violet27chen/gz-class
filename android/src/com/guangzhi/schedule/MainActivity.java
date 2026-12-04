@@ -28,6 +28,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity {
     private volatile String publishUrl = "";
     private volatile String publishUpdatedAt = "";
     private volatile String publishError = "";
+    private volatile String publishHash = "";
     private volatile boolean hideName = true;
     private volatile String subscribeUrl = "";
     private volatile String subscribeUpdatedAt = "";
@@ -89,6 +91,7 @@ public final class MainActivity extends Activity {
     private volatile String shareClassName = "";
     private volatile boolean shareBusy = false;
     private volatile String shareError = "";
+    private volatile long lastSharedAutoSyncMs = 0L;
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -182,6 +185,7 @@ public final class MainActivity extends Activity {
             o.put("publishUrl", publishUrl);
             o.put("publishUpdatedAt", publishUpdatedAt);
             o.put("publishError", publishError);
+            o.put("publishHash", publishHash);
             o.put("hideName", hideName);
             o.put("subscribeUrl", subscribeUrl);
             o.put("subscribeUpdatedAt", subscribeUpdatedAt);
@@ -203,6 +207,7 @@ public final class MainActivity extends Activity {
             publishUrl = o.optString("publishUrl", "");
             publishUpdatedAt = o.optString("publishUpdatedAt", "");
             publishError = o.optString("publishError", "");
+            publishHash = o.optString("publishHash", "");
             hideName = o.optBoolean("hideName", true);
             subscribeUrl = o.optString("subscribeUrl", "");
             subscribeUpdatedAt = o.optString("subscribeUpdatedAt", "");
@@ -519,13 +524,38 @@ public final class MainActivity extends Activity {
         throw new SchoolClient.SignInRequiredException(reason, true);
     }
 
+    private static String sharePayloadDigest(JSONObject payload) {
+        if (payload == null) return "";
+        try {
+            JSONObject c = new JSONObject();
+            c.put("term", payload.optString("term", ""));
+            c.put("className", payload.optString("className", ""));
+            c.put("sharedBy", payload.optString("sharedBy", ""));
+            c.put("lessons", payload.optJSONArray("lessons") != null ? payload.optJSONArray("lessons") : new org.json.JSONArray());
+            c.put("clock", payload.optJSONObject("clock") != null ? payload.optJSONObject("clock") : new JSONObject());
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(c.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(24);
+            for (int i = 0; i < 12 && i < dig.length; i++) {
+                sb.append(String.format(Locale.US, "%02x", dig[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void pushShareUpdateIfNeeded(JSONObject snap) {
         if (!"account".equals(shareMode) || !publishEnabled || publishKey.isEmpty()) return;
         try {
             JSONObject payload = ShareClient.buildPayload(snap, hideName);
+            String digest = sharePayloadDigest(payload);
+            // 课表内容实质未变化时不重复推送，避免消耗 Cloudflare KV 每日写入配额
+            if (!digest.isEmpty() && digest.equals(publishHash) && !publishUrl.isEmpty()) return;
             ShareClient.PublishResult r = ShareClient.publish(publishKey, payload, publishToken);
             publishUrl = r.url;
             publishUpdatedAt = r.updatedAt;
+            publishHash = digest;
             publishError = "";
             persistShareConfig();
         } catch (Exception e) {
@@ -544,11 +574,13 @@ public final class MainActivity extends Activity {
             if (busy || authBusy) return;
             if (isAuto && autoSyncPaused) return;
             if ("shared".equals(shareMode) && !subscribeUrl.isEmpty()) {
+                if (isAuto && System.currentTimeMillis() - lastSharedAutoSyncMs < 5L * 60L * 1000L) return;
                 busy = true;
                 status = "正在从公网共享链接拉取最新课表…";
                 publish();
                 try {
                     ShareClient.FetchResult res = ShareClient.fetch(subscribeUrl);
+                    lastSharedAutoSyncMs = System.currentTimeMillis();
                     persistTimetable(res.snapshot);
                     saved = res.snapshot;
                     ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
@@ -557,7 +589,7 @@ public final class MainActivity extends Activity {
                     shareClassName = res.className;
                     shareError = "";
                     persistShareConfig();
-                    status = "已从公网共享课表同步 · 每 30 秒自动检查更新";
+                    status = "已从公网共享课表同步 · 每 5 分钟自动检查更新";
                 } catch (Exception e) {
                     String msg = e.getMessage() == null ? "公网共享链接拉取失败" : e.getMessage();
                     shareError = msg;
@@ -775,6 +807,7 @@ public final class MainActivity extends Activity {
                 publishToken = "";
                 publishUrl = "";
                 publishUpdatedAt = "";
+                publishHash = "";
                 publishError = "";
                 subscribeUrl = "";
                 subscribeUpdatedAt = "";
@@ -818,12 +851,14 @@ public final class MainActivity extends Activity {
                     String key = publishKey.isEmpty() ? ShareClient.createShareKey() : publishKey;
                     String token = publishToken.isEmpty() ? ShareClient.createShareToken() : publishToken;
                     JSONObject payload = ShareClient.buildPayload(saved, nextHide);
+                    String digest = sharePayloadDigest(payload);
                     ShareClient.PublishResult r = ShareClient.publish(key, payload, token);
                     publishEnabled = true;
                     publishKey = r.key;
                     publishToken = token;
                     publishUrl = r.url;
                     publishUpdatedAt = r.updatedAt;
+                    publishHash = digest;
                     publishError = "";
                     hideName = nextHide;
                     persistShareConfig();
@@ -852,6 +887,7 @@ public final class MainActivity extends Activity {
                     publishToken = "";
                     publishUrl = "";
                     publishUpdatedAt = "";
+                    publishHash = "";
                     publishError = "";
                     persistShareConfig();
                     emitToast("info", "已停止共享并清除公网共享数据。");
