@@ -6,31 +6,24 @@
 
 ## 界面预览
 
-### 动态交互演示（桌面端 & 手机端）
-
-<table>
-  <tr>
-    <td align="center" width="66%">
-      <img src="./docs/screenshots/desktop-demo.gif" alt="广职课表桌面端动态演示" width="600" /><br />
-      <sub><b>Windows 桌面端</b> · 周表聚焦 → 课程详情 → 按日午休高亮 → 全部周筛选 → 公网共享 → 提醒设置</sub>
-    </td>
-    <td align="center" width="34%">
-      <img src="./docs/screenshots/mobile-demo.gif" alt="广职课表手机端动态演示" width="240" /><br />
-      <sub><b>Android 手机端</b> · 午休高亮 → 点选周几 → 周表清单/网格 → 详情 → 灵动岛与系统日历上岛</sub>
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary>展开查看高清静态大图（桌面端周表 / 手机端按日与周表网格）</summary>
-
-#### 桌面端（Windows 便携版）
+### 桌面端（Windows 便携版）
 
 <p align="center">
-  <img src="./docs/screenshots/desktop-week.png" alt="广职课表桌面端周表视图" width="880" />
+  <img src="./docs/screenshots/desktop-demo.gif" alt="广职课表桌面端动态演示" width="860" /><br />
+  <sub><b>动态演示</b> · 周表聚焦 → 课程详情 → 按日午休高亮 → 全部周筛选 → 公网脱敏共享 → 提醒设置</sub>
 </p>
 
-#### 手机端（Android 客户端）
+<p align="center">
+  <img src="./docs/screenshots/desktop-week.png" alt="广职课表桌面端周表视图" width="860" /><br />
+  <sub><b>周表视图</b> · 正在上课、黑金下节课、午休/晚餐分隔带与 14 色不重色课程卡片</sub>
+</p>
+
+### 手机端（Android 客户端）
+
+<p align="center">
+  <img src="./docs/screenshots/mobile-demo.gif" alt="广职课表手机端动态演示" width="320" /><br />
+  <sub><b>动态演示</b> · 午休动态高亮 → 点选周几 → 周表清单/网格 → 课程详情 → 顶部挖孔灵动岛与系统日历上岛</sub>
+</p>
 
 <table>
   <tr>
@@ -44,8 +37,6 @@
     </td>
   </tr>
 </table>
-
-</details>
 
 ---
 
