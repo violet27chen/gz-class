@@ -1,0 +1,841 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { app, BrowserWindow, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage } = require("electron");
+const { SecureStore } = require("./store.cjs");
+const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
+const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
+const { findDueReminders, findNextClassSummary, beijingNow } = require("./notifier.cjs");
+
+app.setAppUserModelId("com.guangzhi.schedule");
+
+const testDir = process.env.GZSCHEDULE_TEST_DIR || "";
+const baseUrl = process.env.GZSCHEDULE_BASE_URL || "http://172.20.1.12";
+const pollMs = Math.max(500, Number(process.env.GZSCHEDULE_TEST_INTERVAL) || 30000);
+const headlessTest = process.env.GZSCHEDULE_HEADLESS === "1";
+
+if (!testDir) {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+    process.exit(0);
+  }
+}
+
+let win = null;
+let tray = null;
+let store = null;
+let client = null;
+let timer = null;
+let reminderTimer = null;
+let isQuitting = false;
+let dataDir = "";
+
+let notifyConfig = { enabled: true, closeToTray: true };
+let notifiedSet = new Set();
+
+let saved = null;
+let busy = false;
+let autoSyncPaused = false;
+let needsLogin = false;
+let authBusy = false;
+let credentialsRejected = false;
+let loginNonce = 0;
+let status = "正在读取本地缓存并检测网络…";
+let authError = "";
+let captchaImage = "";
+
+let intranet = { state: "checking", latencyMs: 0, message: "正在检测校园内网连通性…" };
+let credState = { state: "none", message: "尚未登录教务账号" };
+let toast = null;
+let toastSeq = 0;
+
+let shareConfig = {
+  mode: "account", // "account" | "shared"
+  publishEnabled: false,
+  publishKey: "",
+  publishToken: "",
+  publishUrl: "",
+  publishUpdatedAt: "",
+  publishError: "",
+  hideName: true,
+  subscribeUrl: "",
+  subscribeUpdatedAt: "",
+  sharedBy: "",
+  className: ""
+};
+let shareBusy = false;
+let shareError = "";
+
+function emitToast(kind, message) {
+  toastSeq++;
+  toast = { id: toastSeq, kind, message: String(message || "") };
+}
+
+function formatUpdated(iso) {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+function savePlainCache(file, obj) {
+  try {
+    const dest = path.join(dataDir, file);
+    const tmp = dest + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(obj), "utf8");
+    fs.renameSync(tmp, dest);
+  } catch {}
+}
+
+function readPlainCache(file) {
+  try {
+    const dest = path.join(dataDir, file);
+    if (!fs.existsSync(dest)) return null;
+    return JSON.parse(fs.readFileSync(dest, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function removePlainCache(file) {
+  try {
+    const dest = path.join(dataDir, file);
+    if (fs.existsSync(dest)) fs.unlinkSync(dest);
+  } catch {}
+}
+
+function persistTimetable(snap) {
+  try { store.writeJson("timetable.bin", snap); } catch {}
+  // Also keep a non-sensitive cache file so offline schedule ALWAYS renders even if OS key state changes
+  savePlainCache("timetable.cache.json", snap);
+}
+
+function loadTimetable() {
+  return store.readJson("timetable.bin") || readPlainCache("timetable.cache.json") || null;
+}
+
+function persistShareConfig() {
+  savePlainCache("share.config.json", shareConfig);
+}
+
+function loadShareConfig() {
+  const loaded = readPlainCache("share.config.json");
+  if (loaded && typeof loaded === "object") {
+    shareConfig = { ...shareConfig, ...loaded };
+  }
+}
+
+function loadNotifyConfig() {
+  const loaded = readPlainCache("notify.config.json");
+  if (loaded && typeof loaded === "object") {
+    notifyConfig = {
+      enabled: loaded.enabled !== false,
+      closeToTray: loaded.closeToTray !== false
+    };
+  }
+  const seen = readPlainCache("notified.cache.json");
+  const today = beijingNow().date;
+  if (Array.isArray(seen)) {
+    notifiedSet = new Set(seen.filter(k => typeof k === "string" && k.startsWith(today + "|")));
+  }
+}
+
+function persistNotifyConfig() {
+  savePlainCache("notify.config.json", notifyConfig);
+}
+
+function persistNotified() {
+  const today = beijingNow().date;
+  const recent = [...notifiedSet].filter(k => k.startsWith(today + "|"));
+  notifiedSet = new Set(recent);
+  savePlainCache("notified.cache.json", recent);
+}
+
+function showMainWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function updateTrayTooltip() {
+  if (!tray) return;
+  try {
+    const next = findNextClassSummary(saved);
+    tray.setToolTip(next ? `广职课表 · 下节课：${next.text}` : "广职课表");
+  } catch {}
+}
+
+function fireOsNotification(title, body) {
+  if (headlessTest) return false;
+  if (!Notification.isSupported()) return false;
+  try {
+    const iconPath = path.join(__dirname, "..", "assets", "icon.png");
+    const n = new Notification({
+      title,
+      body,
+      icon: fs.existsSync(iconPath) ? iconPath : undefined,
+      silent: false
+    });
+    n.on("click", () => showMainWindow());
+    n.show();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkReminders() {
+  updateTrayTooltip();
+  if (!notifyConfig.enabled || !saved) return;
+  const due = findDueReminders(saved, Date.now(), notifiedSet, 30);
+  if (!due.length) return;
+  for (const item of due) {
+    notifiedSet.add(item.key);
+    fireOsNotification(item.title, item.body);
+  }
+  persistNotified();
+}
+
+function setupTray() {
+  if (headlessTest || tray) return;
+  const iconPath = path.join(__dirname, "..", "assets", "icon.ico");
+  if (!fs.existsSync(iconPath)) return;
+  try {
+    tray = new Tray(iconPath);
+    tray.setToolTip("广职课表");
+    const menu = Menu.buildFromTemplate([
+      { label: "打开广职课表", click: () => showMainWindow() },
+      { label: "立即同步课表", click: () => sync().catch(() => {}) },
+      { label: "发送测试通知", click: () => sendTestNotification() },
+      { type: "separator" },
+      { label: "退出广职课表", click: () => { isQuitting = true; app.quit(); } }
+    ]);
+    tray.setContextMenu(menu);
+    tray.on("click", () => showMainWindow());
+    updateTrayTooltip();
+  } catch {}
+}
+
+function sendTestNotification() {
+  const next = findNextClassSummary(saved);
+  const title = next ? `测试提醒 · 下节课（${next.label} ${next.start}）` : "广职课表 · 通知测试";
+  const body = next
+    ? `${next.lesson.Name}\n时间：${next.start}${next.end ? "–" + next.end : ""}\n地点：${next.lesson.Room || "地点待定"}\n实际提醒仅在上课前 30 分钟内弹出一次。`
+    : "系统通知工作正常。正式提醒仅在每节课开始前 30 分钟内弹出一次，不打扰其余时间。";
+  const ok = fireOsNotification(title, body);
+  emitToast(ok ? "ok" : "warn", ok ? "已发送系统测试通知，请查看系统右下角通知栏。" : "当前系统环境不支持或已关闭应用通知权限。");
+  publish();
+}
+
+function buildState() {
+  const isShared = shareConfig.mode === "shared" && Boolean(shareConfig.subscribeUrl);
+  return {
+    snapshot: saved,
+    loading: busy,
+    login: !isShared && needsLogin,
+    status,
+    updated: saved ? formatUpdated(saved.Saved) : "",
+    account: client ? client.savedUsername : "",
+    student: saved?.Student || null,
+    hasCredentials: client ? client.hasCredentials : false,
+    intranet: isShared
+      ? { state: "shared", latencyMs: 0, message: "公网共享模式 · 无需连接校园内网" }
+      : intranet,
+    credState: isShared
+      ? { state: "shared", message: `已免登录订阅：${shareConfig.sharedBy || shareConfig.className || "共享课表"}` }
+      : credState,
+    share: {
+      mode: isShared ? "shared" : "account",
+      publishEnabled: Boolean(shareConfig.publishEnabled && shareConfig.publishUrl),
+      publishUrl: shareConfig.publishUrl || "",
+      publishUpdatedAt: formatUpdated(shareConfig.publishUpdatedAt),
+      publishError: shareConfig.publishError || "",
+      hideName: shareConfig.hideName !== false,
+      subscribeUrl: shareConfig.subscribeUrl || "",
+      subscribeUpdatedAt: formatUpdated(shareConfig.subscribeUpdatedAt),
+      sharedBy: shareConfig.sharedBy || "",
+      className: shareConfig.className || "",
+      busy: shareBusy,
+      error: shareError
+    },
+    toast,
+    notify: { enabled: notifyConfig.enabled, closeToTray: notifyConfig.closeToTray, platform: "desktop" },
+    auth: {
+      busy: authBusy,
+      error: authError,
+      captcha: captchaImage,
+      nonce: loginNonce
+    }
+  };
+}
+
+function publish() {
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.webContents.send("gz:state", buildState());
+  } catch {}
+}
+
+async function checkIntranetNow() {
+  if (!client || shareConfig.mode === "shared") {
+    publish();
+    return;
+  }
+  intranet = { state: "checking", latencyMs: 0, message: "正在检测校园内网连通性…" };
+  publish();
+  try {
+    const res = await client.probeIntranet(3500);
+    intranet = res.ok
+      ? { state: "ok", latencyMs: res.latencyMs, message: res.message }
+      : { state: "offline", latencyMs: res.latencyMs, message: res.message };
+  } catch (err) {
+    intranet = { state: "offline", latencyMs: 0, message: "内网检测失败：" + (err?.message || "网络异常") };
+  }
+  publish();
+}
+
+async function fetchWithAutoRelogin() {
+  try {
+    const data = await client.fetchTimetable();
+    intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
+    credState = { state: "verified", message: "账号密码验证通过" };
+    return data;
+  } catch (err) {
+    if (!(err instanceof SignInRequired)) throw err;
+    if (!client.hasCredentials || credentialsRejected) throw err;
+  }
+  const login = await client.relogin();
+  intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
+  if (login.status === "ok") {
+    credState = { state: "verified", message: "账号密码验证通过" };
+    try { client.persistSession(); } catch {}
+    return await client.fetchTimetable();
+  }
+  credentialsRejected = true;
+  credState = login.status === "needCaptcha"
+    ? { state: "captcha", message: login.message || "教务系统要求输入验证码" }
+    : { state: "invalid", message: login.message || "账号或密码不正确，请重新登录" };
+  const reason = login.message
+    ? `${login.message} 请在软件内重新登录。`
+    : "已保存的教务账号验证未通过，请重新登录。";
+  throw new SignInRequired(reason, true);
+}
+
+async function pushSharedUpdateIfNeeded(snapshot) {
+  if (shareConfig.mode !== "account" || !shareConfig.publishEnabled || !shareConfig.publishKey) return;
+  try {
+    const payload = buildSharedPayload(snapshot, { hideName: shareConfig.hideName });
+    const res = await publishShared(shareConfig.publishKey, payload, { token: shareConfig.publishToken });
+    shareConfig.publishUrl = res.url;
+    shareConfig.publishUpdatedAt = res.updatedAt;
+    shareConfig.publishError = "";
+    persistShareConfig();
+  } catch (err) {
+    shareConfig.publishError = "公网共享推送失败：" + (err?.message || "公网不可达");
+    persistShareConfig();
+  }
+}
+
+async function syncShared() {
+  if (busy || shareBusy) return;
+  busy = true;
+  status = "正在从公网共享链接拉取最新课表…";
+  publish();
+  try {
+    const res = await fetchShared(shareConfig.subscribeUrl);
+    persistTimetable(res.snapshot);
+    saved = res.snapshot;
+    checkReminders();
+    shareConfig.subscribeUpdatedAt = res.updatedAt;
+    shareConfig.sharedBy = res.sharedBy;
+    shareConfig.className = res.className;
+    shareError = "";
+    persistShareConfig();
+    status = "已从公网共享课表同步 · 每 30 秒自动检查更新";
+  } catch (err) {
+    const msg = err?.message || "公网共享链接拉取失败";
+    shareError = msg;
+    status = saved
+      ? `共享课表拉取失败（${msg}），当前显示本地离线缓存。`
+      : `共享课表拉取失败：${msg}`;
+  } finally {
+    busy = false;
+    publish();
+  }
+}
+
+async function sync(isAuto = false) {
+  if (busy || authBusy || !client) return;
+  if (isAuto && autoSyncPaused) return;
+  if (!isAuto) autoSyncPaused = false;
+  if (shareConfig.mode === "shared" && shareConfig.subscribeUrl) {
+    await syncShared();
+    return;
+  }
+  busy = true;
+  status = "正在连接校园内网获取课表…";
+  publish();
+  try {
+    const next = await fetchWithAutoRelogin();
+    if (saved && next.Term === saved.Term && saved.Clock) {
+      if (!next.Clock.Monday && saved.Clock.Monday) next.Clock.Monday = saved.Clock.Monday;
+      if (saved.Clock.Bells) {
+        for (const [k, v] of Object.entries(saved.Clock.Bells)) {
+          if (!next.Clock.Bells[k]) next.Clock.Bells[k] = v;
+          else if (v) {
+            if (!next.Clock.Bells[k].Group && v.Group) next.Clock.Bells[k].Group = v.Group;
+            if (!next.Clock.Bells[k].Part && v.Part) next.Clock.Bells[k].Part = v.Part;
+          }
+        }
+      }
+    }
+    persistTimetable(next);
+    saved = next;
+    needsLogin = false;
+    checkReminders();
+    status = "已同步 · 每 30 秒自动检查调课";
+    try { client.persistSession(); } catch { status = "课表已更新，但会话缓存写入失败。"; }
+    await pushSharedUpdateIfNeeded(next);
+  } catch (err) {
+    if (err instanceof SignInRequired) {
+      needsLogin = true;
+      intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
+      if (!err.credentialsRejected) {
+        credState = client.hasCredentials
+          ? { state: "invalid", message: "登录状态已失效，请重新登录" }
+          : { state: "none", message: "尚未登录教务账号" };
+      }
+      status = err.message || "校园内网已连通，请登录教务账号或导入同学的共享课表链接。";
+    } else if (err instanceof NetworkError) {
+      intranet = {
+        state: "offline",
+        latencyMs: 0,
+        message: err.code === "TIMEOUT" ? "连接校园内网超时（172.20.1.12 无响应）" : "未连接到校园内网（无法访问 172.20.1.12）"
+      };
+      status = saved
+        ? "未连接校园内网 · 当前显示本地离线缓存课表，连网后自动同步。"
+        : "未连接校园内网 · 请连接校园 Wi-Fi，或通过「共享课表」免登录导入同学的公网链接。";
+    } else {
+      const msg = err && err.message ? err.message : "同步过程发生未知错误";
+      status = saved ? `同步失败（${msg}），仍显示本地缓存课表。` : `同步失败：${msg}`;
+      emitToast("error", msg);
+    }
+  } finally {
+    busy = false;
+    publish();
+  }
+}
+
+async function loginAndSync(payload) {
+  if (authBusy || !client) return;
+  const username = String(payload?.username || "").trim();
+  const password = String(payload?.password || "");
+  const captcha = String(payload?.captcha || "").trim();
+
+  authBusy = true;
+  authError = "";
+  publish();
+  try {
+    const result = await client.login(username, password, captcha, true);
+    intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
+    if (result.status === "ok") {
+      client.saveCredentials(username, password);
+      try { client.persistSession(); } catch {}
+      shareConfig.mode = "account";
+      persistShareConfig();
+      credentialsRejected = false;
+      needsLogin = false;
+      credState = { state: "verified", message: "账号密码验证通过" };
+      authError = "";
+      captchaImage = "";
+      authBusy = false;
+      loginNonce++;
+      emitToast("ok", "教务账号验证成功，正在同步最新课表。");
+      publish();
+      await sync();
+      return;
+    }
+    authError = result.message || "账号或密码不正确，请检查后重试。";
+    captchaImage = result.status === "needCaptcha" ? (result.captchaImage || "") : "";
+    credState = result.status === "needCaptcha"
+      ? { state: "captcha", message: authError }
+      : { state: "invalid", message: authError };
+  } catch (err) {
+    if (err instanceof NetworkError) {
+      intranet = { state: "offline", latencyMs: 0, message: "未连接到校园内网（无法访问 172.20.1.12）" };
+      authError = err.code === "TIMEOUT" ? "连接校园内网超时，请确认已连校园 Wi-Fi 后重试。" : "无法连接校园内网（172.20.1.12），请确认已连校园网。";
+    } else {
+      authError = err && err.message ? err.message : "登录时出现异常，请稍后重试。";
+    }
+  } finally {
+    if (authBusy) {
+      authBusy = false;
+      publish();
+    }
+  }
+}
+
+async function startShare(payload) {
+  if (shareBusy) return;
+  if (!saved || !Array.isArray(saved.Lessons) || saved.Lessons.length === 0) {
+    shareError = "当前还没有课表数据可共享，请先登录教务同步一次课表。";
+    publish();
+    return;
+  }
+  shareBusy = true;
+  shareError = "";
+  publish();
+  try {
+    const hideName = payload && typeof payload.hideName === "boolean" ? payload.hideName : shareConfig.hideName;
+    const key = shareConfig.publishKey || createShareKey();
+    const token = shareConfig.publishToken || createShareToken();
+    const data = buildSharedPayload(saved, { hideName });
+    const res = await publishShared(key, data, { token });
+    shareConfig.publishEnabled = true;
+    shareConfig.publishKey = res.key;
+    shareConfig.publishToken = token;
+    shareConfig.publishUrl = res.url;
+    shareConfig.publishUpdatedAt = res.updatedAt;
+    shareConfig.publishError = "";
+    shareConfig.hideName = hideName;
+    persistShareConfig();
+    emitToast("ok", "公网共享课表已开启！复制链接发给同班同学即可免登录同步。");
+  } catch (err) {
+    shareError = err?.message || "开启公网共享失败，请检查公网连接。";
+    emitToast("error", shareError);
+  } finally {
+    shareBusy = false;
+    publish();
+  }
+}
+
+async function stopShare() {
+  if (shareBusy) return;
+  shareBusy = true;
+  shareError = "";
+  publish();
+  try {
+    if (shareConfig.publishKey) await deleteShared(shareConfig.publishKey, { token: shareConfig.publishToken });
+    shareConfig.publishEnabled = false;
+    shareConfig.publishKey = "";
+    shareConfig.publishToken = "";
+    shareConfig.publishUrl = "";
+    shareConfig.publishUpdatedAt = "";
+    shareConfig.publishError = "";
+    persistShareConfig();
+    emitToast("info", "已停止共享并清除公网共享数据。");
+  } catch (err) {
+    shareError = err?.message || "停止共享时出错。";
+  } finally {
+    shareBusy = false;
+    publish();
+  }
+}
+
+async function subscribeShare(payload) {
+  if (shareBusy) return;
+  const rawUrl = String(payload?.url || "").trim();
+  shareBusy = true;
+  shareError = "";
+  publish();
+  try {
+    const res = await fetchShared(rawUrl);
+    persistTimetable(res.snapshot);
+    saved = res.snapshot;
+    checkReminders();
+    shareConfig.mode = "shared";
+    shareConfig.subscribeUrl = res.url;
+    shareConfig.subscribeUpdatedAt = res.updatedAt;
+    shareConfig.sharedBy = res.sharedBy;
+    shareConfig.className = res.className;
+    persistShareConfig();
+    autoSyncPaused = false;
+    needsLogin = false;
+    status = "已订阅公网共享课表 · 每 30 秒自动检查更新（无需校园网）";
+    emitToast("ok", `已成功订阅「${res.sharedBy}」的课表，后续将通过公网自动同步！`);
+  } catch (err) {
+    shareError = err?.message || "导入共享链接失败，请检查链接和公网连接。";
+    emitToast("error", shareError);
+  } finally {
+    shareBusy = false;
+    publish();
+  }
+}
+
+function unsubscribeShare() {
+  if (shareBusy) return;
+  shareConfig.mode = "account";
+  shareConfig.subscribeUrl = "";
+  shareConfig.subscribeUpdatedAt = "";
+  shareConfig.sharedBy = "";
+  shareConfig.className = "";
+  shareError = "";
+  persistShareConfig();
+  if (!client.hasCredentials) {
+    saved = null;
+    store.remove("timetable.bin");
+    removePlainCache("timetable.cache.json");
+    needsLogin = true;
+    credState = { state: "none", message: "尚未登录教务账号" };
+    status = "已退出共享订阅，可登录自己的教务账号或导入其他共享链接。";
+  } else {
+    status = "已切回个人教务账号模式。";
+  }
+  emitToast("info", "已退出共享课表订阅。");
+  publish();
+  if (client.hasCredentials) sync();
+}
+
+async function refreshCaptcha() {
+  if (authBusy || !client) return;
+  try {
+    const img = await client.refreshCaptcha();
+    if (img) {
+      captchaImage = img;
+      publish();
+    } else {
+      authError = "验证码刷新失败，请重试。";
+      publish();
+    }
+  } catch {
+    authError = "无法获取验证码图片，请确认校园内网连接。";
+    publish();
+  }
+}
+
+function clearTimetable() {
+  if (busy || authBusy || !client) return;
+  store.remove("timetable.bin");
+  removePlainCache("timetable.cache.json");
+  removePlainCache("notified.cache.json");
+  notifiedSet.clear();
+  saved = null;
+  autoSyncPaused = true;
+  if (shareConfig.mode === "shared") {
+    shareConfig.mode = "account";
+    shareConfig.subscribeUrl = "";
+    shareConfig.subscribeUpdatedAt = "";
+    shareConfig.sharedBy = "";
+    shareConfig.className = "";
+    shareError = "";
+    persistShareConfig();
+    if (!client.hasCredentials) {
+      needsLogin = true;
+      credState = { state: "none", message: "尚未登录教务账号" };
+    }
+  }
+  updateTrayTooltip();
+  status = client.hasCredentials
+    ? "本地课表已清空，点击右上角「同步」可随时重新拉取。"
+    : "本地课表已清空，请登录教务账号或导入共享链接。";
+  emitToast("info", "已清空本地课表数据。");
+  publish();
+}
+
+function logout() {
+  if (authBusy || !client) return;
+  if (shareConfig.publishEnabled && shareConfig.publishKey) {
+    deleteShared(shareConfig.publishKey, { token: shareConfig.publishToken }).catch(() => {});
+  }
+  client.clearAuth();
+  store.remove("timetable.bin");
+  removePlainCache("timetable.cache.json");
+  removePlainCache("notified.cache.json");
+  notifiedSet.clear();
+  shareConfig.mode = "account";
+  shareConfig.publishEnabled = false;
+  shareConfig.publishKey = "";
+  shareConfig.publishToken = "";
+  shareConfig.publishUrl = "";
+  shareConfig.publishUpdatedAt = "";
+  shareConfig.publishError = "";
+  shareConfig.subscribeUrl = "";
+  shareConfig.subscribeUpdatedAt = "";
+  shareConfig.sharedBy = "";
+  shareConfig.className = "";
+  shareError = "";
+  persistShareConfig();
+  saved = null;
+  autoSyncPaused = false;
+  needsLogin = true;
+  credentialsRejected = false;
+  credState = { state: "none", message: "尚未登录教务账号" };
+  authError = "";
+  captchaImage = "";
+  loginNonce++;
+  updateTrayTooltip();
+  status = "已退出登录，本机保存的账号密码与课表缓存已清除。";
+  emitToast("info", "已退出登录并清除本地账号与课表缓存。");
+  publish();
+}
+
+function safeRun(fn) {
+  return (...args) => {
+    try {
+      const ret = fn(...args);
+      if (ret && typeof ret.catch === "function") {
+        ret.catch(err => {
+          emitToast("error", "操作出现异常：" + (err?.message || "未知错误"));
+          publish();
+        });
+      }
+    } catch (err) {
+      emitToast("error", "操作出现异常：" + (err?.message || "未知错误"));
+      publish();
+    }
+  };
+}
+
+process.on("uncaughtException", err => {
+  emitToast("error", "程序捕获到未处理异常：" + (err?.message || "未知错误"));
+  publish();
+});
+process.on("unhandledRejection", err => {
+  emitToast("error", "后台任务异常：" + (err?.message || String(err || "未知错误")));
+  publish();
+});
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  const iconPath = path.join(__dirname, "..", "assets", "icon.ico");
+  win = new BrowserWindow({
+    width: 1060,
+    height: 740,
+    minWidth: 380,
+    minHeight: 480,
+    title: "广职课表",
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    backgroundColor: "#f4f6fb",
+    show: !headlessTest,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: !app.isPackaged
+    }
+  });
+
+  win.webContents.session.setPermissionRequestHandler((_, permission, callback) => {
+    callback(permission === "geolocation" || permission === "notifications");
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!url.startsWith("file://")) e.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+  const htmlPath = path.join(__dirname, "..", "ui", "bundle.html");
+  win.loadFile(htmlPath);
+
+  win.on("close", e => {
+    if (!isQuitting && !headlessTest && notifyConfig.closeToTray && notifyConfig.enabled && tray) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+
+  win.on("closed", () => {
+    win = null;
+  });
+}
+
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+
+app.on("second-instance", () => {
+  showMainWindow();
+});
+
+app.whenReady().then(() => {
+  dataDir = testDir || path.join(app.getPath("userData"), "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  store = new SecureStore(dataDir, safeStorage);
+  client = new SchoolClient(store, { baseUrl });
+  loadShareConfig();
+  loadNotifyConfig();
+  saved = loadTimetable();
+  if (client.hasCredentials) {
+    credState = { state: "verified", message: `已保存账号 ${client.savedUsername}` };
+  }
+  if (saved) {
+    status = shareConfig.mode === "shared"
+      ? "已加载本地缓存（公网共享模式），正在检查更新…"
+      : "已加载本地缓存课表，正在连接教务系统…";
+  }
+
+  ipcMain.on("gz:ready", safeRun(async () => {
+    publish();
+    if (shareConfig.mode !== "shared") checkIntranetNow();
+    await sync();
+  }));
+  ipcMain.on("gz:sync", safeRun(() => sync(false)));
+  ipcMain.on("gz:online", safeRun(() => {
+    if (shareConfig.mode === "shared" || (!needsLogin && !authBusy)) sync(true);
+    else checkIntranetNow();
+  }));
+  ipcMain.on("gz:checkIntranet", safeRun(() => checkIntranetNow()));
+  ipcMain.on("gz:login", safeRun((_, payload) => loginAndSync(payload)));
+  ipcMain.on("gz:refreshCaptcha", safeRun(() => refreshCaptcha()));
+  ipcMain.on("gz:cancelLogin", safeRun(() => {
+    client.clearPendingLogin();
+    authError = "";
+    captchaImage = "";
+    publish();
+  }));
+  ipcMain.on("gz:logout", safeRun(() => logout()));
+  ipcMain.on("gz:clearTimetable", safeRun(() => clearTimetable()));
+  ipcMain.on("gz:startShare", safeRun((_, payload) => startShare(payload)));
+  ipcMain.on("gz:stopShare", safeRun(() => stopShare()));
+  ipcMain.on("gz:subscribeShare", safeRun((_, payload) => subscribeShare(payload)));
+  ipcMain.on("gz:unsubscribeShare", safeRun(() => unsubscribeShare()));
+  ipcMain.on("gz:updateNotify", safeRun((_, payload) => {
+    if (payload && typeof payload === "object") {
+      if (typeof payload.enabled === "boolean") notifyConfig.enabled = payload.enabled;
+      if (typeof payload.closeToTray === "boolean") notifyConfig.closeToTray = payload.closeToTray;
+      persistNotifyConfig();
+      checkReminders();
+      publish();
+    }
+  }));
+  ipcMain.on("gz:testNotify", safeRun(() => sendTestNotification()));
+  ipcMain.on("gz:clearToast", safeRun(() => { toast = null; publish(); }));
+
+  createWindow();
+  setupTray();
+  checkReminders();
+
+  timer = setInterval(() => {
+    if (shareConfig.mode === "shared" || (!needsLogin && !authBusy)) {
+      sync(true).catch(() => {});
+    }
+  }, pollMs);
+
+  reminderTimer = setInterval(() => {
+    checkReminders();
+  }, 20000);
+
+  powerMonitor.on("resume", () => {
+    checkReminders();
+    if (shareConfig.mode === "shared" || (!needsLogin && !authBusy)) {
+      sync(true).catch(() => {});
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (isQuitting || headlessTest || !tray || !notifyConfig.closeToTray || !notifyConfig.enabled) {
+    if (timer) clearInterval(timer);
+    if (reminderTimer) clearInterval(reminderTimer);
+    if (tray) tray.destroy();
+    app.quit();
+  }
+});

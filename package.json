@@ -1,0 +1,57 @@
+{
+  "name": "guangzhi-schedule",
+  "version": "2.1.0",
+  "description": "广职课表桌面端（React + Electron）",
+  "author": "Guangzhi Schedule",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build:ui": "node ui/build.cjs",
+    "build:icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/gen-icon.ps1",
+    "start": "node ui/build.cjs && electron .",
+    "test": "node --test ui/clock.test.mjs electron/schoolClient.test.cjs",
+    "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
+    "build": "node ui/build.cjs && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "0.21.5",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "build": {
+    "appId": "com.guangzhi.schedule",
+    "productName": "广职课表",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/main.cjs",
+      "electron/preload.cjs",
+      "electron/schoolClient.cjs",
+      "electron/shareClient.cjs",
+      "electron/notifier.cjs",
+      "electron/store.cjs",
+      "electron/termClock.cjs",
+      "assets/icon.ico",
+      "assets/icon.png",
+      "ui/bundle.html",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "signExecutable": false
+    },
+    "portable": {
+      "artifactName": "广职课表-Electron.exe"
+    }
+  }
+}

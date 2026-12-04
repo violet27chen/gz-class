@@ -1,0 +1,485 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { SecureStore } = require("./store.cjs");
+const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
+const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
+const { findDueReminders, findNextClassSummary } = require("./notifier.cjs");
+
+function createFakeSafeStorage() {
+  const key = crypto.randomBytes(32);
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString(str) {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+      const enc = Buffer.concat([cipher.update(str, "utf8"), cipher.final()]);
+      return Buffer.concat([iv, cipher.getAuthTag(), enc]);
+    },
+    decryptString(buf) {
+      const iv = buf.subarray(0, 12);
+      const tag = buf.subarray(12, 28);
+      const enc = buf.subarray(28);
+      const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
+    }
+  };
+}
+
+function createMockSchool() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
+  const jwk = publicKey.export({ format: "jwk" });
+  // Prepend leading 0x00 byte like Java BigInteger.toByteArray() on 172.20.1.12
+  const modulusB64 = Buffer.concat([Buffer.from([0]), Buffer.from(jwk.n, "base64url")]).toString("base64");
+  const exponentB64 = Buffer.from(jwk.e, "base64url").toString("base64");
+
+  const state = {
+    expectedUser: "20240001",
+    expectedPass: "GzPass@2026",
+    csrf: "csrf-token-abc,csrftokenabc",
+    activeSession: "",
+    initializedMenu: false,
+    requireCaptcha: false,
+    redirectErrorBounce: false,
+    fetchCount: 0,
+    loginCalls: 0,
+    logoutAccountCalls: 0
+  };
+
+  function loginHtml(tips = "", showCaptcha = false) {
+    return `<html><head><title>教学管理信息服务平台</title></head><body>
+      <input type="hidden" name="mmsfjm" id="mmsfjm" value= 1>
+      <input type="hidden" name="dlsfbxyzm" id="dlsfbxyzm" value= ${showCaptcha ? 1 : 0}>
+      <form action="/jwglxt/xtgl/login_slogin.html" method="post">
+        <input type="hidden" id="csrftoken" name="csrftoken" value="${state.csrf}"/>
+        <input type="hidden" id="language" name="language" value="zh_CN"/>
+        <input type="hidden" name="ydType" id="ydType" value= >
+        ${tips ? `<p id="tips"><span class="glyphicon"></span>${tips}</p>` : ""}
+        <input type="text" name="yhm" id="yhm">
+        <input type="password" name="mm" id="mm">
+        ${showCaptcha ? `<input type="text" name="yzm" id="yzm"><img id="yzmPic" src="/jwglxt/kaptcha">` : ""}
+      </form></body></html>`;
+  }
+
+  function ok(text, headers = {}) {
+    const buf = Buffer.from(text, "utf8");
+    return { status: 200, headers, buffer: buf, text: () => text };
+  }
+
+  function redirect(location, headers = {}) {
+    const buf = Buffer.alloc(0);
+    return { status: 302, headers: { location, ...headers }, buffer: buf, text: () => "" };
+  }
+
+  async function transport(urlStr, opts) {
+    const u = new URL(urlStr);
+    const p = u.pathname;
+    const cookie = opts.headers["Cookie"] || "";
+    const hasSession = state.activeSession && cookie.includes(`JSESSIONID=${state.activeSession}`);
+
+    if (p === "/jwglxt/xtgl/login_slogin.html" && opts.method === "GET") {
+      if (u.searchParams.get("err") === "bounce") {
+        return ok(loginHtml("您的账号已在其他地方登录，请重试。"));
+      }
+      return ok(loginHtml("", state.requireCaptcha), {
+        "set-cookie": ["JSESSIONID=PRELOGIN; Path=/jwglxt; HttpOnly", "route=node71; Path=/"]
+      });
+    }
+    if (p === "/jwglxt/xtgl/login_getPublicKey.html") {
+      assert.ok(cookie.includes("route=node71"), "sticky route cookie must be sent on pubkey");
+      return ok(JSON.stringify({ modulus: modulusB64, exponent: exponentB64 }));
+    }
+    if (p === "/jwglxt/xtgl/login_logoutAccount.html") {
+      state.logoutAccountCalls++;
+      return ok("1");
+    }
+    if (p === "/jwglxt/kaptcha") {
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+      return { status: 200, headers: { "content-type": "image/png" }, buffer: png, text: () => "" };
+    }
+    if (p === "/jwglxt/xtgl/login_slogin.html" && opts.method === "POST") {
+      state.loginCalls++;
+      assert.equal(opts.headers["Origin"], "http://172.20.1.12");
+      assert.ok(opts.headers["User-Agent"].includes("Chrome/"));
+      const form = new URLSearchParams(opts.body);
+      assert.equal(form.get("csrftoken"), state.csrf);
+      if (state.redirectErrorBounce) {
+        return redirect("/jwglxt/xtgl/login_slogin.html?err=bounce");
+      }
+      const enc = form.get("mm");
+      const pass = crypto.privateDecrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(enc, "base64")).toString("utf8");
+      if (state.requireCaptcha && form.get("yzm") !== "7890") {
+        return ok(loginHtml("验证码输入错误！", true));
+      }
+      if (form.get("yhm") !== state.expectedUser || pass !== state.expectedPass) {
+        return ok(loginHtml("用户名或密码不正确，请重新输入！"));
+      }
+      state.activeSession = "SESS_" + state.loginCalls;
+      state.initializedMenu = false;
+      return redirect("/jwglxt/xtgl/index_initMenu.html?jsdm=xs", {
+        "set-cookie": [`JSESSIONID=${state.activeSession}; Path=/jwglxt; HttpOnly`]
+      });
+    }
+    if (p === "/jwglxt/xtgl/index_initMenu.html") {
+      if (!hasSession) return redirect("/jwglxt/xtgl/login_slogin.html");
+      state.initializedMenu = true;
+      return ok("<html><head><title>教学管理信息服务平台</title></head><body><div id='menu'>主页</div></body></html>");
+    }
+    if (!hasSession || !state.initializedMenu) {
+      return redirect("/jwglxt/xtgl/login_slogin.html");
+    }
+    if (p === "/jwglxt/xtgl/index_cxYhxxIndex.html") {
+      return ok("<div>2026-2027学年 第1学期 第一周：2026-08-31</div>");
+    }
+    if (p === "/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html") {
+      return ok("<select id='xnm'><option selected value='2026'>2026–2027 学年</option></select><select name='xqm'><option value='3'>第一学期</option></select>");
+    }
+    if (p === "/jwglxt/kbcx/xskbcx_cxRjc.html") {
+      return ok(JSON.stringify([
+        { jcmc: "1", xsdj: "1", rsdmc: "上午", qssj: "08:00", jssj: "08:40" },
+        { jcmc: "2", xsdj: "1", rsdmc: "上午", qssj: "08:45", jssj: "09:25" }
+      ]));
+    }
+    if (p === "/jwglxt/kbcx/xskbcx_cxXsgrkb.html") {
+      state.fetchCount++;
+      return ok(JSON.stringify({
+        xsxx: { XM: "林测试", XH: "20240001", BJMC: "软工2401班", ZYMC: "软件工程" },
+        kbList: [
+          { xqj: "1", jc: "1-2节", kcmc: "高等数学", cdmc: state.fetchCount === 1 ? "A201" : "B306", zcd: "1-16周", xm: "李老师", xqh_id: "main" },
+          { xqj: "4", jc: "6-9节", kcmc: "数据结构实训", cdmc: "实训楼 308", zcd: "1-16周", xm: "王老师", xqh_id: "main" }
+        ]
+      }));
+    }
+    return { status: 404, headers: {}, buffer: Buffer.alloc(0), text: () => "" };
+  }
+
+  return { state, transport };
+}
+
+test("直连 RSA 登录、302 跳转初始化会话、本地加密存储与无感重登", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gz-electron-test-"));
+  try {
+    const safeStorage = createFakeSafeStorage();
+    const store = new SecureStore(dir, safeStorage);
+    const { state, transport } = createMockSchool();
+    const client = new SchoolClient(store, { transport });
+
+    // 未登录直接拉取应抛出 SignInRequired
+    await assert.rejects(() => client.fetchTimetable(), SignInRequired);
+
+    // 302 退回登录页时，应跟随跳转提取服务端真实提示，而非笼统报错
+    state.redirectErrorBounce = true;
+    const bounceRes = await client.login(state.expectedUser, state.expectedPass);
+    assert.equal(bounceRes.status, "rejected");
+    assert.match(bounceRes.message, /已在其他地方登录/);
+    state.redirectErrorBounce = false;
+
+    // 错密码被拒绝，且不写凭据文件
+    const badRes = await client.login(state.expectedUser, "WrongPassword");
+    assert.equal(badRes.status, "rejected");
+    assert.match(badRes.message, /用户名或密码不正确/);
+    assert.equal(fs.existsSync(path.join(dir, "credentials.bin")), false);
+
+    // 正确密码直连登录，自动跟随 302 到 index_initMenu.html 初始化会话
+    const okRes = await client.login(state.expectedUser, state.expectedPass);
+    assert.equal(okRes.status, "ok");
+    assert.equal(state.initializedMenu, true);
+    assert.ok(state.logoutAccountCalls >= 1);
+
+    client.saveCredentials(state.expectedUser, state.expectedPass);
+    client.persistSession();
+
+    // 验证 credentials.bin 加密存储（磁盘绝不含明文密码）
+    const rawCreds = fs.readFileSync(path.join(dir, "credentials.bin"), "utf8");
+    assert.equal(rawCreds.includes(state.expectedPass), false);
+    assert.equal(rawCreds.includes(state.expectedUser), false);
+
+    // 拉取课表与节次作息
+    const snap = await client.fetchTimetable();
+    assert.equal(snap.Term, "2026–2027 学年 · 第一学期");
+    assert.equal(snap.Student.Name, "林测试");
+    assert.equal(snap.Student.ClassName, "软工2401班");
+    assert.equal(snap.Lessons.length, 2);
+    assert.equal(snap.Lessons[0].Room, "A201");
+    assert.equal(snap.Clock.Monday, "2026-08-31");
+    assert.equal(snap.Clock.Bells["1"].Start, "08:00");
+    assert.equal(snap.Clock.Bells["1"].Group, "1");
+    assert.equal(snap.Clock.Bells["1"].Part, "上午");
+    assert.equal(snap.Clock.Bells["2"].End, "09:25");
+
+    // 模拟重启应用 & 服务端会话过期 -> 读取本地加密凭据自动重登并获取新教室 B306
+    state.activeSession = "EXPIRED";
+    const client2 = new SchoolClient(store, { transport });
+    assert.equal(client2.hasCredentials, true);
+    assert.equal(client2.savedUsername, state.expectedUser);
+    await assert.rejects(() => client2.fetchTimetable(), SignInRequired);
+    const relog = await client2.relogin();
+    assert.equal(relog.status, "ok");
+    const snap2 = await client2.fetchTimetable();
+    assert.equal(snap2.Lessons[0].Room, "B306");
+
+    // 验证码登录流程
+    state.requireCaptcha = true;
+    const capNeed = await client2.login(state.expectedUser, state.expectedPass);
+    assert.equal(capNeed.status, "needCaptcha");
+    assert.ok(capNeed.captchaImage.startsWith("data:image/png;base64,"));
+    const capOk = await client2.login(state.expectedUser, state.expectedPass, "7890");
+    assert.equal(capOk.status, "ok");
+
+    // 退出登录彻底清除本地凭据与会话
+    client2.clearAuth();
+    assert.equal(client2.hasCredentials, false);
+    assert.equal(fs.existsSync(path.join(dir, "credentials.bin")), false);
+    assert.equal(fs.existsSync(path.join(dir, "session.bin")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("内网连通性探测与公网共享课表脱敏发布/订阅/更新/优雅报错", async () => {
+  const { transport } = createMockSchool();
+  const client = new SchoolClient(null, { transport });
+  const probeOk = await client.probeIntranet(2000);
+  assert.equal(probeOk.ok, true);
+
+  const offlineClient = new SchoolClient(null, {
+    transport: async () => { throw new Error("ECONNREFUSED"); }
+  });
+  const probeFail = await offlineClient.probeIntranet(2000);
+  assert.equal(probeFail.ok, false);
+  assert.match(probeFail.message, /未连接到校园内网/);
+
+  // 1) 测试自有域名 https://class.violet27chen.com/xxxxxx（域名未部署时透明回退中转，仍输出统一短链）
+  const remote = new Map();
+  const mockFallbackRelay = async (urlStr, opts) => {
+    const u = new URL(urlStr);
+    if (u.hostname === "class.violet27chen.com") {
+      throw new Error("ENOTFOUND class.violet27chen.com");
+    }
+    if (u.pathname === "/update" && opts.method === "POST") {
+      const key = u.searchParams.get("key");
+      const val = new URLSearchParams(opts.body).get("value") || "";
+      if (!val) remote.delete(key);
+      else remote.set(key, val);
+      const txt = JSON.stringify({ status: 1, data: { key, url: `https://textdb.online/${key}` } });
+      return { status: 200, headers: {}, text: () => txt };
+    }
+    const key = u.pathname.replace(/^\//, "");
+    const val = remote.get(key) || "";
+    return { status: 200, headers: {}, text: () => val };
+  };
+
+  const snap = {
+    Saved: "2026-12-04T01:30:00Z",
+    Term: "2026–2027 学年 · 第一学期",
+    Student: { Name: "林星辰", Id: "20249999", ClassName: "软工2401班", Major: "软件工程" },
+    Lessons: [{ Day: "星期五", Period: "1-2节", Name: "操作系统", Room: "明德楼 108", Weeks: "1-16周", Teacher: "周涛" }],
+    Clock: { Monday: "2026-08-31", Bells: { "1": { Start: "08:00", End: "08:40", Group: "1", Part: "上午" } } }
+  };
+
+  // 脱敏校验：绝不泄露学号或真实姓名（默认隐藏姓名）
+  const payload = buildSharedPayload(snap, { hideName: true });
+  const rawPayload = JSON.stringify(payload);
+  assert.equal(rawPayload.includes("20249999"), false, "Student ID must NEVER be shared");
+  assert.equal(rawPayload.includes("林星辰"), false, "Student name hidden when hideName=true");
+  assert.equal(payload.sharedBy, "软工2401班同学");
+
+  const key = createShareKey();
+  assert.match(key, /^[a-z0-9]{6}$/, "Short code must be 6 chars");
+  const pub = await publishShared(key, payload, mockFallbackRelay);
+  assert.equal(pub.url, `https://class.violet27chen.com/${key}`);
+
+  // 同班同学免登录从短链接或 6 位短码拉取
+  const sub = await fetchShared(pub.url, mockFallbackRelay);
+  assert.equal(sub.snapshot.Term, snap.Term);
+  assert.equal(sub.snapshot.Student.IsShared, true);
+  assert.equal(sub.snapshot.Lessons.length, 1);
+  assert.equal(sub.snapshot.Lessons[0].Room, "明德楼 108");
+
+  const subByCode = await fetchShared(key, mockFallbackRelay);
+  assert.equal(subByCode.url, `https://class.violet27chen.com/${key}`);
+
+  // 共享者调课更新后推送到同一短链 -> 同学立即拉取到新教室
+  snap.Lessons[0].Room = "实训楼 502";
+  await publishShared(key, buildSharedPayload(snap, { hideName: true }), mockFallbackRelay);
+  const sub2 = await fetchShared(pub.url, mockFallbackRelay);
+  assert.equal(sub2.snapshot.Lessons[0].Room, "实训楼 502");
+
+  // 停止共享后同学拉取应给出清晰中文报错
+  await deleteShared(key, mockFallbackRelay);
+  await assert.rejects(() => fetchShared(pub.url, mockFallbackRelay), /共享链接内容为空/);
+
+  // 2) 测试自有域名 Worker 已部署时的直连路径
+  const kv = new Map();
+  const mockOwnDomain = async (urlStr, opts) => {
+    const u = new URL(urlStr);
+    assert.equal(u.hostname, "class.violet27chen.com", "Must hit custom domain directly when deployed");
+    if (opts.method === "PUT" && u.pathname.startsWith("/api/share/")) {
+      kv.set(u.pathname.slice("/api/share/".length), opts.body);
+      return { status: 200, headers: {}, text: () => JSON.stringify({ ok: true }) };
+    }
+    if (opts.method === "GET") {
+      const data = kv.get(u.pathname.replace(/^\//, ""));
+      return data ? { status: 200, headers: {}, text: () => data } : { status: 404, headers: {}, text: () => "" };
+    }
+    return { status: 200, headers: {}, text: () => "{}" };
+  };
+  const pubOwn = await publishShared(key, buildSharedPayload(snap, { hideName: true }), mockOwnDomain);
+  assert.equal(pubOwn.url, `https://class.violet27chen.com/${key}`);
+  const subOwn = await fetchShared(pubOwn.url, mockOwnDomain);
+  assert.equal(subOwn.snapshot.Lessons[0].Room, "实训楼 502");
+
+  // 无效链接应优雅报错
+  await assert.rejects(() => fetchShared("not a url", mockFallbackRelay), /共享链接格式无效/);
+});
+
+test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、防敏感字段与删除", async () => {
+  const workerMod = await import("../server/worker.js");
+  const worker = workerMod.default;
+
+  // 模拟 Cloudflare KV Namespace (getWithMetadata / put / delete)
+  const kvStore = new Map();
+  const env = {
+    SCHEDULES: {
+      async getWithMetadata(k) {
+        const entry = kvStore.get(k);
+        return entry ? { value: entry.value, metadata: entry.metadata } : { value: null, metadata: null };
+      },
+      async put(k, value, opts = {}) {
+        kvStore.set(k, { value, metadata: opts.metadata || null, ttl: opts.expirationTtl || 0 });
+      },
+      async delete(k) {
+        kvStore.delete(k);
+      }
+    }
+  };
+
+  // 将 Worker 包装为 shareClient 的 transport，端到端直连验证
+  const workerTransport = async (urlStr, opts = {}) => {
+    const req = new Request(urlStr, { method: opts.method || "GET", headers: opts.headers || {}, body: opts.body || undefined });
+    const res = await worker.fetch(req, env);
+    const txt = await res.text();
+    const hdrs = {};
+    res.headers.forEach((v, k) => { hdrs[k.toLowerCase()] = v; });
+    return { status: res.status, headers: hdrs, text: () => txt };
+  };
+
+  // 1. /health 检查
+  const health = await worker.fetch(new Request("https://class.violet27chen.com/health"), env);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).ok, true);
+
+  // 2. 拒绝含敏感字段的数据
+  const badRes = await worker.fetch(new Request("https://class.violet27chen.com/api/share/abc123", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Share-Token": "tok1" },
+    body: JSON.stringify({ lessons: [], password: "secret" })
+  }), env);
+  assert.equal(badRes.status, 400);
+
+  // 3. 通过 shareClient 直连 Worker 创建、更新、读取（含 ETag 304）
+  const code = createShareKey();
+  const ownerToken = createShareToken();
+  const snap = {
+    Saved: "2026-12-04T02:00:00Z",
+    Term: "2026–2027 学年 · 第一学期",
+    Student: { Name: "林星辰", Id: "20240001", ClassName: "软工2401班" },
+    Lessons: [{ Day: "星期一", Period: "1-2节", Name: "高等数学", Room: "A101", Weeks: "1-16周", Teacher: "李老师" }],
+    Clock: { Monday: "2026-08-31", Bells: {} }
+  };
+  const pub = await publishShared(code, buildSharedPayload(snap, { hideName: true }), { token: ownerToken, transport: workerTransport });
+  assert.equal(pub.url, `https://class.violet27chen.com/${code}`);
+
+  const sub = await fetchShared(pub.url, workerTransport);
+  assert.equal(sub.snapshot.Lessons[0].Room, "A101");
+
+  // 验证 ETag 缓存命中返回 304
+  const firstGet = await worker.fetch(new Request(pub.url), env);
+  const etag = firstGet.headers.get("ETag");
+  assert.ok(etag);
+  const cachedGet = await worker.fetch(new Request(pub.url, { headers: { "If-None-Match": etag } }), env);
+  assert.equal(cachedGet.status, 304);
+
+  // 4. 错误令牌尝试篡改或删除必须返回 403
+  await assert.rejects(
+    () => publishShared(code, buildSharedPayload(snap, { hideName: true }), { token: "wrong-token", transport: workerTransport }),
+    /无权修改/
+  );
+  const badDel = await worker.fetch(new Request(`https://class.violet27chen.com/api/share/${code}`, {
+    method: "DELETE",
+    headers: { "X-Share-Token": "wrong-token" }
+  }), env);
+  assert.equal(badDel.status, 403);
+
+  // 5. 正确令牌更新与删除后返回 404
+  snap.Lessons[0].Room = "B308";
+  await publishShared(code, buildSharedPayload(snap, { hideName: true }), { token: ownerToken, transport: workerTransport });
+  const sub2 = await fetchShared(pub.url, workerTransport);
+  assert.equal(sub2.snapshot.Lessons[0].Room, "B308");
+
+  await deleteShared(code, { token: ownerToken, transport: workerTransport });
+  await assert.rejects(() => fetchShared(pub.url, workerTransport), /不存在或已停止共享/);
+});
+
+test("课前 30 分钟提醒引擎：仅在 (0, 30] 分钟窗口内触发一次并支持跨天与周末下一节摘要", () => {
+  const snapshot = {
+    Term: "2026–2027 学年 · 第一学期",
+    Clock: { Monday: "2026-08-31", Bells: {} },
+    Lessons: [
+      { Day: "星期一", Period: "1-2节", Name: "高等数学", Room: "明德楼 108", Weeks: "1-16周", Teacher: "李老师" },
+      { Day: "星期一", Period: "6-7节", Name: "大学物理", Room: "笃行楼 202", Weeks: "2-16周(双)", Teacher: "张老师" },
+      { Day: "星期五", Period: "1-2节", Name: "操作系统", Room: "实训楼 308", Weeks: "1-16周", Teacher: "周老师" }
+    ]
+  };
+
+  // 第 1 周周一 2026-08-31（北京时间 UTC+8）
+  // 1) 07:25（距 08:00 还有 35 分钟）-> 不触发，不打扰
+  const t35 = Date.parse("2026-08-31T07:25:00+08:00");
+  const notified = new Set();
+  assert.equal(findDueReminders(snapshot, t35, notified, 30).length, 0);
+
+  // 2) 07:30（距 08:00 正好 30 分钟）-> 触发 1 条通知
+  const t30 = Date.parse("2026-08-31T07:30:00+08:00");
+  const due1 = findDueReminders(snapshot, t30, notified, 30);
+  assert.equal(due1.length, 1);
+  assert.equal(due1[0].minutesLeft, 30);
+  assert.match(due1[0].title, /30 分钟/);
+  assert.match(due1[0].body, /高等数学/);
+  assert.match(due1[0].body, /明德楼 108/);
+
+  // 记录去重 key 后，07:45 再次检查不再重复弹窗
+  notified.add(due1[0].key);
+  const t15 = Date.parse("2026-08-31T07:45:00+08:00");
+  assert.equal(findDueReminders(snapshot, t15, notified, 30).length, 0);
+
+  // 3) 08:05（已开课 5 分钟）-> 不触发
+  const tAfter = Date.parse("2026-08-31T08:05:00+08:00");
+  assert.equal(findDueReminders(snapshot, tAfter, new Set(), 30).length, 0);
+
+  // 4) 第 1 周为单周，13:35 不应触发双周的大学物理
+  const tOffWeek = Date.parse("2026-08-31T13:35:00+08:00");
+  assert.equal(findDueReminders(snapshot, tOffWeek, new Set(), 30).length, 0);
+
+  // 5) 第 2 周周一 13:35 -> 触发双周大学物理（距 14:00 还有 25 分钟）
+  const tEvenWeek = Date.parse("2026-09-07T13:35:00+08:00");
+  const due2 = findDueReminders(snapshot, tEvenWeek, new Set(), 30);
+  assert.equal(due2.length, 1);
+  assert.equal(due2[0].lesson.Name, "大学物理");
+  assert.equal(due2[0].minutesLeft, 25);
+
+  // 6) 托盘下一节课摘要：凌晨 01:30 指向今天早八；周五晚 22:30 顺延指向下周一早八
+  const dawn = findNextClassSummary(snapshot, Date.parse("2026-08-31T01:30:00+08:00"));
+  assert.equal(dawn.label, "今天");
+  assert.equal(dawn.start, "08:00");
+  assert.equal(dawn.lesson.Name, "高等数学");
+
+  const friNight = findNextClassSummary(snapshot, Date.parse("2026-09-04T22:30:00+08:00"));
+  assert.equal(friNight.label, "下周一");
+  assert.equal(friNight.lesson.Name, "高等数学");
+});

@@ -1,0 +1,1062 @@
+package com.guangzhi.schedule;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final long POLL_MS = 30000L;
+
+    private WebView webView;
+    private SecureStore store;
+    private SchoolClient client;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private volatile JSONObject saved = null;
+    private volatile boolean busy = false;
+    private volatile boolean autoSyncPaused = false;
+    private volatile boolean needsLogin = false;
+    private volatile boolean authBusy = false;
+    private volatile boolean credentialsRejected = false;
+    private volatile int loginNonce = 0;
+    private volatile String status = "正在读取本地缓存并检测网络…";
+    private volatile String authError = "";
+    private volatile String captchaImage = "";
+    private volatile boolean pageReady = false;
+
+    private volatile String intranetState = "checking";
+    private volatile long intranetLatency = 0L;
+    private volatile String intranetMsg = "正在检测校园内网连通性…";
+
+    private volatile String credState = "none";
+    private volatile String credMsg = "尚未登录教务账号";
+
+    private volatile JSONObject toast = null;
+    private volatile int toastSeq = 0;
+    private volatile boolean notifyEnabled = true;
+    private volatile boolean liveIslandEnabled = true;
+    private volatile boolean calendarSyncEnabled = false;
+    private volatile int calendarSyncedCount = 0;
+    private volatile String calendarSyncNote = "";
+    private volatile int lastCalendarHash = 0;
+    private GeolocationPermissions.Callback pendingGeoCallback = null;
+    private String pendingGeoOrigin = null;
+
+    // Share state
+    private volatile String shareMode = "account"; // "account" | "shared"
+    private volatile boolean publishEnabled = false;
+    private volatile String publishKey = "";
+    private volatile String publishToken = "";
+    private volatile String publishUrl = "";
+    private volatile String publishUpdatedAt = "";
+    private volatile String publishError = "";
+    private volatile boolean hideName = true;
+    private volatile String subscribeUrl = "";
+    private volatile String subscribeUpdatedAt = "";
+    private volatile String sharedBy = "";
+    private volatile String shareClassName = "";
+    private volatile boolean shareBusy = false;
+    private volatile String shareError = "";
+
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync(true);
+            mainHandler.postDelayed(this, POLL_MS);
+        }
+    };
+
+    private void emitToast(String kind, String msg) {
+        try {
+            toastSeq++;
+            JSONObject t = new JSONObject();
+            t.put("id", toastSeq);
+            t.put("kind", kind);
+            t.put("message", msg == null ? "" : msg);
+            toast = t;
+        } catch (Exception ignored) { }
+    }
+
+    private void writePlainCache(String name, String content) {
+        try {
+            File f = new File(getFilesDir(), name);
+            File tmp = new File(getFilesDir(), name + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            if (f.exists()) f.delete();
+            tmp.renameTo(f);
+        } catch (Exception ignored) { }
+    }
+
+    private String readPlainCache(String name) {
+        try {
+            File f = new File(getFilesDir(), name);
+            if (!f.exists()) return null;
+            byte[] buf = new byte[(int) f.length()];
+            try (FileInputStream fis = new FileInputStream(f)) {
+                int off = 0;
+                while (off < buf.length) {
+                    int r = fis.read(buf, off, buf.length - off);
+                    if (r < 0) break;
+                    off += r;
+                }
+            }
+            return new String(buf, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void removePlainCache(String name) {
+        try {
+            File f = new File(getFilesDir(), name);
+            if (f.exists()) f.delete();
+        } catch (Exception ignored) { }
+    }
+
+    private void persistTimetable(JSONObject snap) {
+        String json = snap.toString();
+        try { store.writeString("timetable.bin", json); } catch (Exception ignored) { }
+        writePlainCache("timetable.cache.json", json);
+        if (calendarSyncEnabled && CalendarSync.hasPermission(this)) {
+            int h = snap.optJSONArray("Lessons") != null ? snap.optJSONArray("Lessons").toString().hashCode() : 0;
+            if (h != lastCalendarHash) {
+                lastCalendarHash = h;
+                CalendarSync.SyncResult r = CalendarSync.syncTimetable(this, snap);
+                if (r.ok) {
+                    calendarSyncedCount = r.count;
+                    calendarSyncNote = r.message;
+                    getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putInt("calendar_synced_count", r.count).apply();
+                }
+            }
+        }
+    }
+
+    private JSONObject loadTimetable() {
+        String raw = store.readString("timetable.bin");
+        if (raw == null) raw = readPlainCache("timetable.cache.json");
+        if (raw == null) return null;
+        try { return new JSONObject(raw); } catch (Exception e) { return null; }
+    }
+
+    private void persistShareConfig() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("mode", shareMode);
+            o.put("publishEnabled", publishEnabled);
+            o.put("publishKey", publishKey);
+            o.put("publishToken", publishToken);
+            o.put("publishUrl", publishUrl);
+            o.put("publishUpdatedAt", publishUpdatedAt);
+            o.put("publishError", publishError);
+            o.put("hideName", hideName);
+            o.put("subscribeUrl", subscribeUrl);
+            o.put("subscribeUpdatedAt", subscribeUpdatedAt);
+            o.put("sharedBy", sharedBy);
+            o.put("className", shareClassName);
+            writePlainCache("share.config.json", o.toString());
+        } catch (Exception ignored) { }
+    }
+
+    private void loadShareConfig() {
+        String raw = readPlainCache("share.config.json");
+        if (raw == null) return;
+        try {
+            JSONObject o = new JSONObject(raw);
+            shareMode = o.optString("mode", "account");
+            publishEnabled = o.optBoolean("publishEnabled", false);
+            publishKey = o.optString("publishKey", "");
+            publishToken = o.optString("publishToken", "");
+            publishUrl = o.optString("publishUrl", "");
+            publishUpdatedAt = o.optString("publishUpdatedAt", "");
+            publishError = o.optString("publishError", "");
+            hideName = o.optBoolean("hideName", true);
+            subscribeUrl = o.optString("subscribeUrl", "");
+            subscribeUpdatedAt = o.optString("subscribeUpdatedAt", "");
+            sharedBy = o.optString("sharedBy", "");
+            shareClassName = o.optString("className", "");
+        } catch (Exception ignored) { }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        store = new SecureStore(this);
+        client = new SchoolClient(store);
+        SharedPreferences np = getSharedPreferences("gz_notify_prefs", MODE_PRIVATE);
+        notifyEnabled = np.getBoolean("enabled", true);
+        liveIslandEnabled = np.getBoolean("live_island", true);
+        calendarSyncEnabled = np.getBoolean("calendar_sync", false);
+        calendarSyncedCount = np.getInt("calendar_synced_count", 0);
+        ClassReminderReceiver.ensureChannel(this);
+        loadShareConfig();
+        saved = loadTimetable();
+        if (saved != null) ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
+        if (client.hasCredentials()) {
+            credState = "verified";
+            credMsg = "已保存账号 " + client.getSavedUsername();
+        }
+        if (saved != null) {
+            status = "shared".equals(shareMode)
+                    ? "已加载本地缓存（公网共享模式），正在检查更新…"
+                    : "已加载本地缓存课表，正在连接教务系统…";
+        }
+
+        webView = new WebView(this);
+        webView.setFitsSystemWindows(true);
+        webView.setBackgroundColor(0xFFF4F6FB);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setSupportZoom(false);
+        ws.setBuiltInZoomControls(false);
+        ws.setTextZoom(100);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NORMAL);
+        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+        ws.setGeolocationEnabled(true);
+
+        webView.addJavascriptInterface(new Bridge(), "__gzAndroid");
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    pendingGeoOrigin = origin;
+                    pendingGeoCallback = callback;
+                    requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 1002);
+                } else {
+                    callback.invoke(origin, true, false);
+                }
+            }
+        });
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return request.isForMainFrame();
+            }
+        });
+        setContentView(webView);
+        webView.loadUrl("file:///android_asset/ui.html");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 1001) {
+            publish();
+        } else if (requestCode == 1002 && pendingGeoCallback != null) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            pendingGeoCallback.invoke(pendingGeoOrigin, granted, false);
+            pendingGeoCallback = null;
+            pendingGeoOrigin = null;
+        } else if (requestCode == 1003) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                calendarSyncEnabled = true;
+                getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putBoolean("calendar_sync", true).apply();
+                syncCalendarAsync(true);
+            } else {
+                calendarSyncEnabled = false;
+                getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putBoolean("calendar_sync", false).apply();
+                emitToast("warn", "未授予日历权限，无法同步到系统日历上原子岛/流体云。");
+                publish();
+            }
+        }
+    }
+
+    private void syncCalendarAsync(boolean showToast) {
+        io.execute(() -> {
+            if (!calendarSyncEnabled || !CalendarSync.hasPermission(this) || saved == null) return;
+            CalendarSync.SyncResult r = CalendarSync.syncTimetable(this, saved);
+            if (r.ok) {
+                calendarSyncedCount = r.count;
+                calendarSyncNote = r.message;
+                getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putInt("calendar_synced_count", r.count).apply();
+                if (showToast) emitToast("ok", r.message);
+            } else if (showToast) {
+                calendarSyncNote = r.message;
+                emitToast("error", r.message);
+            }
+            publish();
+        });
+    }
+
+    private boolean hasNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 && notifyEnabled) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1001);
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mainHandler.removeCallbacks(pollTask);
+        mainHandler.postDelayed(pollTask, POLL_MS);
+        if (saved != null) ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
+        if (pageReady) {
+            publish();
+            if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        mainHandler.removeCallbacks(pollTask);
+    }
+
+    @Override
+    public void onBackPressed() {
+        webView.evaluateJavascript("(function(){var d=document.querySelector('dialog[open]');if(d){d.querySelector('.icon-close')?.click();return '1';}return '0';})()", val -> {
+            if (!"\"1\"".equals(val)) super.onBackPressed();
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacks(pollTask);
+        io.shutdownNow();
+        if (webView != null) webView.destroy();
+        super.onDestroy();
+    }
+
+    private String formatIso(String iso) {
+        if (iso == null || iso.isEmpty()) return "";
+        try {
+            String normalized = iso.replaceAll("\\.\\d+Z$", "Z");
+            SimpleDateFormat inFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            inFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date d = inFmt.parse(normalized);
+            if (d == null) return "";
+            SimpleDateFormat outFmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+            outFmt.setTimeZone(TimeZone.getTimeZone("GMT+8"));
+            return outFmt.format(d);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void publish() {
+        if (!pageReady) return;
+        try {
+            boolean isShared = "shared".equals(shareMode) && !subscribeUrl.isEmpty();
+
+            JSONObject auth = new JSONObject();
+            auth.put("busy", authBusy);
+            auth.put("error", authError);
+            auth.put("captcha", captchaImage);
+            auth.put("nonce", loginNonce);
+
+            JSONObject net = new JSONObject();
+            if (isShared) {
+                net.put("state", "shared");
+                net.put("latencyMs", 0);
+                net.put("message", "公网共享模式 · 无需连接校园内网");
+            } else {
+                net.put("state", intranetState);
+                net.put("latencyMs", intranetLatency);
+                net.put("message", intranetMsg);
+            }
+
+            JSONObject cred = new JSONObject();
+            if (isShared) {
+                cred.put("state", "shared");
+                cred.put("message", "已免登录订阅：" + (!sharedBy.isEmpty() ? sharedBy : (!shareClassName.isEmpty() ? shareClassName : "共享课表")));
+            } else {
+                cred.put("state", credState);
+                cred.put("message", credMsg);
+            }
+
+            JSONObject share = new JSONObject();
+            share.put("mode", isShared ? "shared" : "account");
+            share.put("publishEnabled", publishEnabled && !publishUrl.isEmpty());
+            share.put("publishUrl", publishUrl);
+            share.put("publishUpdatedAt", formatIso(publishUpdatedAt));
+            share.put("publishError", publishError);
+            share.put("hideName", hideName);
+            share.put("subscribeUrl", subscribeUrl);
+            share.put("subscribeUpdatedAt", formatIso(subscribeUpdatedAt));
+            share.put("sharedBy", sharedBy);
+            share.put("className", shareClassName);
+            share.put("busy", shareBusy);
+            share.put("error", shareError);
+
+            JSONObject state = new JSONObject();
+            JSONObject snap = saved;
+            state.put("snapshot", snap == null ? JSONObject.NULL : snap);
+            state.put("loading", busy);
+            state.put("login", !isShared && needsLogin);
+            state.put("status", status);
+            state.put("updated", snap != null ? formatIso(snap.optString("Saved", "")) : "");
+            state.put("account", client.getSavedUsername());
+            Object student = (snap != null && !snap.isNull("Student")) ? snap.optJSONObject("Student") : JSONObject.NULL;
+            state.put("student", student == null ? JSONObject.NULL : student);
+            state.put("hasCredentials", client.hasCredentials());
+            state.put("intranet", net);
+            state.put("credState", cred);
+            state.put("share", share);
+            state.put("toast", toast == null ? JSONObject.NULL : toast);
+            JSONObject notifyObj = new JSONObject();
+            notifyObj.put("enabled", notifyEnabled);
+            notifyObj.put("liveIsland", liveIslandEnabled);
+            notifyObj.put("calendarSync", calendarSyncEnabled);
+            notifyObj.put("calendarPermOk", CalendarSync.hasPermission(this));
+            notifyObj.put("calendarSyncedCount", calendarSyncedCount);
+            notifyObj.put("calendarNote", calendarSyncNote);
+            notifyObj.put("closeToTray", false);
+            notifyObj.put("platform", "android");
+            notifyObj.put("notifPermOk", hasNotificationPermission());
+            notifyObj.put("overlayOk", DynamicIslandService.canDraw(this));
+            notifyObj.put("batteryOk", ClassReminderReceiver.isIgnoringBatteryOptimizations(this));
+            notifyObj.put("exactAlarmOk", ClassReminderReceiver.canScheduleExactAlarms(this));
+            notifyObj.put("islandSupported", Build.VERSION.SDK_INT >= 36);
+            notifyObj.put("islandOk", ClassReminderReceiver.canPostPromotedNotifications(this));
+            notifyObj.put("nextAlarm", ClassReminderReceiver.describeNextAlarm(this, snap, notifyEnabled));
+            state.put("notify", notifyObj);
+            state.put("auth", auth);
+
+            final String payload = state.toString();
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.__gzPushState && window.__gzPushState(" + payload + ");", null);
+                }
+            });
+        } catch (Exception ignored) { }
+    }
+
+    private void checkIntranetAsync() {
+        if ("shared".equals(shareMode)) {
+            publish();
+            return;
+        }
+        io.execute(() -> {
+            intranetState = "checking";
+            intranetMsg = "正在检测校园内网连通性…";
+            publish();
+            SchoolClient.ProbeResult r = client.probeIntranet();
+            intranetState = r.ok ? "ok" : "offline";
+            intranetLatency = r.latencyMs;
+            intranetMsg = r.message;
+            publish();
+        });
+    }
+
+    private JSONObject fetchWithAutoRelogin() throws Exception {
+        try {
+            JSONObject data = client.fetchTimetable();
+            intranetState = "ok";
+            intranetMsg = "校园内网已连通";
+            credState = "verified";
+            credMsg = "账号密码验证通过";
+            return data;
+        } catch (SchoolClient.SignInRequiredException e) {
+            if (!client.hasCredentials() || credentialsRejected) throw e;
+        }
+        SchoolClient.LoginResult res = client.relogin();
+        intranetState = "ok";
+        intranetMsg = "校园内网已连通";
+        if ("ok".equals(res.status)) {
+            credState = "verified";
+            credMsg = "账号密码验证通过";
+            client.persistSession();
+            return client.fetchTimetable();
+        }
+        credentialsRejected = true;
+        if ("needCaptcha".equals(res.status)) {
+            credState = "captcha";
+            credMsg = res.message.isEmpty() ? "教务系统要求输入验证码" : res.message;
+        } else {
+            credState = "invalid";
+            credMsg = res.message.isEmpty() ? "账号或密码不正确，请重新登录" : res.message;
+        }
+        String reason = !res.message.isEmpty()
+                ? res.message + " 请在软件内重新登录。"
+                : "已保存的教务账号验证未通过，请重新登录。";
+        throw new SchoolClient.SignInRequiredException(reason, true);
+    }
+
+    private void pushShareUpdateIfNeeded(JSONObject snap) {
+        if (!"account".equals(shareMode) || !publishEnabled || publishKey.isEmpty()) return;
+        try {
+            JSONObject payload = ShareClient.buildPayload(snap, hideName);
+            ShareClient.PublishResult r = ShareClient.publish(publishKey, payload, publishToken);
+            publishUrl = r.url;
+            publishUpdatedAt = r.updatedAt;
+            publishError = "";
+            persistShareConfig();
+        } catch (Exception e) {
+            publishError = "公网共享推送失败：" + (e.getMessage() == null ? "公网不可达" : e.getMessage());
+            persistShareConfig();
+        }
+    }
+
+    private void syncAsync() { syncAsync(false); }
+
+    private void syncAsync(boolean isAuto) {
+        if (busy || authBusy) return;
+        if (isAuto && autoSyncPaused) return;
+        if (!isAuto) autoSyncPaused = false;
+        io.execute(() -> {
+            if (busy || authBusy) return;
+            if (isAuto && autoSyncPaused) return;
+            if ("shared".equals(shareMode) && !subscribeUrl.isEmpty()) {
+                busy = true;
+                status = "正在从公网共享链接拉取最新课表…";
+                publish();
+                try {
+                    ShareClient.FetchResult res = ShareClient.fetch(subscribeUrl);
+                    persistTimetable(res.snapshot);
+                    saved = res.snapshot;
+                    ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
+                    subscribeUpdatedAt = res.updatedAt;
+                    sharedBy = res.sharedBy;
+                    shareClassName = res.className;
+                    shareError = "";
+                    persistShareConfig();
+                    status = "已从公网共享课表同步 · 每 30 秒自动检查更新";
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? "公网共享链接拉取失败" : e.getMessage();
+                    shareError = msg;
+                    status = saved != null ? ("共享课表拉取失败（" + msg + "），当前显示本地离线缓存。") : ("共享课表拉取失败：" + msg);
+                } finally {
+                    busy = false;
+                    publish();
+                }
+                return;
+            }
+
+            busy = true;
+            status = "正在连接校园内网获取课表…";
+            publish();
+            try {
+                JSONObject next = fetchWithAutoRelogin();
+                JSONObject prev = saved;
+                if (prev != null && next.optString("Term").equals(prev.optString("Term"))) {
+                    SchoolClient.mergeClock(next.optJSONObject("Clock"), prev.optJSONObject("Clock"));
+                }
+                persistTimetable(next);
+                saved = next;
+                needsLogin = false;
+                ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
+                status = "已同步 · 每 30 秒自动检查调课";
+                client.persistSession();
+                pushShareUpdateIfNeeded(next);
+            } catch (SchoolClient.SignInRequiredException e) {
+                needsLogin = true;
+                intranetState = "ok";
+                intranetMsg = "校园内网已连通";
+                if (!e.credentialsRejected) {
+                    if (client.hasCredentials()) {
+                        credState = "invalid";
+                        credMsg = "登录状态已失效，请重新登录";
+                    } else {
+                        credState = "none";
+                        credMsg = "尚未登录教务账号";
+                    }
+                }
+                String msg = e.getMessage();
+                status = (msg != null && !msg.isEmpty()) ? msg : "校园内网已连通，请登录教务账号或导入同学的共享课表链接。";
+            } catch (SocketTimeoutException e) {
+                intranetState = "offline";
+                intranetMsg = "连接校园内网超时（172.20.1.12 无响应）";
+                status = saved != null ? "未连接校园内网 · 当前显示本地离线缓存课表，连网后自动同步。" : "未连接校园内网 · 请连校园 Wi-Fi，或通过「共享」免登录导入课表。";
+            } catch (IOException e) {
+                intranetState = "offline";
+                intranetMsg = "未连接到校园内网（无法访问 172.20.1.12）";
+                status = saved != null ? "未连接校园内网 · 当前显示本地离线缓存课表，连网后自动同步。" : "未连接校园内网 · 请连校园 Wi-Fi，或通过「共享」免登录导入课表。";
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? "同步发生未知异常" : e.getMessage();
+                status = saved != null ? ("同步失败（" + msg + "），仍显示本地缓存课表。") : ("同步失败：" + msg);
+                emitToast("error", msg);
+            } finally {
+                busy = false;
+                publish();
+            }
+        });
+    }
+
+    private void loginAsync(String rawJson) {
+        if (authBusy) return;
+        io.execute(() -> {
+            if (authBusy) return;
+            String username = "", password = "", captcha = "";
+            try {
+                JSONObject obj = new JSONObject(rawJson);
+                username = obj.optString("username", "").trim();
+                password = obj.optString("password", "");
+                captcha = obj.optString("captcha", "").trim();
+            } catch (Exception ignored) { }
+
+            authBusy = true;
+            authError = "";
+            publish();
+            try {
+                SchoolClient.LoginResult res = client.login(username, password, captcha, true);
+                intranetState = "ok";
+                intranetMsg = "校园内网已连通";
+                if ("ok".equals(res.status)) {
+                    client.saveCredentials(username, password);
+                    client.persistSession();
+                    shareMode = "account";
+                    persistShareConfig();
+                    credentialsRejected = false;
+                    needsLogin = false;
+                    credState = "verified";
+                    credMsg = "账号密码验证通过";
+                    authError = "";
+                    captchaImage = "";
+                    authBusy = false;
+                    loginNonce++;
+                    emitToast("ok", "教务账号验证成功，正在同步最新课表。");
+                    publish();
+                    syncAsync();
+                    return;
+                }
+                authError = res.message.isEmpty() ? "账号或密码不正确，请检查后重试。" : res.message;
+                captchaImage = "needCaptcha".equals(res.status) ? res.captchaImage : "";
+                credState = "needCaptcha".equals(res.status) ? "captcha" : "invalid";
+                credMsg = authError;
+            } catch (SocketTimeoutException e) {
+                intranetState = "offline";
+                intranetMsg = "连接校园内网超时（请确认已连校园 Wi-Fi）";
+                authError = "连接校园内网超时，请确认已连校园 Wi-Fi 后重试。";
+            } catch (IOException e) {
+                intranetState = "offline";
+                intranetMsg = "未连接到校园内网（无法访问 172.20.1.12）";
+                authError = "无法连接校园内网（172.20.1.12），请确认已连校园网。";
+            } catch (Exception e) {
+                authError = e.getMessage() == null ? "登录时出现异常，请稍后重试。" : e.getMessage();
+            } finally {
+                if (authBusy) {
+                    authBusy = false;
+                    publish();
+                }
+            }
+        });
+    }
+
+    private final class Bridge {
+        @JavascriptInterface
+        public void ready() {
+            pageReady = true;
+            publish();
+            if (!"shared".equals(shareMode)) checkIntranetAsync();
+            syncAsync();
+        }
+
+        @JavascriptInterface
+        public void sync() { syncAsync(); }
+
+        @JavascriptInterface
+        public void online() {
+            if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync(true);
+            else checkIntranetAsync();
+        }
+
+        @JavascriptInterface
+        public void checkIntranet() { checkIntranetAsync(); }
+
+        @JavascriptInterface
+        public void login(String json) { loginAsync(json); }
+
+        @JavascriptInterface
+        public void refreshCaptcha() {
+            if (authBusy) return;
+            io.execute(() -> {
+                try {
+                    String img = client.refreshCaptcha();
+                    if (img != null && !img.isEmpty()) {
+                        captchaImage = img;
+                    } else {
+                        authError = "验证码刷新失败，请重试。";
+                    }
+                } catch (Exception e) {
+                    authError = "无法获取验证码图片，请确认校园内网连接。";
+                }
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelLogin() {
+            client.clearPendingLogin();
+            authError = "";
+            captchaImage = "";
+            publish();
+        }
+
+        @JavascriptInterface
+        public void clearTimetable() {
+            if (busy || authBusy) return;
+            io.execute(() -> {
+                store.remove("timetable.bin");
+                removePlainCache("timetable.cache.json");
+                saved = null;
+                autoSyncPaused = true;
+                ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
+                if ("shared".equals(shareMode)) {
+                    shareMode = "account";
+                    subscribeUrl = "";
+                    subscribeUpdatedAt = "";
+                    sharedBy = "";
+                    shareClassName = "";
+                    shareError = "";
+                    persistShareConfig();
+                    if (!client.hasCredentials()) {
+                        needsLogin = true;
+                        credState = "none";
+                        credMsg = "尚未登录教务账号";
+                    }
+                }
+                status = client.hasCredentials()
+                        ? "本地课表已清空，点击右上角「同步」可随时重新拉取。"
+                        : "本地课表已清空，请登录教务账号或导入共享链接。";
+                emitToast("info", "已清空本地课表数据。");
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void logout() {
+            if (authBusy) return;
+            io.execute(() -> {
+                if (publishEnabled && !publishKey.isEmpty()) ShareClient.delete(publishKey, publishToken);
+                client.clearAuth();
+                store.remove("timetable.bin");
+                removePlainCache("timetable.cache.json");
+                ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
+                shareMode = "account";
+                publishEnabled = false;
+                publishKey = "";
+                publishToken = "";
+                publishUrl = "";
+                publishUpdatedAt = "";
+                publishError = "";
+                subscribeUrl = "";
+                subscribeUpdatedAt = "";
+                sharedBy = "";
+                shareClassName = "";
+                shareError = "";
+                persistShareConfig();
+                saved = null;
+                autoSyncPaused = false;
+                needsLogin = true;
+                credentialsRejected = false;
+                credState = "none";
+                credMsg = "尚未登录教务账号";
+                authError = "";
+                captchaImage = "";
+                loginNonce++;
+                status = "已退出登录，本机保存的账号密码与课表缓存已清除。";
+                emitToast("info", "已退出登录并清除本地账号与课表缓存。");
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void startShare(String json) {
+            if (shareBusy) return;
+            io.execute(() -> {
+                if (saved == null) {
+                    shareError = "当前还没有课表数据可共享，请先登录教务同步一次课表。";
+                    publish();
+                    return;
+                }
+                shareBusy = true;
+                shareError = "";
+                publish();
+                try {
+                    boolean nextHide = hideName;
+                    try {
+                        JSONObject o = new JSONObject(json);
+                        if (o.has("hideName")) nextHide = o.optBoolean("hideName", true);
+                    } catch (Exception ignored) { }
+                    String key = publishKey.isEmpty() ? ShareClient.createShareKey() : publishKey;
+                    String token = publishToken.isEmpty() ? ShareClient.createShareToken() : publishToken;
+                    JSONObject payload = ShareClient.buildPayload(saved, nextHide);
+                    ShareClient.PublishResult r = ShareClient.publish(key, payload, token);
+                    publishEnabled = true;
+                    publishKey = r.key;
+                    publishToken = token;
+                    publishUrl = r.url;
+                    publishUpdatedAt = r.updatedAt;
+                    publishError = "";
+                    hideName = nextHide;
+                    persistShareConfig();
+                    emitToast("ok", "公网共享课表已开启！复制链接发给同学即可免登录同步。");
+                } catch (Exception e) {
+                    shareError = e.getMessage() == null ? "开启公网共享失败，请检查公网连接。" : e.getMessage();
+                    emitToast("error", shareError);
+                } finally {
+                    shareBusy = false;
+                    publish();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopShare() {
+            if (shareBusy) return;
+            io.execute(() -> {
+                shareBusy = true;
+                shareError = "";
+                publish();
+                try {
+                    ShareClient.delete(publishKey, publishToken);
+                    publishEnabled = false;
+                    publishKey = "";
+                    publishToken = "";
+                    publishUrl = "";
+                    publishUpdatedAt = "";
+                    publishError = "";
+                    persistShareConfig();
+                    emitToast("info", "已停止共享并清除公网共享数据。");
+                } finally {
+                    shareBusy = false;
+                    publish();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void subscribeShare(String json) {
+            if (shareBusy) return;
+            io.execute(() -> {
+                String rawUrl = "";
+                try { rawUrl = new JSONObject(json).optString("url", "").trim(); } catch (Exception ignored) { }
+                shareBusy = true;
+                shareError = "";
+                publish();
+                try {
+                    ShareClient.FetchResult res = ShareClient.fetch(rawUrl);
+                    persistTimetable(res.snapshot);
+                    saved = res.snapshot;
+                    ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
+                    shareMode = "shared";
+                    subscribeUrl = res.url;
+                    subscribeUpdatedAt = res.updatedAt;
+                    sharedBy = res.sharedBy;
+                    shareClassName = res.className;
+                    persistShareConfig();
+                    autoSyncPaused = false;
+                    needsLogin = false;
+                    status = "已订阅公网共享课表 · 每 30 秒自动检查更新（无需校园网）";
+                    emitToast("ok", "已成功订阅「" + res.sharedBy + "」的课表，后续将通过公网自动同步！");
+                } catch (Exception e) {
+                    shareError = e.getMessage() == null ? "导入共享链接失败，请检查链接和公网连接。" : e.getMessage();
+                    emitToast("error", shareError);
+                } finally {
+                    shareBusy = false;
+                    publish();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void unsubscribeShare() {
+            if (shareBusy) return;
+            io.execute(() -> {
+                shareMode = "account";
+                subscribeUrl = "";
+                subscribeUpdatedAt = "";
+                sharedBy = "";
+                shareClassName = "";
+                shareError = "";
+                persistShareConfig();
+                if (!client.hasCredentials()) {
+                    saved = null;
+                    store.remove("timetable.bin");
+                    removePlainCache("timetable.cache.json");
+                    needsLogin = true;
+                    credState = "none";
+                    credMsg = "尚未登录教务账号";
+                    status = "已退出共享订阅，可登录自己的教务账号或导入其他共享链接。";
+                } else {
+                    status = "已切回个人教务账号模式。";
+                }
+                emitToast("info", "已退出共享课表订阅。");
+                publish();
+                if (client.hasCredentials()) syncAsync();
+            });
+        }
+
+        @JavascriptInterface
+        public void updateNotify(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                if (o.has("enabled")) notifyEnabled = o.optBoolean("enabled", true);
+                if (o.has("liveIsland")) liveIslandEnabled = o.optBoolean("liveIsland", true);
+                if (o.has("calendarSync")) {
+                    boolean wantCal = o.optBoolean("calendarSync", false);
+                    if (wantCal && !CalendarSync.hasPermission(MainActivity.this)) {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            mainHandler.post(() -> requestPermissions(new String[] {
+                                    Manifest.permission.READ_CALENDAR,
+                                    Manifest.permission.WRITE_CALENDAR
+                            }, 1003));
+                        }
+                    } else {
+                        calendarSyncEnabled = wantCal;
+                        getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putBoolean("calendar_sync", calendarSyncEnabled).apply();
+                        if (calendarSyncEnabled) {
+                            syncCalendarAsync(true);
+                        } else {
+                            io.execute(() -> {
+                                CalendarSync.SyncResult r = CalendarSync.clearSynced(MainActivity.this);
+                                calendarSyncedCount = 0;
+                                calendarSyncNote = r.message;
+                                getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putInt("calendar_synced_count", 0).apply();
+                                emitToast("info", r.message);
+                                publish();
+                            });
+                        }
+                    }
+                }
+                getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit()
+                        .putBoolean("enabled", notifyEnabled)
+                        .putBoolean("live_island", liveIslandEnabled)
+                        .apply();
+                if (notifyEnabled) mainHandler.post(() -> requestNotificationPermissionIfNeeded());
+                if (!notifyEnabled || !liveIslandEnabled) ClassReminderReceiver.cancelIsland(MainActivity.this);
+                ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
+                publish();
+            } catch (Exception ignored) { }
+        }
+
+        @JavascriptInterface
+        public void syncCalendarNow() {
+            if (!CalendarSync.hasPermission(MainActivity.this)) {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    mainHandler.post(() -> requestPermissions(new String[] {
+                            Manifest.permission.READ_CALENDAR,
+                            Manifest.permission.WRITE_CALENDAR
+                    }, 1003));
+                }
+                return;
+            }
+            calendarSyncEnabled = true;
+            getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit().putBoolean("calendar_sync", true).apply();
+            syncCalendarAsync(true);
+        }
+
+        @JavascriptInterface
+        public void clearCalendarNow() {
+            calendarSyncEnabled = false;
+            getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit()
+                    .putBoolean("calendar_sync", false)
+                    .putInt("calendar_synced_count", 0)
+                    .apply();
+            io.execute(() -> {
+                CalendarSync.SyncResult r = CalendarSync.clearSynced(MainActivity.this);
+                calendarSyncedCount = 0;
+                calendarSyncNote = r.message;
+                emitToast(r.ok ? "info" : "error", r.message);
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void testNotify() {
+            mainHandler.post(() -> {
+                requestNotificationPermissionIfNeeded();
+                ClassReminderReceiver.sendTest(MainActivity.this, saved, liveIslandEnabled);
+                if (liveIslandEnabled && !DynamicIslandService.canDraw(MainActivity.this)) {
+                    emitToast("warn", "已发测试通知；要显示顶部黑色灵动岛胶囊，请先开启「悬浮窗（灵动岛）」权限。");
+                } else {
+                    emitToast("ok", liveIslandEnabled ? "已弹出顶部黑色灵动岛胶囊与测试通知，点击胶囊可展开！" : "已发送系统测试通知，请查看手机通知栏。");
+                }
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void openSystemSetting(String kind) {
+            mainHandler.post(() -> {
+                String k = kind == null ? "" : kind.trim();
+                try {
+                    if ("notifPerm".equals(k)) {
+                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1001);
+                            return;
+                        }
+                        k = "notification";
+                    }
+                    Intent i;
+                    if ("overlay".equals(k) && Build.VERSION.SDK_INT >= 23) {
+                        i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                    } else if ("battery".equals(k) && Build.VERSION.SDK_INT >= 23) {
+                        i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                    } else if ("alarm".equals(k) && Build.VERSION.SDK_INT >= 31) {
+                        i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                    } else if ("notification".equals(k) && Build.VERSION.SDK_INT >= 26) {
+                        i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                    }
+                    startActivity(i);
+                } catch (Exception e) {
+                    try {
+                        Intent fb = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        fb.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(fb);
+                    } catch (Exception ignored) { }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void clearToast() {
+            toast = null;
+            publish();
+        }
+    }
+}

@@ -1,0 +1,149 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {academicCalendar,buildColorMap,campusTime,findNextLesson,formatCountdown,GZ_DEFAULT_BELLS,lessonColorKey,lessonsForView,level,weekNumber,occurs,periods} from "./clock.mjs";
+import {timetable} from "./timetable.mjs";
+import {CAMPUS_GATES,OFFICIAL_BUILDINGS,planCampusRoute} from "./campusRouter.mjs";
+const calendar={Monday:"2026-09-07",Bells:{1:{Start:"08:00",End:"08:45"},2:{Start:"08:55",End:"09:40"}}};
+const lesson={Day:"周四",Period:"1–2节",Weeks:"1-16周(双)"};
+const now=time=>campusTime(Date.parse("2026-12-10T"+time+":00+08:00"));
+test("上课时刻、课间与下课时刻",()=>{
+  for(const [t,state] of [["07:59","weekly"],["08:00","live"],["08:44","live"],["08:45","weekly"],["08:54","weekly"],["08:55","live"],["09:40","weekly"]])
+    assert.equal(level(lesson,calendar,now(t)),state,t);
+});
+test("周次、星期、历史周和未知周次",()=>{
+  assert.equal(weekNumber(calendar.Monday,now("08:20").date),14);
+  assert.equal(level({...lesson,Day:"周一"},calendar,now("08:20")),"weekly");
+  for(const w of ["1-16周(单)","另行通知",""])assert.equal(level({...lesson,Weeks:w},calendar,now("08:20")),"quiet");
+  assert.equal(level(lesson,calendar,now("08:20"),13),"quiet");
+  assert.equal(level(lesson,{},now("08:20")),"quiet");
+  assert.deepEqual(periods("1,3-4节"),[1,3,4]);assert.equal(occurs("1–4周、8–16周(双)",10),true);
+});
+test("北京时间跨周和课程自带时段",()=>{
+  const next=campusTime(Date.parse("2026-12-13T16:00:00Z"));
+  assert.equal(next.day,0);assert.equal(next.time,"00:00");assert.equal(weekNumber(calendar.Monday,next.date),15);
+  assert.equal(level({...lesson,Starts:"08:00",Ends:"09:00"},{Monday:calendar.Monday},now("08:59")),"live");
+  assert.equal(level(lesson,{Monday:calendar.Monday},now("08:59")),"weekly");
+});
+test("广西职大当前学期离线从第14周切换到第15周，其他学期不沿用校准日期",()=>{
+  const rules=["12-14周(双),15-16周","14周,19周","15-17周","另行通知"].map(Weeks=>({Weeks}));
+  const current=academicCalendar("2026-2027 · 1",{},null);
+  assert.equal(current.Monday,"2026-08-31");
+  for (const [date,w] of [["2026-12-03",14],["2026-12-06",14],["2026-12-07",15]])assert.equal(weekNumber(current.Monday,date),w);
+  assert.deepEqual(lessonsForView(rules,"current",14),[rules[0],rules[1]]);
+  assert.deepEqual(lessonsForView(rules,"current",15),[rules[0],rules[2]]);
+  assert.deepEqual(lessonsForView(rules,"all",14),rules);
+  assert.deepEqual(lessonsForView(rules,"current",null),[]);
+  assert.equal(academicCalendar("2026-2027 · 2",{},null).Monday,null);
+  assert.equal(academicCalendar("2026-2027 · 1",{Monday:"2026-09-07"},{}).Monday,"2026-09-07");
+});
+test("两节、四节、晚课与大节行划分",()=>{
+  const lesson=Period=>({Day:"周一",Period});
+  const {columns,last,rows}=timetable(["1-2节","5-8节","6-9节","10-13节","1,3节"].map(lesson));
+  assert.equal(last,13);
+  assert.deepEqual(rows.map(r=>[r.start,r.end]),[[1,2],[3,4],[5,6],[7,8],[9,10],[11,12],[13,14]]);
+  assert.deepEqual(columns[0].map(g=>[g.start,g.end,g.lanes]),[[1,2,2],[3,3,1],[5,9,2],[10,13,1]]);
+  assert.equal(columns[0][3].blocks.length,1);
+
+  const merged=timetable([
+    {Day:"周二",Period:"1-2节",Name:"实训项目",Room:"A101",Teacher:"张老师",Weeks:"1-16周"},
+    {Day:"周二",Period:"3-4节",Name:"实训项目",Room:"A101",Teacher:"张老师",Weeks:"1-16周"},
+    {Day:"周二",Period:"5-6节",Name:"高等数学",Room:"B202",Teacher:"李老师",Weeks:"1-16周"}
+  ]);
+  assert.deepEqual(merged.rows.map(r=>[r.start,r.end]),[[1,2],[3,4],[5,6]]);
+  assert.deepEqual(merged.columns[1].map(g=>[g.start,g.end,g.blocks[0].lesson.Period]),[[1,4,"1–4节"],[5,6,"5-6节"]]);
+});
+
+test("广西职大真实大节排布：午休与下午休息分隔带，自动跳过空第5节",()=>{
+  const lessons=[
+    {Day:"星期一",Period:"1-2节",Name:"高等数学",Room:"A101",Weeks:"1-16周"},
+    {Day:"星期二",Period:"1-4节",Name:"综合实训",Room:"B202",Weeks:"1-16周"},
+    {Day:"星期三",Period:"6-7节",Name:"大学英语",Room:"C303",Weeks:"1-16周"},
+    {Day:"星期四",Period:"6-9节",Name:"数据结构",Room:"D404",Weeks:"1-16周"},
+    {Day:"星期五",Period:"10-13节",Name:"计算机网络",Room:"E505",Weeks:"1-16周"}
+  ];
+  const {rows,breaks,columns}=timetable(lessons,GZ_DEFAULT_BELLS);
+  assert.deepEqual(rows.map(r=>[r.part,r.start,r.end,r.startTime,r.endTime]),[
+    ["上午",1,2,"08:00","09:25"],
+    ["上午",3,4,"09:45","11:10"],
+    ["下午",6,7,"14:00","15:25"],
+    ["下午",8,9,"15:45","17:10"],
+    ["晚上",10,11,"19:00","20:25"],
+    ["晚上",12,13,"20:35","22:00"]
+  ]);
+  assert.deepEqual(breaks.map(b=>[b.kind,b.start,b.end]),[
+    ["lunch","11:10","14:00"],
+    ["dinner","17:10","19:00"]
+  ]);
+  // 6-9节（下午四节）与 10-13节（晚上四节）各完整占 4 个子轨道（2大节），不跨休息带
+  assert.equal(columns[3][0].rowSpan,4);
+  assert.equal(columns[4][0].rowSpan,4);
+});
+
+test("下节课智能预测与特别高亮（凌晨、课中、午休、跨周末）",()=>{
+  const cal={Monday:"2026-08-31",Bells:GZ_DEFAULT_BELLS};
+  const lessons=[
+    {Day:"星期一",Period:"1-2节",Name:"高等数学",Room:"明德楼 201",Weeks:"1-16周"},
+    {Day:"星期五",Period:"1-2节",Name:"操作系统",Room:"实训楼 101",Weeks:"1-16周"},
+    {Day:"星期五",Period:"3-4节",Name:"软件工程",Room:"实训楼 102",Weeks:"1-16周"},
+    {Day:"星期五",Period:"6-7节",Name:"数据库",Room:"实训楼 203",Weeks:"1-16周"}
+  ];
+  // 1) 周五凌晨 01:30 -> 高亮今天早上的 1-2节（操作系统）
+  const dawn=campusTime(Date.parse("2026-12-04T01:30:00+08:00"));
+  const nextDawn=findNextLesson(lessons,cal,dawn);
+  assert.equal(nextDawn.lesson.Name,"操作系统");
+  assert.equal(nextDawn.dayLabel,"今天");
+  assert.equal(nextDawn.start,"08:00");
+  assert.equal(level(lessons[1],cal,dawn,0,nextDawn),"next");
+  assert.equal(level(lessons[2],cal,dawn,0,nextDawn),"weekly");
+
+  // 2) 周四深夜 23:30 -> 高亮明天早上的 1-2节（操作系统）
+  const lateNight=campusTime(Date.parse("2026-12-03T23:30:00+08:00"));
+  const nextTomorrow=findNextLesson(lessons,cal,lateNight);
+  assert.equal(nextTomorrow.lesson.Name,"操作系统");
+  assert.equal(nextTomorrow.dayLabel,"明天");
+  assert.equal(level(lessons[1],cal,lateNight,0,nextTomorrow),"next");
+
+  // 3) 周五 08:15（正在上 1-2节）-> 1-2节 live，3-4节 next
+  const inClass=campusTime(Date.parse("2026-12-04T08:15:00+08:00"));
+  const nextAfter=findNextLesson(lessons,cal,inClass);
+  assert.equal(nextAfter.lesson.Name,"软件工程");
+  assert.equal(level(lessons[1],cal,inClass,0,nextAfter),"live");
+  assert.equal(level(lessons[2],cal,inClass,0,nextAfter),"next");
+
+  // 4) 周五晚 22:10（本周课已上完，周末无课）-> 预测下周一 1-2节（第15周）
+  const friNight=campusTime(Date.parse("2026-12-04T22:10:00+08:00"));
+  const nextMon=findNextLesson(lessons,cal,friNight);
+  assert.equal(nextMon.lesson.Name,"高等数学");
+  assert.equal(nextMon.week,15);
+  assert.equal(nextMon.dayLabel,"下周一");
+  assert.equal(formatCountdown(90),"1 小时 30 分钟后");
+});
+
+test("12 色防撞色分配器：同天不同课、跨天同课及相邻时段均分配不同颜色",()=>{
+  const lessons=[
+    {Day:"星期一",Period:"1-2节",Name:"高等数学",Room:"A101",Weeks:"1-16周"},
+    {Day:"星期一",Period:"3-4节",Name:"大学英语",Room:"A202",Weeks:"1-16周"},
+    {Day:"星期一",Period:"6-7节",Name:"数据结构",Room:"B301",Weeks:"1-16周"},
+    {Day:"星期一",Period:"8-9节",Name:"计算机网络",Room:"B302",Weeks:"1-16周"},
+    {Day:"星期二",Period:"1-2节",Name:"高等数学",Room:"A101",Weeks:"1-16周"},
+    {Day:"星期三",Period:"1-2节",Name:"高等数学",Room:"A101",Weeks:"1-16周"}
+  ];
+  const map=buildColorMap(lessons);
+  const monColors=new Set(lessons.slice(0,4).map(l=>map.get(lessonColorKey(l))));
+  assert.equal(monColors.size,4);
+  const mathColors=new Set([lessons[0],lessons[4],lessons[5]].map(l=>map.get(lessonColorKey(l))));
+  assert.equal(mathColors.size,3);
+});
+
+test("广职校内路网零穿模导航：西门/南门至实训2与产教融合楼沿校内道路生成步数与路名",()=>{
+  const sx2=OFFICIAL_BUILDINGS["第二实训楼"];
+  const r1=planCampusRoute(CAMPUS_GATES.west.lnglat,sx2.lnglat,sx2.entryLngLat);
+  assert.ok(r1 && r1.path.length>=4);
+  assert.ok(r1.distance>250 && r1.distance<1000);
+  assert.ok(r1.steps.some(s=>s.includes("芒果路")));
+
+  const sn=OFFICIAL_BUILDINGS["涉农大楼"];
+  const r2=planCampusRoute(CAMPUS_GATES.south.lnglat,sn.lnglat,sn.entryLngLat);
+  assert.ok(r2 && r2.path.length>=3);
+  assert.ok(r2.steps.some(s=>s.includes("榕树路")));
+});

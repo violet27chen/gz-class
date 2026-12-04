@@ -1,0 +1,14 @@
+name = "guangzhi-schedule-share"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# 绑定自定义域名 class.violet27chen.com（Cloudflare 会自动签发 HTTPS 证书与 DNS 记录）
+routes = [
+  { pattern = "class.violet27chen.com", custom_domain = true }
+]
+
+# 部署前运行: npx wrangler kv namespace create SCHEDULES
+# 然后将返回的 id 填入下方：
+[[kv_namespaces]]
+binding = "SCHEDULES"
+id = "62f93e42752e463692723b060d189964"
