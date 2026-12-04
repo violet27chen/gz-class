@@ -148,22 +148,28 @@ test("广职校内路网零穿模导航：西门/南门至实训2与产教融合
   assert.ok(r2.steps.some(s=>s.includes("榕树路")));
 });
 
-test("广职教室楼层解析：2-3T 阶梯教室、常规房号、教务官方字段优先与自定义校准",()=>{
+test("广职教室楼层解析：2-3T 实地核验5楼、未收录阶梯不乱猜、常规房号与自定义校准",()=>{
   const t1=parseRoomInfo("2-3T");
   assert.equal(t1.building,"第二教学楼");
-  assert.equal(t1.floor,"3楼");
-  assert.equal(t1.badge,"3楼阶梯");
+  assert.equal(t1.floor,"5楼");
+  assert.equal(t1.badge,"5楼阶梯");
+  assert.equal(t1.source,"verified");
+
+  // 未收录的带 T 阶梯教室不瞎猜楼层
+  const tUnknown=parseRoomInfo("2-2T");
+  assert.equal(tUnknown.floor,"");
+  assert.equal(tUnknown.badge,"阶梯");
 
   assert.equal(parseRoomInfo("实训2-412").badge,"4楼");
   assert.equal(parseRoomInfo("第一教学楼 305").badge,"3楼");
   assert.equal(parseRoomInfo("思源楼 1102").badge,"11楼");
   assert.equal(parseRoomInfo("体育场").badge,"");
 
-  const off=parseRoomInfo({Room:"2-3T",Building:"第二教学楼",Floor:"2",RoomType:"阶梯教室"});
-  assert.equal(off.floor,"2楼");
+  const off=parseRoomInfo({Room:"2-2T",Building:"第二教学楼",Floor:"3",RoomType:"阶梯教室"});
+  assert.equal(off.floor,"3楼");
   assert.equal(off.source,"official");
 
-  const cus=parseRoomInfo({Room:"2-3T",Floor:"3"},{"2-3T":"2楼阶梯"});
-  assert.equal(cus.badge,"2楼阶梯");
+  const cus=parseRoomInfo({Room:"2-3T",Floor:"5"},{"2-3T":"5楼西阶梯"});
+  assert.equal(cus.badge,"5楼西阶梯");
   assert.equal(cus.source,"custom");
 });

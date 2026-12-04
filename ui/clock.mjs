@@ -312,7 +312,15 @@ function guessBuildingShort(room, explicitBuilding) {
   return String(explicitBuilding||"").trim();
 }
 
-// 解析广职教室楼层与楼栋信息（优先级：用户手动校准 > 教务官方 Floor 字段 > 明确楼层词 > 2-3T 阶梯教室 > 3/4位房号）
+// 广西职大已实地核验的特殊阶梯教室楼层对照表（绝不瞎猜未核验的 x-yT 楼层）
+const KNOWN_SPECIAL_FLOORS={
+  "2-3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" },
+  "二教3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" },
+  "2教3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" },
+  "第二教学楼3T": { building: "第二教学楼", floor: "5楼", badge: "5楼阶梯", roomType: "阶梯教室" }
+};
+
+// 解析广职教室楼层与楼栋信息（优先级：用户手动校准 > 教务官方 Floor 字段 > 已核验特殊教室表 > 明确楼层词 > 3/4位房号）
 export function parseRoomInfo(lessonOrRoom, customFloors={}) {
   const isObj=lessonOrRoom && typeof lessonOrRoom==="object";
   const room=String(isObj ? (lessonOrRoom.Room||"") : (lessonOrRoom||"")).trim();
@@ -324,8 +332,9 @@ export function parseRoomInfo(lessonOrRoom, customFloors={}) {
   if(!room) return { room:"", building, floor:"", badge:"", roomType, source:"none", fullHint:"" };
 
   const customKey=room.replace(/\s+/g,"");
-  if(customFloors && customFloors[customKey]) {
-    const f=String(customFloors[customKey]).trim();
+  const normKey=customKey.replace(/[－—_]/g,"-").toUpperCase();
+  if(customFloors && (customFloors[customKey] || customFloors[normKey])) {
+    const f=String(customFloors[customKey] || customFloors[normKey]).trim();
     return {
       room, building, floor:f, badge:f, roomType, source:"custom",
       fullHint:[building, f, roomType].filter(Boolean).join(" · ")
@@ -343,12 +352,26 @@ export function parseRoomInfo(lessonOrRoom, customFloors={}) {
     };
   }
 
-  // 2. 室外场地不标楼层
+  // 2. 广西职大已核验特殊教室对照表（如 2-3T -> 二教 5楼阶梯）
+  const known=KNOWN_SPECIAL_FLOORS[normKey];
+  if(known) {
+    return {
+      room,
+      building: building || known.building,
+      floor: known.floor,
+      badge: known.badge,
+      roomType: roomType || known.roomType,
+      source: "verified",
+      fullHint: [building || known.building, known.floor, roomType || known.roomType].filter(Boolean).join(" · ")
+    };
+  }
+
+  // 3. 室外场地不标楼层
   if(OUTDOOR_RE.test(room)) {
     return { room, building, floor:"", badge:"", roomType, source:"outdoor", fullHint:building||room };
   }
 
-  // 3. 教室名本身明确写出楼层（如 3楼 / 三层 / 4F / B1）
+  // 4. 教室名本身明确写出楼层（如 3楼 / 三层 / 4F / B1）
   const explicitMatch=room.match(/(?:B|负|地下)([1-5])(?:楼|层|F)?/i) || room.match(/(?:^|[^\d])([1-9]|1\d)\s*(?:楼|层|F)(?![\da-z])/i) || room.match(/([一二三四五六七八九十])[楼层]/);
   if(explicitMatch) {
     const f=normalizeFloorLabel(explicitMatch[0].replace(/^[^\d一二三四五六七八九十B负地下]+/i,""));
@@ -360,14 +383,13 @@ export function parseRoomInfo(lessonOrRoom, customFloors={}) {
     }
   }
 
-  // 4. 广职带 T 阶梯教室（如 2-3T、1-2T、二教3T、实训2-3T）
+  // 5. 未收录楼层的带 T 阶梯教室（数字是序号而非楼层，绝不误猜，标明「阶梯教室」并支持详情页校准）
   const tieredMatch=room.match(/(?:^|[-－—_\s教楼训])([1-9])\s*[Tt](?:[^\da-z]|$)/);
   if(tieredMatch) {
-    const f=`${tieredMatch[1]}楼`;
     const typeLabel=roomType || "阶梯教室";
     return {
-      room, building, floor:f, badge:`${f}阶梯`, roomType:typeLabel, source:"tiered",
-      fullHint:[building, `${f}（${typeLabel}，如与实际楼层不同可在下方修改）`].filter(Boolean).join(" · ")
+      room, building, floor:"", badge:"阶梯", roomType:typeLabel, source:"tiered_unknown",
+      fullHint:[building, `${typeLabel}（楼层未收录，可点右侧校准）`].filter(Boolean).join(" · ")
     };
   }
 

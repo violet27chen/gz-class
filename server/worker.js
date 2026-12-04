@@ -202,8 +202,10 @@ function floorTag(l){
   if(f){const m=f.match(/^0?(\\d{1,2})(?:楼|层|F)?$/i);if(m)return m[1]+"楼";if(/楼$/.test(f))return f;}
   const r=String(l.Room||"").trim();
   if(!r||/体育场|田径场|操场|足球场|篮球场|室外|户外/.test(r))return "";
-  const tm=r.match(/(?:^|[-－—_\\s教楼训])([1-9])\\s*[Tt](?:[^\\da-z]|$)/);
-  if(tm)return tm[1]+"楼阶梯";
+  const nk=r.replace(/\\s+/g,"").replace(/[－—_]/g,"-").toUpperCase();
+  const known={"2-3T":"5楼阶梯","二教3T":"5楼阶梯","2教3T":"5楼阶梯","第二教学楼3T":"5楼阶梯"};
+  if(known[nk])return known[nk];
+  if(/(?:^|[-－—_\\s教楼训])([1-9])\\s*[Tt](?:[^\\da-z]|$)/.test(r))return "阶梯";
   const st=r.replace(/第?[一二三四五六七八九十\\d]+(?:号)?(?:教学楼|实训楼|食堂|区)/g," ").replace(/(?:实训|教学楼|教|楼)[一二三四五六七八九十\\d]+\\s*[-－—_]?/g," ").replace(/^\\d\\s*[-－—_]\\s*/," ");
   const nm=st.match(/(?:^|[^\\d])([1-9]\\d{2,3})(?!\\s*栋|\\d)/);
   if(nm){const n=nm[1].length===4?+nm[1].slice(0,2):+nm[1].slice(0,1);if(n>=1&&n<=20)return n+"楼";}
