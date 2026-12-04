@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { app, BrowserWindow, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
@@ -955,6 +955,9 @@ app.whenReady().then(() => {
   }));
   ipcMain.on("gz:openUpdateUrl", safeRun((_, url) => {
     if (isAllowedUpdateUrl(url)) shell.openExternal(String(url));
+  }));
+  ipcMain.on("gz:copyText", safeRun((_, text) => {
+    try { clipboard.writeText(String(text || "")); } catch {}
   }));
   ipcMain.on("gz:clearToast", safeRun(() => { toast = null; publish(); }));
 

@@ -1438,6 +1438,19 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void copyText(String text) {
+            final String val = text == null ? "" : text;
+            mainHandler.post(() -> {
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("广职课表", val));
+                    }
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
         public void clearToast() {
             toast = null;
             publish();

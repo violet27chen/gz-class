@@ -19,25 +19,44 @@ function safeApi() {
   return {
     onState:()=>noop, ready:noop, sync:noop, online:noop, checkIntranet:noop,
     login:noop, refreshCaptcha:noop, cancelLogin:noop, logout:noop, clearTimetable:noop,
-    startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop, updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop, clearCalendarNow:noop, saveIcsFile:null, checkUpdate:noop, ignoreUpdate:noop, openUpdateUrl:noop, clearToast:noop
+    startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop, updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop, clearCalendarNow:noop, saveIcsFile:null, checkUpdate:noop, ignoreUpdate:noop, openUpdateUrl:noop, copyText:null, clearToast:noop
   };
 }
 
-function copyText(text) {
-  if(navigator.clipboard && navigator.clipboard.writeText) {
-    return navigator.clipboard.writeText(text).then(()=>true).catch(()=>fallbackCopy(text));
+function copyText(text, api) {
+  const val=String(text||"");
+  if(!val) return Promise.resolve(false);
+  // 1. 优先走桌面端 / 安卓端原生系统剪贴板（file:// 下 100% 即刻生效）
+  if(api && typeof api.copyText==="function") {
+    try { api.copyText(val); return Promise.resolve(true); } catch {}
   }
-  return Promise.resolve(fallbackCopy(text));
+  // 2. 同步 DOM 兜底（挂载在当前打开的 modal <dialog> 内，避免 top-layer inert 导致复制失效）
+  if(fallbackCopy(val)) return Promise.resolve(true);
+  // 3. 标准 Web Clipboard API
+  if(navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(val).then(()=>true).catch(()=>false);
+  }
+  return Promise.resolve(false);
 }
 function fallbackCopy(text) {
   try {
+    const host=document.querySelector("dialog[open]") || document.body;
     const ta=document.createElement("textarea");
-    ta.value=text; ta.style.position="fixed"; ta.style.opacity="0";
-    document.body.appendChild(ta); ta.select();
+    ta.value=text;
+    ta.setAttribute("readonly","");
+    ta.style.cssText="position:fixed;left:-9999px;top:0;opacity:0;";
+    host.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
     const ok=document.execCommand("copy");
-    document.body.removeChild(ta);
+    host.removeChild(ta);
     return ok;
   } catch { return false; }
+}
+
+function Spinner({size=14}) {
+  return <svg className="spin" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>;
 }
 
 class ErrorBoundary extends React.Component {
@@ -223,7 +242,7 @@ function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout,onRequ
       <footer className="login-footer">
         {model.snapshot?.Lessons?.length>0&&<button type="button" id="dialog-clear-btn" className="btn-ghost" disabled={auth.busy} onClick={onRequestClear}><Icon name="trash" size={14}/>清空课表</button>}
         {model.hasCredentials&&<button type="button" id="logout-btn" className="btn-danger" disabled={auth.busy} onClick={onRequestLogout}><Icon name="logout" size={14}/>退出登录</button>}
-        <button id="login-submit" className="btn-primary" disabled={auth.busy}>{auth.busy?"正在验证并登录…":"登录并同步课表"}</button>
+        <button id="login-submit" className="btn-primary" disabled={auth.busy}>{auth.busy?<><Spinner size={14}/>正在验证并登录…</>:"登录并同步课表"}</button>
       </footer>
       <div className="alt-action">
         <button type="button" className="link-btn" onClick={()=>{handleClose();openShare("import");}}>导入共享短链</button>
@@ -234,25 +253,45 @@ function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout,onRequ
   </Dialog>;
 }
 
-function ShareDialog({model,api,initialTab="publish",close,openLegal}) {
+function ShareDialog({model,api,initialTab="publish",close,openLegal,onNotify}) {
   const share=model.share||{};
   const [tab,setTab]=useState(share.mode==="shared"?"import":initialTab);
   const [hideName,setHideName]=useState(share.hideName!==false);
   const [importUrl,setImportUrl]=useState(share.subscribeUrl||"");
   const [copied,setCopied]=useState(false);
   const [localError,setLocalError]=useState("");
+  const [pending,setPending]=useState(""); // "start" | "update" | "stop" | "import" | "unsub"
+  const inputRef=useRef(null);
+
+  useEffect(()=>{
+    if(!share.busy && pending) setPending("");
+  },[share.busy]);
+
+  const isBusy=Boolean(share.busy || pending);
 
   async function handleCopy() {
     if(!share.publishUrl) return;
-    const ok=await copyText(share.publishUrl);
-    if(ok){setCopied(true);setTimeout(()=>setCopied(false),2000);}
+    if(inputRef.current) { try { inputRef.current.select(); } catch {} }
+    const ok=await copyText(share.publishUrl, api);
+    if(ok) {
+      setCopied(true);
+      onNotify?.("ok","已复制共享链接，发给同学即可免装 App 直接查看！");
+      setTimeout(()=>setCopied(false),2400);
+    } else {
+      setLocalError("自动复制受限，请长按上方输入框手动全选复制。");
+    }
+  }
+
+  function startAction(kind, fn) {
+    setLocalError("");
+    setPending(kind);
+    fn();
   }
 
   function handleSubscribe(e) {
     e.preventDefault();
     if(!importUrl.trim()){setLocalError("请粘贴同学发给你的公网共享链接。");return;}
-    setLocalError("");
-    api.subscribeShare({url:importUrl.trim()});
+    startAction("import", ()=>api.subscribeShare({url:importUrl.trim()}));
   }
 
   const err=localError||share.error||share.publishError;
@@ -266,7 +305,7 @@ function ShareDialog({model,api,initialTab="publish",close,openLegal}) {
     {tab==="publish" ? (
       <div className="share-pane">
         <label className="check-row">
-          <input type="checkbox" checked={hideName} disabled={share.busy} onChange={e=>setHideName(e.target.checked)}/>
+          <input type="checkbox" checked={hideName} disabled={isBusy} onChange={e=>setHideName(e.target.checked)}/>
           <span>隐藏真实姓名</span>
         </label>
 
@@ -274,19 +313,23 @@ function ShareDialog({model,api,initialTab="publish",close,openLegal}) {
           <div className="share-box">
             <div className="share-status-tag"><i/>共享中{share.publishUpdatedAt?" · "+share.publishUpdatedAt:""}</div>
             <div className="copy-row">
-              <input type="text" readOnly value={share.publishUrl} onFocus={e=>e.target.select()}/>
-              <button type="button" className="btn-primary" onClick={handleCopy}><Icon name="copy" size={14}/>{copied?"已复制":"复制"}</button>
+              <input ref={inputRef} type="text" readOnly value={share.publishUrl} onFocus={e=>e.target.select()} onClick={e=>e.target.select()}/>
+              <button type="button" className={"btn-primary"+(copied?" copied-ok":"")} onClick={handleCopy}><Icon name="copy" size={14}/>{copied?"已复制":"复制"}</button>
             </div>
             <p className="hint" style={{fontSize:"12px",margin:"2px 0 0"}}>同学用浏览器或微信直接打开此链接即可<strong>免装 App 网页直看课表</strong>，也可在软件内粘贴导入同步。</p>
             <footer className="share-actions">
-              <button type="button" className="btn-danger" disabled={share.busy} onClick={()=>api.stopShare()}>停止共享</button>
-              <button type="button" className="btn-ghost" disabled={share.busy} onClick={()=>api.startShare({hideName})}>{share.busy?"推送中…":"立即更新"}</button>
+              <button type="button" className="btn-danger" disabled={isBusy} onClick={()=>startAction("stop",()=>api.stopShare())}>
+                {pending==="stop"?<><Spinner size={13}/>停止中…</>:"停止共享"}
+              </button>
+              <button type="button" className="btn-ghost" disabled={isBusy} onClick={()=>startAction("update",()=>api.startShare({hideName}))}>
+                {(isBusy && pending!=="stop")?<><Spinner size={13}/>推送更新中…</>:"立即更新"}
+              </button>
             </footer>
           </div>
         ) : (
           <footer>
-            <button type="button" className="btn-primary" disabled={share.busy||!model.snapshot?.Lessons?.length} onClick={()=>api.startShare({hideName})}>
-              {share.busy?"生成中…":"开启共享"}
+            <button type="button" className="btn-primary" disabled={isBusy||!model.snapshot?.Lessons?.length} onClick={()=>startAction("start",()=>api.startShare({hideName}))}>
+              {isBusy?<><Spinner size={14}/>正在生成共享链接…</>:"开启共享"}
             </button>
           </footer>
         )}
@@ -300,11 +343,15 @@ function ShareDialog({model,api,initialTab="publish",close,openLegal}) {
           </div>
         )}
         <label>共享链接或 6 位短码
-          <input id="share-url-input" type="text" value={importUrl} placeholder="https://class.violet27chen.com/xxxxxx" disabled={share.busy} onChange={e=>setImportUrl(e.target.value)}/>
+          <input id="share-url-input" type="text" value={importUrl} placeholder="https://class.violet27chen.com/xxxxxx" disabled={isBusy} onChange={e=>setImportUrl(e.target.value)}/>
         </label>
         <footer>
-          {share.mode==="shared" && <button type="button" className="btn-danger" disabled={share.busy} onClick={()=>api.unsubscribeShare()}>退出订阅</button>}
-          <button id="share-import-btn" className="btn-primary" disabled={share.busy}>{share.busy?"拉取中…":"导入同步"}</button>
+          {share.mode==="shared" && <button type="button" className="btn-danger" disabled={isBusy} onClick={()=>startAction("unsub",()=>api.unsubscribeShare())}>
+            {pending==="unsub"?<><Spinner size={13}/>退出中…</>:"退出订阅"}
+          </button>}
+          <button id="share-import-btn" className="btn-primary" disabled={isBusy}>
+            {(isBusy && pending!=="unsub")?<><Spinner size={14}/>正在拉取课表…</>:"导入同步"}
+          </button>
         </footer>
       </form>
     )}
@@ -373,9 +420,11 @@ function PermissionGuideDialog({model,api,onSkip}) {
   </Dialog>;
 }
 
-function ReminderDialog({model,api,close,onExportIcs}) {
+function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
   const n=model.notify||{enabled:true,liveIsland:true,calendarSync:false,closeToTray:true,autoStart:false,platform:"desktop"};
   const isAndroid=n.platform==="android";
+  const [calBusy,setCalBusy]=useState(false);
+  const [testBusy,setTestBusy]=useState(false);
   const update=(patch)=>api.updateNotify({
     enabled:n.enabled!==false,
     liveIsland:n.liveIsland!==false,
@@ -383,6 +432,8 @@ function ReminderDialog({model,api,close,onExportIcs}) {
     autoStart:Boolean(n.autoStart),
     ...patch
   });
+  const doCal=(fn)=>{ setCalBusy(true); fn?.(); setTimeout(()=>setCalBusy(false),1800); };
+  const doTest=()=>{ setTestBusy(true); api.testNotify(); setTimeout(()=>setTestBusy(false),1000); };
   return <Dialog title="上课提醒与灵动岛" close={close} className="notify-dialog">
     <div className="notify-box">
       <label className="check-row">
@@ -401,8 +452,10 @@ function ReminderDialog({model,api,close,onExportIcs}) {
         <div className="notify-card">
           <strong>系统日历上岛联动（不碰个人日程）</strong>
           <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
-            <button type="button" className="diag-btn" onClick={()=>api.syncCalendarNow?.()}>立即同步日历{n.calendarSyncedCount>0?`（已同步 ${n.calendarSyncedCount} 节）`:""}</button>
-            {n.calendarSyncedCount>0 && <button type="button" className="diag-btn" onClick={()=>api.clearCalendarNow?.()}>清除课表日程</button>}
+            <button type="button" className="diag-btn" disabled={calBusy} onClick={()=>doCal(()=>api.syncCalendarNow?.())}>
+              {calBusy?<><Spinner size={12}/>同步中…</>:`立即同步日历${n.calendarSyncedCount>0?`（已同步 ${n.calendarSyncedCount} 节）`:""}`}
+            </button>
+            {n.calendarSyncedCount>0 && <button type="button" className="diag-btn" disabled={calBusy} onClick={()=>doCal(()=>api.clearCalendarNow?.())}>清除课表日程</button>}
             <button type="button" className="diag-btn" onClick={()=>api.openSystemSetting?.("notification")}>系统通知设置</button>
           </div>
         </div>
@@ -421,13 +474,15 @@ function ReminderDialog({model,api,close,onExportIcs}) {
         <strong>标准日历文件导出与版本更新</strong>
         <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
           <button type="button" className="diag-btn" onClick={onExportIcs}><Icon name="download" size={13}/>一键导出 .ics 日历</button>
-          <button type="button" className="diag-btn" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
-            {model.update?.checking?"检查中…":"检查更新"}
+          <button type="button" className="diag-btn" disabled={Boolean(model.update?.checking)} onClick={onCheckUpdate}>
+            {model.update?.checking?<><Spinner size={12}/>正在检查更新…</>:"检查更新"}
           </button>
         </div>
       </div>
       <footer>
-        <button type="button" className="btn-ghost" onClick={()=>api.testNotify()}><Icon name="bell" size={14}/>{isAndroid?"测试灵动岛与通知":"测试通知"}</button>
+        <button type="button" className="btn-ghost" disabled={testBusy} onClick={doTest}>
+          {testBusy?<><Spinner size={14}/>发送中…</>:<><Icon name="bell" size={14}/>{isAndroid?"测试灵动岛与通知":"测试通知"}</>}
+        </button>
         <button type="button" className="btn-primary" onClick={close}>完成</button>
       </footer>
     </div>
@@ -1103,13 +1158,25 @@ function App(){
 
   const activeToast=uiToast || model.toast;
   useEffect(()=>{
-    if(!activeToast || activeToast.kind==="error") return;
+    if(!activeToast || activeToast.kind==="error" || activeToast.kind==="loading") return;
     const t=setTimeout(()=>{
       if(uiToast && activeToast.id===uiToast.id) setUiToast(null);
       else api.clearToast();
     },4500);
     return ()=>clearTimeout(t);
   },[activeToast?.id]);
+
+  // 当后台任务完成或服务端返回新 toast 时，自动清除前端临时 loading 提示
+  useEffect(()=>{
+    if(uiToast?.kind==="loading" && !model.loading && !model.update?.checking && !model.share?.busy && model.intranet?.state!=="checking") {
+      const t=setTimeout(()=>setUiToast(prev=>prev?.kind==="loading"?null:prev),300);
+      return ()=>clearTimeout(t);
+    }
+  },[model.loading,model.update?.checking,model.share?.busy,model.intranet?.state,model.toast?.id,uiToast?.kind]);
+
+  useEffect(()=>{
+    if(model.toast && uiToast?.kind==="loading") setUiToast(null);
+  },[model.toast?.id]);
 
   const dismissToast=()=>{
     if(uiToast) setUiToast(null);
@@ -1154,7 +1221,22 @@ function App(){
   const nextMeta=nextInfo ? `${nextInfo.dayLabel} ${nextInfo.start}` : "";
 
   const displayCard=(l,i,style,range,tall=false)=><Card key={i} lesson={l} style={style} range={range} nextMeta={nextMeta} tall={tall} colorIdx={colorFor(l)} tone={level(l,calendar,now,viewArg,nextInfo)} noteText={getNote(l)} onOpen={setDetail}/>;
-  const onSyncClick=()=>{if(model.login && !isSharedMode)setLoginOpen(true);else api.sync();};
+  const notifyUi=(kind,message)=>setUiToast({id:Date.now()+Math.random(),kind,message});
+  const onSyncClick=()=>{
+    if(model.login && !isSharedMode) { setLoginOpen(true); return; }
+    notifyUi("loading",isSharedMode?"正在从公网共享链接同步最新课表…":"正在连接校园内网同步最新课表…");
+    api.sync();
+  };
+  const triggerCheckUpdate=()=>{
+    notifyUi("loading","正在检查软件更新…");
+    api.checkUpdate?.();
+  };
+  const triggerCheckIntranet=()=>{
+    if(isSharedMode) { setShareTab("import"); return; }
+    notifyUi("loading","正在检测校园内网连通性…");
+    api.checkIntranet();
+  };
+  const isGlobalBusy=Boolean(model.loading || share.busy || model.update?.checking || model.auth?.busy || net.state==="checking" || uiToast?.kind==="loading");
 
   const handleExportIcs=()=>{
     if(!lessons.length) {
@@ -1263,22 +1345,24 @@ function App(){
           <span className="btn-label">{displayUser}</span>
         </button>
         <button id="sync" className="btn-primary top-sync" disabled={model.loading} onClick={onSyncClick}>
-          <Icon name="sync" size={15}/><span>{model.loading?"同步中":(model.login&&!isSharedMode)?"登录":"同步"}</span>
+          {model.loading ? <Spinner size={15}/> : <Icon name="sync" size={15}/>}
+          <span>{model.loading?"同步中…":(model.login&&!isSharedMode)?"登录":"同步"}</span>
         </button>
       </div>
+      {isGlobalBusy && <div className="top-progress" aria-hidden="true"/>}
     </header>
 
     <main>
       {activeToast && <div className={"toast-bar "+activeToast.kind} role="alert">
-        <Icon name={activeToast.kind==="error"?"alert":"shield"} size={16}/>
+        {activeToast.kind==="loading" ? <Spinner size={15}/> : <Icon name={activeToast.kind==="error"?"alert":"shield"} size={16}/>}
         <span>{activeToast.message}</span>
         <button type="button" aria-label="关闭提示" onClick={dismissToast}><Icon name="close" size={14}/></button>
       </div>}
 
       {/* Clear Connection + Credential Status Strip */}
       <div className="health-strip" role="region" aria-label="连接与账号状态">
-        <button type="button" className={"health-pill net-"+net.state} title={net.message} onClick={()=>isSharedMode?setShareTab("import"):api.checkIntranet()}>
-          <i/>
+        <button type="button" className={"health-pill net-"+net.state} title={net.message} onClick={triggerCheckIntranet}>
+          {net.state==="checking" ? <Spinner size={12}/> : <i/>}
           <Icon name={net.state==="offline"?"wifiOff":"wifi"} size={13}/>
           <span>{netPillLabel}</span>
         </button>
@@ -1364,8 +1448,8 @@ function App(){
                   <Icon name="download" size={15}/>
                   <span>导出 .ics 标准日历</span>
                 </button>}
-                <button type="button" role="menuitem" disabled={Boolean(model.update?.checking)} onClick={()=>{setMoreOpen(false);api.checkUpdate?.();}}>
-                  <Icon name="sync" size={15}/>
+                <button type="button" role="menuitem" disabled={Boolean(model.update?.checking)} onClick={()=>{setMoreOpen(false);triggerCheckUpdate();}}>
+                  {model.update?.checking?<Spinner size={15}/>:<Icon name="sync" size={15}/>}
                   <span>{model.update?.checking?"正在检查更新…":"检查软件更新"}</span>
                 </button>
                 {lessons.length>0 && <div className="more-sep"/>}
@@ -1450,7 +1534,7 @@ function App(){
       <div className="status">
         <span role="status">{model.updated ? `同步于 ${model.updated}` : ""}</span>
         <div className="status-right">
-          <button type="button" className="legal-trigger" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
+          <button type="button" className="legal-trigger" disabled={Boolean(model.update?.checking)} onClick={triggerCheckUpdate}>
             {model.update?.checking?"检查更新中…":"检查更新"}
           </button>
           <button type="button" className="legal-trigger" onClick={()=>setLegalOpen(true)}>隐私与免责</button>
@@ -1459,8 +1543,8 @@ function App(){
     </main>
 
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable}/>}
-    {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)}/>}
-    {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs}/>}
+    {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
+    {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
     {updateOpen&&model.update?.hasUpdate&&<UpdateDialog update={model.update} api={api} close={()=>setUpdateOpen(false)}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}

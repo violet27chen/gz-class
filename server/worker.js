@@ -148,7 +148,7 @@ function renderShareWebPage(code, jsonText) {
 .cards{display:flex;flex-direction:column;gap:9px}
 .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:12px;padding:11px 14px;display:flex;gap:12px;align-items:center}
 .card .tm{min-width:64px;text-align:center;font-variant-numeric:tabular-nums}.card .tm b{display:block;font-size:14px}.card .tm span{font-size:11.5px;color:var(--ink2)}
-.card .bd{min-width:0;flex:1}.card .bd strong{display:block;font-size:14.5px;margin-bottom:3px}.card .bd p{margin:0;font-size:12.5px;color:var(--ink2)}
+.card .bd{min-width:0;flex:1}.card .bd strong{display:block;font-size:14.5px;margin-bottom:4px}.card .bd p{margin:0;font-size:12.5px;color:var(--ink2);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.meta-it{display:inline-flex;align-items:center;gap:4px}.spot-loc{display:inline-flex;align-items:center;gap:4px;opacity:.92}
 .empty{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:34px 16px;text-align:center;color:var(--ink2)}
 .foot{margin-top:16px;text-align:center;font-size:12px;color:var(--ink2)}
 </style></head><body><div class="wrap">
@@ -183,6 +183,8 @@ const bells=(data.clock&&data.clock.Bells&&Object.keys(data.clock.Bells).length)
 const monday=(data.clock&&data.clock.Monday)||"2026-08-31";
 const DAY_NAMES=["周一","周二","周三","周四","周五","周六","周日"];
 const COLORS=["#3b82f6","#ec4899","#f59e0b","#8b5cf6","#06b6d4","#d946ef","#ea580c","#ef4444"];
+const PIN_SVG='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.2"/></svg>';
+const USER_SVG='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>';
 function wd(s){const d=String(s||"").trim().replace(/^(星期|礼拜|周)/,"").replace("天","日");if(/^[1-7]$/.test(d))return +d-1;return "一二三四五六日".indexOf(d);}
 function ps(t){const out=[];const p=String(t||"").replace(/[（(]\\s*\\d{1,2}[:：].*$/,"");for(const x of p.replace(/第|节|\\s/g,"").split(/[,，、]/)){const m=x.match(/^(\\d+)(?:[-~～—–至](\\d+))?$/);if(!m)continue;for(let i=+m[1];i<=+(m[2]||m[1]);i++)out.push(i);}return out;}
 function occ(r,w){for(const part of String(r||"").replace(/\\s/g,"").split(/[,，、;；]/)){if(part==="每周"||part==="全周")return true;const m=part.match(/^第?(\\d+)(?:[-~～—–至](\\d+))?周?(?:[（(]?([单双])周?[）)]?)?$/);if(!m)continue;if(w>=+m[1]&&w<=+(m[2]||m[1])&&(!m[3]||(m[3]==="单")===(w%2===1)))return true;}return false;}
@@ -209,17 +211,23 @@ function render(){
   else dList.forEach((it,idx)=>{
     const c=document.createElement("div"); c.className="card"; c.style.borderLeftColor=COLORS[idx%COLORS.length];
     c.innerHTML='<div class="tm"><b>'+(it.t.s||"--:--")+'</b><span>'+(it.t.e||"")+'<br>'+(it.l.Period||"")+'</span></div>'
-      +'<div class="bd"><strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p>📍 '+(it.l.Room||"地点待定").replace(/</g,"&lt;")+(it.l.Teacher?" · 👤 "+it.l.Teacher.replace(/</g,"&lt;"):"")+' · '+(it.l.Weeks||"")+'</p></div>';
+      +'<div class="bd"><strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p><span class="meta-it">'+PIN_SVG+(it.l.Room||"地点待定").replace(/</g,"&lt;")+'</span>'+(it.l.Teacher?'<span class="meta-it">'+USER_SVG+it.l.Teacher.replace(/</g,"&lt;")+'</span>':"")+'<span class="meta-it">'+(it.l.Weeks||"")+'</span></p></div>';
     box.appendChild(c);
   });
   const nextToday=lessons.filter(l=>occ(l.Weeks,curWeek)&&wd(l.Day)===todayDay).map(l=>({l,t:times(l)})).filter(x=>x.t.s&&x.t.s>nowHm).sort((a,b)=>a.t.s.localeCompare(b.t.s))[0];
-  document.getElementById("spot").innerHTML=nextToday?('<div class="spot"><span class="tag">今日下节课</span><b>'+nextToday.t.s+' '+nextToday.l.Name.replace(/</g,"&lt;")+'</b><span>📍 '+(nextToday.l.Room||"地点待定").replace(/</g,"&lt;")+'</span></div>'):"";
+  document.getElementById("spot").innerHTML=nextToday?('<div class="spot"><span class="tag">今日下节课</span><b>'+nextToday.t.s+' '+nextToday.l.Name.replace(/</g,"&lt;")+'</b><span class="spot-loc">'+PIN_SVG+(nextToday.l.Room||"地点待定").replace(/</g,"&lt;")+'</span></div>'):"";
 }
 sel.onchange=()=>{selWeek=+sel.value;render();};
 document.getElementById("prevW").onclick=()=>{if(selWeek>1){selWeek--;render();}};
 document.getElementById("nextW").onclick=()=>{if(selWeek<24){selWeek++;render();}};
 document.getElementById("nowW").onclick=()=>{selWeek=curWeek;selDay=todayDay;render();};
-document.getElementById("copyBtn").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText("${safeCode}");document.getElementById("copyBtn").textContent="已复制 ${safeCode}";};
+document.getElementById("copyBtn").onclick=()=>{
+  const code="${safeCode}";
+  let done=false;
+  try{const ta=document.createElement("textarea");ta.value=code;ta.setAttribute("readonly","");ta.style.cssText="position:fixed;left:-9999px;opacity:0";document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,code.length);done=document.execCommand("copy");document.body.removeChild(ta);}catch{}
+  if(!done&&navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(code).catch(()=>{});}
+  const btn=document.getElementById("copyBtn");btn.textContent="已复制 "+code;setTimeout(()=>{btn.textContent="复制短码 "+code;},2200);
+};
 document.getElementById("icsBtn").onclick=()=>{
   const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guangzhi Schedule//Web//ZH-CN","X-WR-TIMEZONE:Asia/Shanghai"];
   for(let w=1;w<=20;w++)lessons.forEach((l,i)=>{

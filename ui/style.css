@@ -1339,3 +1339,24 @@ dd { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); }
   font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: var(--ink);
 }
 .status-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+/* Spinners, Top Loading Progress Bar & Copy Success State */
+@keyframes gzSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.spin { animation: gzSpin 0.8s linear infinite; flex: none; }
+@keyframes gzShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+.top-progress {
+  position: absolute; left: 0; right: 0; bottom: -1px; height: 2.5px;
+  overflow: hidden; background: rgba(59, 91, 219, 0.14); pointer-events: none;
+}
+.top-progress::after {
+  content: ""; display: block; width: 42%; height: 100%;
+  background: linear-gradient(90deg, transparent, var(--brand), #38bdf8, transparent);
+  animation: gzShimmer 1.15s ease-in-out infinite;
+}
+.toast-bar.loading { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+:root[data-theme="dark"] .toast-bar.loading { background: rgba(99, 102, 241, 0.22); border-color: rgba(129, 140, 248, 0.45); color: #e0e7ff; }
+.btn-primary.copied-ok { background: #16a34a !important; border-color: #16a34a !important; }
+button:disabled { opacity: 0.68; cursor: progress; }
