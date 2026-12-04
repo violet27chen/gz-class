@@ -1656,7 +1656,7 @@ function App(){
     {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}
-    {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
+    {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} api={api} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
     {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
     {aboutOpen&&<AboutDialog api={api} close={()=>setAboutOpen(false)} openLegal={()=>{setAboutOpen(false);setLegalOpen(true);}} onNotify={notifyUi}/>}
     {confirmAction&&<ConfirmDialog title={confirmAction.title} message={confirmAction.message} confirmText={confirmAction.confirmText} onConfirm={confirmAction.run} close={()=>setConfirmAction(null)}/>}

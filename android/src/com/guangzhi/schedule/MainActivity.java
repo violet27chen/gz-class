@@ -6,12 +6,19 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+import android.view.WindowManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -104,6 +111,14 @@ public final class MainActivity extends Activity {
     private volatile int updateDialogNonce = 0;
     private volatile String updateResultStatus = "";
     private volatile String updateResultMessage = "";
+
+    // Native Navigation TTS (AMap-grade navigation audio channel + music ducking)
+    private TextToSpeech navTts;
+    private volatile boolean navTtsReady = false;
+    private volatile boolean navTtsInitStarted = false;
+    private volatile String pendingNavSpeech = null;
+    private AudioFocusRequest navAudioFocusReq = null;
+    private final AudioManager.OnAudioFocusChangeListener navFocusListener = focusChange -> { };
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -530,9 +545,139 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void requestNavAudioFocus() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                navAudioFocusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(navFocusListener)
+                        .build();
+                am.requestAudioFocus(navAudioFocusReq);
+            } else {
+                am.requestAudioFocus(navFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void abandonNavAudioFocus() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && navAudioFocusReq != null) {
+                am.abandonAudioFocusRequest(navAudioFocusReq);
+                navAudioFocusReq = null;
+            } else {
+                am.abandonAudioFocus(navFocusListener);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void ensureNavTts() {
+        if (navTtsInitStarted) return;
+        navTtsInitStarted = true;
+        try {
+            navTts = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS && navTts != null) {
+                    try {
+                        int res = navTts.setLanguage(Locale.SIMPLIFIED_CHINESE);
+                        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            navTts.setLanguage(Locale.CHINESE);
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            navTts.setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build());
+                            try {
+                                Voice best = null;
+                                int bestScore = -1;
+                                java.util.Set<Voice> voices = navTts.getVoices();
+                                if (voices != null) {
+                                    for (Voice v : voices) {
+                                        if (v == null || v.getLocale() == null) continue;
+                                        String lang = v.getLocale().getLanguage();
+                                        if (!"zh".equalsIgnoreCase(lang) && !"zho".equalsIgnoreCase(lang)) continue;
+                                        int score = v.getQuality();
+                                        if ("CN".equalsIgnoreCase(v.getLocale().getCountry())) score += 200;
+                                        if (!v.isNetworkConnectionRequired()) score += 120;
+                                        String vn = v.getName() == null ? "" : v.getName().toLowerCase(Locale.ROOT);
+                                        if (vn.contains("neural") || vn.contains("wavenet") || vn.contains("xiaoxiao") || vn.contains("female") || vn.contains("yaf") || vn.contains("cmn-cn")) {
+                                            score += 80;
+                                        }
+                                        if (score > bestScore) {
+                                            bestScore = score;
+                                            best = v;
+                                        }
+                                    }
+                                }
+                                if (best != null) navTts.setVoice(best);
+                            } catch (Exception ignored) { }
+                        }
+                        navTts.setSpeechRate(1.06f);
+                        navTts.setPitch(1.02f);
+                        navTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override public void onStart(String utteranceId) { }
+                            @Override public void onDone(String utteranceId) { abandonNavAudioFocus(); }
+                            @Override public void onError(String utteranceId) { abandonNavAudioFocus(); }
+                        });
+                        navTtsReady = true;
+                        String queued = pendingNavSpeech;
+                        pendingNavSpeech = null;
+                        if (queued != null && !queued.isEmpty()) {
+                            speakNavNow(queued, true);
+                        }
+                    } catch (Exception ignored) { }
+                }
+            });
+        } catch (Exception ignored) { }
+    }
+
+    private void speakNavNow(String text, boolean flush) {
+        if (text == null || text.trim().isEmpty()) return;
+        String clean = text.trim();
+        if (!navTtsReady || navTts == null) {
+            pendingNavSpeech = clean;
+            ensureNavTts();
+            return;
+        }
+        try {
+            requestNavAudioFocus();
+            int mode = flush ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+            String uid = "gz_nav_" + System.currentTimeMillis();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                Bundle params = new Bundle();
+                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+                navTts.speak(clean, mode, params, uid);
+            } else {
+                navTts.speak(clean, mode, null);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void stopNavTts() {
+        pendingNavSpeech = null;
+        try {
+            if (navTts != null) navTts.stop();
+        } catch (Exception ignored) { }
+        abandonNavAudioFocus();
+    }
+
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacks(pollTask);
+        stopNavTts();
+        try {
+            if (navTts != null) {
+                navTts.shutdown();
+                navTts = null;
+            }
+        } catch (Exception ignored) { }
         io.shutdownNow();
         if (webView != null) webView.destroy();
         super.onDestroy();
@@ -1469,6 +1614,28 @@ public final class MainActivity extends Activity {
                     if (cm != null) {
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("广职课表", val));
                     }
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void speakNav(String text, boolean flush) {
+            final String val = text == null ? "" : text.trim();
+            if (val.isEmpty()) return;
+            mainHandler.post(() -> speakNavNow(val, flush));
+        }
+
+        @JavascriptInterface
+        public void stopNavVoice() {
+            mainHandler.post(() -> stopNavTts());
+        }
+
+        @JavascriptInterface
+        public void setKeepScreenOn(boolean on) {
+            mainHandler.post(() -> {
+                try {
+                    if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 } catch (Exception ignored) { }
             });
         }

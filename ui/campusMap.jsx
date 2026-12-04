@@ -1,10 +1,49 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
-import {CAMPUS_CENTER,CAMPUS_GATES,OFFICIAL_BUILDINGS,OFFICIAL_OVERLAY_BOUNDS,distMeters,planCampusRoute} from "./campusRouter.mjs";
+import {CAMPUS_CENTER,CAMPUS_GATES,OFFICIAL_BUILDINGS,OFFICIAL_OVERLAY_BOUNDS,buildAmapVoicePrompt,distMeters,isInsideCampus,planCampusRoute,trackRouteProgress} from "./campusRouter.mjs";
 import OFFICIAL_OVERLAY_URL from "./campus-overlay.webp";
 
 const AMAP_SERVICE_HOST="https://class.violet27chen.com/_AMapService";
 const AMAP_PLUGINS="AMap.PlaceSearch,AMap.Walking,AMap.Scale";
 const PIN_STORE_KEY="gz_campus_building_pins_v3";
+const NAV_MUTE_KEY="gz_nav_voice_muted_v1";
+
+const VERIFIED_TIERED_FLOORS = {
+  "2-1T": "3楼阶梯教室",
+  "2-2T": "4楼阶梯教室",
+  "2-3T": "5楼阶梯教室"
+};
+
+function readVoiceMuted() {
+  try { return localStorage.getItem(NAV_MUTE_KEY)==="1"; } catch { return false; }
+}
+
+function pickWebChineseVoice() {
+  if(typeof window==="undefined" || !window.speechSynthesis) return null;
+  const voices=window.speechSynthesis.getVoices()||[];
+  if(!voices.length) return null;
+  const zh=voices.filter(v=>/^zh/i.test(v.lang||""));
+  if(!zh.length) return null;
+  const score=v=>{
+    let s=0;
+    const n=(v.name||"").toLowerCase();
+    if(/zh[-_]cn/i.test(v.lang||"")) s+=100;
+    if(/xiaoxiao|yunxi|xiaoyi|yaoyao|huihui|kangkang|natural|neural|online/.test(n)) s+=80;
+    if(/xiaoxiao|yaoyao|huihui|female|女/.test(n)) s+=30;
+    if(v.localService) s+=20;
+    return s;
+  };
+  return [...zh].sort((a,b)=>score(b)-score(a))[0];
+}
+
+function NavArrow({action="straight"}) {
+  const s={width:28,height:28,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:2.4,strokeLinecap:"round",strokeLinejoin:"round"};
+  if(action==="left") return <svg {...s}><path d="M15 20V11a3 3 0 0 0-3-3H5"/><path d="M9 4 5 8l4 4"/></svg>;
+  if(action==="right") return <svg {...s}><path d="M9 20V11a3 3 0 0 1 3-3h7"/><path d="M15 4l4 4-4 4"/></svg>;
+  if(action==="slight-left") return <svg {...s}><path d="M14 20v-6l-6-7"/><path d="M8 12V7h5"/></svg>;
+  if(action==="slight-right") return <svg {...s}><path d="M10 20v-6l6-7"/><path d="M16 12V7h-5"/></svg>;
+  if(action==="arrive") return <svg {...s}><circle cx="12" cy="10" r="3"/><path d="M12 2a8 8 0 0 0-8 8c0 5.5 8 12 8 12s8-6.5 8-12a8 8 0 0 0-8-8Z"/></svg>;
+  return <svg {...s}><path d="M12 20V5"/><path d="M7 10l5-5 5 5"/></svg>;
+}
 
 function loadCustomPins() {
   try {
@@ -128,24 +167,24 @@ export function parseRoomQuery(rawRoom) {
     const m=text.match(/^1[-—–]([A-Za-z]?\d{1,2}[Tt]|[A-Za-z]?\d{3,4})/);
     if(m) {
       room=m[1];
-      const d=m[1].replace(/^[A-Za-z]+/,"");
-      floor=/[Tt]$/.test(d) ? d.slice(0,-1)+"楼阶梯教室" : d.slice(0,1)+"楼";
+      const d=m[1].replace(/^[A-Za-z]+/,"").toUpperCase();
+      floor=VERIFIED_TIERED_FLOORS[`1-${d}`] || (/T$/.test(d) ? "阶梯教室" : d.slice(0,1)+"楼");
     }
   } else if(/^(2[-—–]|二教|第二教学楼|2号教学楼)/.test(text)) {
     buildingKey="第二教学楼"; building="第二教学楼";
     const m=text.match(/^2[-—–]([A-Za-z]?\d{1,2}[Tt]|[A-Za-z]?\d{3,4})/);
     if(m) {
       room=m[1];
-      const d=m[1].replace(/^[A-Za-z]+/,"");
-      floor=/[Tt]$/.test(d) ? d.slice(0,-1)+"楼阶梯教室" : d.slice(0,1)+"楼";
+      const d=m[1].replace(/^[A-Za-z]+/,"").toUpperCase();
+      floor=VERIFIED_TIERED_FLOORS[`2-${d}`] || (/T$/.test(d) ? "阶梯教室" : d.slice(0,1)+"楼");
     }
   } else if(/^(3[-—–]|三教|第三教学楼|3号教学楼)/.test(text)) {
     buildingKey="第三教学楼"; building="第三教学楼";
     const m=text.match(/^3[-—–]([A-Za-z]?\d{1,2}[Tt]|[A-Za-z]?\d{3,4})/);
     if(m) {
       room=m[1];
-      const d=m[1].replace(/^[A-Za-z]+/,"");
-      floor=/[Tt]$/.test(d) ? d.slice(0,-1)+"楼阶梯教室" : d.slice(0,1)+"楼";
+      const d=m[1].replace(/^[A-Za-z]+/,"").toUpperCase();
+      floor=VERIFIED_TIERED_FLOORS[`3-${d}`] || (/T$/.test(d) ? "阶梯教室" : d.slice(0,1)+"楼");
     }
   } else {
     buildingKey=text; building=text;
@@ -168,7 +207,7 @@ function escapeHtml(s) {
   return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
-export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogComponent,IconComponent}) {
+export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,DialogComponent,IconComponent}) {
   const initialRoom=focusRoom || nextInfo?.lesson?.Room || "";
   const [selectedRoom,setSelectedRoom]=useState(initialRoom);
   const parsed=useMemo(()=>parseRoomQuery(selectedRoom),[selectedRoom]);
@@ -186,6 +225,15 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
   const [pickingStart,setPickingStart]=useState(false);
   const [customPins,setCustomPins]=useState(()=>loadCustomPins());
 
+  // 实时步行导航与语音播报状态
+  const [navActive,setNavActive]=useState(false);
+  const [navArrived,setNavArrived]=useState(false);
+  const [navFollow,setNavFollow]=useState(true);
+  const [navSimMode,setNavSimMode]=useState(false);
+  const [voiceMuted,setVoiceMuted]=useState(()=>readVoiceMuted());
+  const [navState,setNavState]=useState(null);
+  const [lastVoiceText,setLastVoiceText]=useState("");
+
   const containerRef=useRef(null);
   const mapRef=useRef(null);
   const targetMarkerRef=useRef(null);
@@ -199,10 +247,79 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
   const parsedRef=useRef(parsed);
   const customPinsRef=useRef(customPins);
 
+  const navActiveRef=useRef(false);
+  const navFollowRef=useRef(true);
+  const navSimModeRef=useRef(false);
+  const voiceMutedRef=useRef(voiceMuted);
+  const activePlanRef=useRef(null);
+  const activePoiRef=useRef(null);
+  const watchIdRef=useRef(null);
+  const headingRef=useRef(null);
+  const spokenKeysRef=useRef(new Set());
+  const lastNextIdxRef=useRef(-1);
+  const lastRerouteAtRef=useRef(0);
+  const simCursorRef=useRef(0);
+  const lastVoiceRef=useRef("");
+
   useEffect(()=>{ pinningRef.current=pinning; },[pinning]);
   useEffect(()=>{ pickingStartRef.current=pickingStart; },[pickingStart]);
   useEffect(()=>{ parsedRef.current=parsed; },[parsed]);
   useEffect(()=>{ customPinsRef.current=customPins; },[customPins]);
+  useEffect(()=>{ navActiveRef.current=navActive; },[navActive]);
+  useEffect(()=>{ navFollowRef.current=navFollow; },[navFollow]);
+  useEffect(()=>{ navSimModeRef.current=navSimMode; },[navSimMode]);
+  useEffect(()=>{ activePoiRef.current=activePoi; },[activePoi]);
+  useEffect(()=>{
+    voiceMutedRef.current=voiceMuted;
+    try { localStorage.setItem(NAV_MUTE_KEY, voiceMuted?"1":"0"); } catch {}
+    if(voiceMuted) stopVoice();
+  },[voiceMuted]);
+
+  function speakVoice(text, flush=true) {
+    const clean=String(text||"").trim();
+    if(!clean) return;
+    lastVoiceRef.current=clean;
+    setLastVoiceText(clean);
+    if(voiceMutedRef.current) return;
+    if(api && typeof api.speakNav==="function") {
+      try { api.speakNav(clean, flush); return; } catch {}
+    }
+    if(typeof window!=="undefined" && window.speechSynthesis) {
+      try {
+        if(flush) window.speechSynthesis.cancel();
+        const u=new SpeechSynthesisUtterance(clean);
+        u.lang="zh-CN";
+        u.rate=1.06;
+        u.pitch=1.02;
+        const v=pickWebChineseVoice();
+        if(v) u.voice=v;
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+  }
+
+  function stopVoice() {
+    if(api && typeof api.stopNavVoice==="function") {
+      try { api.stopNavVoice(); } catch {}
+    }
+    if(typeof window!=="undefined" && window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+  }
+
+  function stopLiveNav(silent=false) {
+    if(watchIdRef.current!==null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(watchIdRef.current); } catch {}
+      watchIdRef.current=null;
+    }
+    if(!silent) stopVoice();
+    try { api?.setKeepScreenOn?.(false); } catch {}
+    navActiveRef.current=false;
+    setNavActive(false);
+    setNavArrived(false);
+    setNavSimMode(false);
+    setNavState(null);
+  }
 
   const uniqueRooms=useMemo(()=>{
     const seen=new Set();
@@ -221,14 +338,16 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
   }
 
   function clearRoute() {
+    stopLiveNav();
     try { walkingRef.current?.clear(); } catch {}
     for(const ov of routeOverlaysRef.current) { try { ov.setMap(null); } catch {} }
     routeOverlaysRef.current=[];
+    activePlanRef.current=null;
     setRouteInfo(null);
     setShowSteps(false);
   }
 
-  function renderMyDot(lnglat,panToMe=false,accuracy=0) {
+  function renderMyDot(lnglat,panToMe=false,accuracy=0,heading=null) {
     const map=mapRef.current;
     const AMap=window.AMap;
     if(!map || !AMap || !lnglat) return;
@@ -247,14 +366,77 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
       });
       myCircleRef.current.setMap(map);
     }
+    const deg=Number.isFinite(heading) ? Math.round(heading) : (Number.isFinite(headingRef.current) ? Math.round(headingRef.current) : null);
+    const cone=deg!==null ? `<b class="amap-me-cone" style="transform:rotate(${deg}deg)"></b>` : "";
     myMarkerRef.current=new AMap.Marker({
       position:lnglat,
       anchor:"center",
       zIndex:130,
-      content:`<div class="amap-me-dot" title="我的位置"><i/></div>`
+      content:`<div class="amap-me-dot${navActiveRef.current?" nav-live":""}" title="我的位置">${cone}<i/></div>`
     });
     myMarkerRef.current.setMap(map);
-    if(panToMe) map.setZoomAndCenter(17.6,lnglat,false,300);
+    if(panToMe) map.setZoomAndCenter(navActiveRef.current?18.4:17.6,lnglat,false,300);
+  }
+
+  function drawRoutePolylines(remainingPath, traveledPath=[], originLngLat=null, fit=false) {
+    const map=mapRef.current;
+    const AMap=window.AMap;
+    if(!map || !AMap) return;
+    for(const ov of routeOverlaysRef.current) { try { ov.setMap(null); } catch {} }
+    routeOverlaysRef.current=[];
+    const overlays=[];
+    if(Array.isArray(traveledPath) && traveledPath.length>=2) {
+      const doneLine=new AMap.Polyline({
+        path:traveledPath,
+        strokeColor:"#94a3b8",
+        strokeWeight:6,
+        strokeOpacity:0.75,
+        lineJoin:"round",
+        lineCap:"round",
+        zIndex:93
+      });
+      doneLine.setMap(map);
+      overlays.push(doneLine);
+    }
+    if(Array.isArray(remainingPath) && remainingPath.length>=2) {
+      const outer=new AMap.Polyline({
+        path:remainingPath,
+        strokeColor:"#ffffff",
+        strokeWeight:10,
+        strokeOpacity:0.95,
+        lineJoin:"round",
+        lineCap:"round",
+        zIndex:95
+      });
+      const inner=new AMap.Polyline({
+        path:remainingPath,
+        strokeColor:navActiveRef.current?"#10b981":"#2563eb",
+        strokeWeight:6.5,
+        strokeOpacity:1,
+        showDir:true,
+        lineJoin:"round",
+        lineCap:"round",
+        zIndex:96
+      });
+      outer.setMap(map);
+      inner.setMap(map);
+      overlays.push(outer,inner);
+    }
+    if(originLngLat && !navActiveRef.current) {
+      const startMarker=new AMap.Marker({
+        position:originLngLat,
+        anchor:"bottom-center",
+        offset:new AMap.Pixel(0,-4),
+        zIndex:115,
+        content:`<div class="amap-start-pin">起</div>`
+      });
+      startMarker.setMap(map);
+      overlays.push(startMarker);
+    }
+    routeOverlaysRef.current=overlays;
+    if(fit && overlays.length) {
+      try { map.setFitView([...overlays,targetMarkerRef.current].filter(Boolean),false,[64,54,54,54],18.5); } catch {}
+    }
   }
 
   function locateMe({pan=true}={}) {
@@ -424,40 +606,12 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
     // 优先使用 2026 版官网彩图专属校内路网规划（100% 沿灰线校道折线，绝不穿楼）
     const campusPlan=planCampusRoute(originLngLat,activePoi.location,activePoi.entryLngLat);
     if(campusPlan && campusPlan.path.length>=2) {
-      const outer=new AMap.Polyline({
-        path:campusPlan.path,
-        strokeColor:"#ffffff",
-        strokeWeight:10,
-        strokeOpacity:0.95,
-        lineJoin:"round",
-        lineCap:"round",
-        zIndex:95
-      });
-      const inner=new AMap.Polyline({
-        path:campusPlan.path,
-        strokeColor:"#2563eb",
-        strokeWeight:6.5,
-        strokeOpacity:1,
-        showDir:true,
-        lineJoin:"round",
-        lineCap:"round",
-        zIndex:96
-      });
-      const startMarker=new AMap.Marker({
-        position:originLngLat,
-        anchor:"bottom-center",
-        offset:new AMap.Pixel(0,-4),
-        zIndex:115,
-        content:`<div class="amap-start-pin">起</div>`
-      });
-      outer.setMap(map);
-      inner.setMap(map);
-      startMarker.setMap(map);
-      routeOverlaysRef.current=[outer,inner,startMarker];
-      try { map.setFitView([inner,startMarker,targetMarkerRef.current].filter(Boolean),false,[64,54,54,54],18.5); } catch {}
+      activePlanRef.current=campusPlan;
+      drawRoutePolylines(campusPlan.path,[],originLngLat,true);
       setRouteInfo({
         summary:`${originLabel} → ${activePoi.name} · ${campusPlan.distance} 米 · 约 ${campusPlan.mins} 分钟`,
-        steps:campusPlan.steps
+        steps:campusPlan.steps,
+        plan:campusPlan
       });
       setStatus(`步行 ${campusPlan.distance} 米 · 约 ${campusPlan.mins} 分钟`);
       return;
@@ -472,16 +626,205 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
         const r=res.routes[0];
         const mins=Math.max(1,Math.round((r.time||60)/60));
         const steps=(r.steps||[]).map(s=>String(s.instruction||"").trim()).filter(Boolean);
+        const pathPts=[];
+        for(const s of (r.steps||[])) {
+          for(const p of (s.path||[])) pathPts.push([p.lng,p.lat]);
+        }
+        const extPlan=pathPts.length>=2 ? {
+          path:pathPts,
+          distance:Math.max(10,Math.round(r.distance||0)),
+          mins,
+          steps,
+          maneuvers:[{index:0,point:pathPts[pathPts.length-1],distFromStart:Math.round(r.distance||0),action:"arrive",label:"到达",road:"",dir:"",segmentMeters:0,instruction:"到达目的地"}]
+        } : null;
+        activePlanRef.current=extPlan;
         setRouteInfo({
           summary:`${originLabel} → ${activePoi.name} · ${r.distance} 米 · 约 ${mins} 分钟`,
-          steps
+          steps,
+          plan:extPlan
         });
         setStatus(`步行 ${r.distance} 米 · 约 ${mins} 分钟`);
       } else {
-        setRouteInfo({summary:"未规划出步行路线，请确认起终点位置",steps:[]});
+        setRouteInfo({summary:"未规划出步行路线，请确认起终点位置",steps:[],plan:null});
         setStatus("步行路线规划失败");
       }
     });
+  }
+
+  function handleLivePosition(posLngLat, accuracy=0, heading=null) {
+    if(!navActiveRef.current || !activePlanRef.current) return;
+    setMyPos(posLngLat);
+    renderMyDot(posLngLat, navFollowRef.current, accuracy, heading);
+
+    const poi=activePoiRef.current;
+    const destName=poi?.name || parsedRef.current?.building || "目的地";
+    const floor=parsedRef.current?.floor || "";
+    let plan=activePlanRef.current;
+    let prog=trackRouteProgress(posLngLat, plan);
+    if(!prog) return;
+
+    // 偏航自动重算（至少间隔 12 秒，防 GPS 漂移抖动）
+    const nowMs=Date.now();
+    if(prog.offRoute && poi?.location && isInsideCampus(posLngLat) && nowMs-lastRerouteAtRef.current>=12000) {
+      const replan=planCampusRoute(posLngLat, poi.location, poi.entryLngLat);
+      if(replan && replan.path.length>=2) {
+        lastRerouteAtRef.current=nowMs;
+        activePlanRef.current=replan;
+        plan=replan;
+        spokenKeysRef.current=new Set();
+        lastNextIdxRef.current=-1;
+        simCursorRef.current=0;
+        prog=trackRouteProgress(posLngLat, plan);
+        speakVoice(buildAmapVoicePrompt("reroute", {destName}), true);
+        setRouteInfo(prev=>prev?{...prev,summary:`已重算 → ${destName} · ${replan.distance} 米 · 约 ${replan.mins} 分钟`,steps:replan.steps,plan:replan}:prev);
+      }
+    }
+
+    drawRoutePolylines(prog.remainingPath, prog.traveledPath, null, false);
+    setNavState({
+      ...prog,
+      destName,
+      floor,
+      accuracy:Math.round(accuracy||0)
+    });
+
+    // 1. 到达播报
+    if(prog.arrived) {
+      if(!spokenKeysRef.current.has("arrive")) {
+        spokenKeysRef.current.add("arrive");
+        speakVoice(buildAmapVoicePrompt("arrive", {destName,floor}), true);
+      }
+      if(watchIdRef.current!==null && navigator.geolocation) {
+        try { navigator.geolocation.clearWatch(watchIdRef.current); } catch {}
+        watchIdRef.current=null;
+      }
+      try { api?.setKeepScreenOn?.(false); } catch {}
+      setNavArrived(true);
+      setStatus(`已到达 ${destName}`);
+      return;
+    }
+
+    // 2. 转弯后进入长直路确认播报
+    if(lastNextIdxRef.current>=0 && prog.nextIndex>lastNextIdxRef.current) {
+      const entered=plan.maneuvers?.[prog.nextIndex-1];
+      const contKey=`${prog.nextIndex-1}:continue`;
+      if(entered && entered.segmentMeters>=65 && !spokenKeysRef.current.has(contKey)) {
+        spokenKeysRef.current.add(contKey);
+        const prompt=buildAmapVoicePrompt("continue",{road:entered.road,segmentMeters:entered.segmentMeters});
+        if(prompt) speakVoice(prompt, false);
+      }
+    }
+    lastNextIdxRef.current=prog.nextIndex;
+
+    // 3. 高德式两段路口语音：提前 35-55 米预告 + 22 米内临近执行
+    const mIdx=prog.nextIndex;
+    const immKey=`${mIdx}:imminent`;
+    const preKey=`${mIdx}:preview`;
+    if(prog.distToNext<=22 && !spokenKeysRef.current.has(immKey)) {
+      spokenKeysRef.current.add(immKey);
+      spokenKeysRef.current.add(preKey);
+      const prompt=buildAmapVoicePrompt("imminent",{destName,maneuver:prog.nextManeuver,dist:prog.distToNext});
+      if(prompt) speakVoice(prompt, true);
+    } else if(prog.distToNext<=52 && prog.distToNext>22 && !spokenKeysRef.current.has(preKey)) {
+      spokenKeysRef.current.add(preKey);
+      const prompt=buildAmapVoicePrompt("preview",{destName,maneuver:prog.nextManeuver,dist:prog.distToNext});
+      if(prompt) speakVoice(prompt, true);
+    }
+  }
+
+  function startLiveNav() {
+    const plan=activePlanRef.current || routeInfo?.plan;
+    if(!plan || !Array.isArray(plan.path) || plan.path.length<2) return;
+    activePlanRef.current=plan;
+    setPickingStart(false);
+    setPinning(false);
+    setShowSteps(false);
+    setNavArrived(false);
+    setNavFollow(true);
+    setNavSimMode(false);
+    navFollowRef.current=true;
+    navActiveRef.current=true;
+    setNavActive(true);
+    spokenKeysRef.current=new Set();
+    lastNextIdxRef.current=-1;
+    lastRerouteAtRef.current=0;
+    simCursorRef.current=0;
+
+    try { api?.setKeepScreenOn?.(true); } catch {}
+    const poi=activePoiRef.current;
+    const destName=poi?.name || parsedRef.current?.building || "目的地";
+    const startPt=myPos || plan.path[0];
+    const firstM=plan.maneuvers?.[0];
+    const initProg=trackRouteProgress(startPt, plan);
+    if(initProg) {
+      setNavState({...initProg,destName,floor:parsedRef.current?.floor||"",accuracy:0});
+      drawRoutePolylines(initProg.remainingPath,initProg.traveledPath,null,false);
+      renderMyDot(startPt,true,0);
+    }
+    const startPrompt=buildAmapVoicePrompt("start",{
+      destName,
+      distance:plan.distance,
+      mins:plan.mins,
+      firstRoad:firstM?.road||"",
+      firstDir:firstM?.dir||""
+    });
+    speakVoice(startPrompt, true);
+
+    if(!navigator.geolocation) {
+      setNavSimMode(true);
+      setStatus("无 GPS，点地图或点「模拟前进」体验导航");
+      return;
+    }
+    setStatus("实时导航中 · 正在跟踪 GPS…");
+    watchIdRef.current=navigator.geolocation.watchPosition(
+      pos=>{
+        if(!navActiveRef.current) return;
+        const gcj=wgs84ToGcj02(pos.coords.longitude,pos.coords.latitude);
+        const distCampus=distMeters(gcj,CAMPUS_CENTER);
+        if(distCampus>2400) {
+          setNavSimMode(true);
+          setStatus("当前在校外，点地图或点「模拟前进」体验导航");
+          return;
+        }
+        setNavSimMode(false);
+        const hd=Number.isFinite(pos.coords.heading) && pos.coords.heading>=0 ? pos.coords.heading : null;
+        if(hd!==null) headingRef.current=hd;
+        handleLivePosition(gcj, pos.coords.accuracy||0, hd);
+      },
+      ()=>{
+        if(!navActiveRef.current) return;
+        setNavSimMode(true);
+        setStatus("暂未获取 GPS，点地图或点「模拟前进」体验导航");
+      },
+      {enableHighAccuracy:true,maximumAge:1000,timeout:10000}
+    );
+  }
+
+  function stepSimulation() {
+    const plan=activePlanRef.current;
+    if(!plan || !plan.path || plan.path.length<2) return;
+    // 沿规划路径每次前进约 25 米，方便在电脑或室内完整体验转向语音与到达播报
+    const pts=plan.path;
+    const stepMeters=25;
+    let targetDist=(simCursorRef.current+1)*stepMeters;
+    simCursorRef.current+=1;
+    let acc=0;
+    let chosen=pts[pts.length-1];
+    for(let i=1;i<pts.length;i++) {
+      const seg=distMeters(pts[i-1],pts[i]);
+      if(acc+seg>=targetDist) {
+        const ratio=seg>0 ? (targetDist-acc)/seg : 1;
+        chosen=[
+          Number((pts[i-1][0]+(pts[i][0]-pts[i-1][0])*ratio).toFixed(6)),
+          Number((pts[i-1][1]+(pts[i][1]-pts[i-1][1])*ratio).toFixed(6))
+        ];
+        const dx=pts[i][0]-pts[i-1][0], dy=pts[i][1]-pts[i-1][1];
+        headingRef.current=(Math.atan2(dx,dy)*180/Math.PI+360)%360;
+        break;
+      }
+      acc+=seg;
+    }
+    handleLivePosition(chosen, 6, headingRef.current);
   }
 
   async function navigateFromMe() {
@@ -533,6 +876,10 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
       map.on("click",e=>{
         if(!e?.lnglat) return;
         const lnglat=[Number(e.lnglat.getLng().toFixed(6)),Number(e.lnglat.getLat().toFixed(6))];
+        if(navActiveRef.current && navSimModeRef.current) {
+          handleLivePosition(lnglat, 8, headingRef.current);
+          return;
+        }
         if(pickingStartRef.current) {
           setPickingStart(false);
           setMyPos(lnglat);
@@ -553,6 +900,13 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
         setStatus(`已微调「${official?.name || meta.building}」位置`);
       });
 
+      map.on("dragstart",()=>{
+        if(navActiveRef.current && navFollowRef.current) {
+          navFollowRef.current=false;
+          setNavFollow(false);
+        }
+      });
+
       placeSearchRef.current=new AMap.PlaceSearch({city:"南宁",citylimit:true,pageSize:8});
       walkingRef.current=new AMap.Walking({map,hideMarkers:false,autoFitView:true});
 
@@ -568,6 +922,7 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
 
     return ()=>{
       disposed=true;
+      stopLiveNav();
       clearRoute();
       clearTargetMarker();
       try { myMarkerRef.current?.setMap(null); } catch {}
@@ -576,6 +931,19 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
       mapRef.current=null;
     };
   },[]);
+
+  // 手机电子罗盘方向监听（实时旋转小蓝点朝向光束）
+  useEffect(()=>{
+    if(!navActive) return;
+    const onOrient=e=>{
+      let hd=null;
+      if(typeof e.webkitCompassHeading==="number") hd=e.webkitCompassHeading;
+      else if(typeof e.alpha==="number") hd=(360-e.alpha)%360;
+      if(hd!==null && Number.isFinite(hd)) headingRef.current=hd;
+    };
+    window.addEventListener("deviceorientation",onOrient,true);
+    return ()=>window.removeEventListener("deviceorientation",onOrient,true);
+  },[navActive]);
 
   function stepZoom(delta) {
     const map=mapRef.current;
@@ -599,69 +967,118 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
 
   const hasSavedCustom=Boolean(parsed.buildingKey && customPins[parsed.buildingKey]);
 
-  return <DialogComponent title="广职校园地图与导航" close={close} className="map-dialog">
-    <div className="map-toolbar">
-      <form className="map-search-form" onSubmit={submitSearch}>
-        <div className="map-search-row">
-          <input
-            type="search"
-            value={customQuery}
-            placeholder="搜实训2 / 二教 / 思源楼 / 食堂…"
-            onChange={e=>setCustomQuery(e.target.value)}
-          />
-          <button type="submit" className="map-mini-btn primary-search">搜索</button>
-        </div>
-        <div className="map-tool-btns">
-          <button type="button" className="map-mini-btn" disabled={locating} onClick={()=>locateMe({pan:true}).catch(()=>{})}>{locating?"定位中…":"GPS定位"}</button>
-          <button type="button" className={"map-mini-btn"+(pickingStart?" active-pick":"")} onClick={()=>{setPinning(false);setPickingStart(v=>!v);}}>{pickingStart?"点图设起点…":"点图选位置"}</button>
-          <button type="button" className="map-mini-btn" onClick={()=>{setSelectedRoom("");setCustomQuery("");locateMeta(null);}}>回校园</button>
-        </div>
-      </form>
-    </div>
-
-    {(selectedRoom || activePoi) && <div className="map-info-bar">
-      <div className="mib-left">
-        <IconComponent name="pin" size={14}/>
-        <strong>{activePoi?.name || parsed.building}</strong>
-        {parsed.floor && <span className="mib-badge">{parsed.floor}</span>}
-        {parsed.room && parsed.room!==parsed.building && <span className="mib-room">{parsed.room}</span>}
-      </div>
-      <div className="mib-actions">
-        {activePoi?.location && <>
-          <button type="button" className="mib-route-btn primary-nav" disabled={locating} onClick={navigateFromMe}>从当前位置导航</button>
-          <button type="button" className="mib-route-btn" onClick={()=>runWalking(CAMPUS_GATES.west.lnglat,"西门")}>西门</button>
-          <button type="button" className="mib-route-btn" onClick={()=>runWalking(CAMPUS_GATES.south.lnglat,"南门")}>南门</button>
-          {routeInfo && <button type="button" className="mib-route-btn clear" onClick={clearRoute}>清路线</button>}
-        </>}
-        {parsed.buildingKey && (
-          <button type="button" className={"mib-route-btn"+(pinning?" active-pin":"")} onClick={()=>setPinning(v=>!v)}>
-            {pinning?"点地图微调…":"微调位置"}
+  return <DialogComponent title={navActive?"实时步行导航":"广职校园地图与导航"} close={()=>{stopLiveNav();close();}} className={"map-dialog"+(navActive?" is-navigating":"")}>
+    {navActive && navState ? (
+      <div className={"nav-hud"+(navArrived?" arrived":"")}>
+        <button type="button" className="nav-hud-main" title="点击重播当前语音指引" onClick={()=>{if(lastVoiceRef.current) speakVoice(lastVoiceRef.current,true);}}>
+          <div className="nav-hud-arrow">
+            <NavArrow action={navArrived?"arrive":(navState.nextManeuver?.action||"straight")}/>
+          </div>
+          <div className="nav-hud-copy">
+            {navArrived ? (
+              <>
+                <div className="nav-hud-primary">已到达 {navState.destName}</div>
+                <div className="nav-hud-sub">{navState.floor ? `教室位置：${navState.floor}` : "本次步行导航结束"}</div>
+              </>
+            ) : (
+              <>
+                <div className="nav-hud-primary">
+                  <span className="nav-hud-dist">{navState.distToNext} 米</span>
+                  <span>{navState.nextManeuver?.action==="arrive" ? `到达 ${navState.destName}` : (navState.nextManeuver?.instruction || "沿路线直行")}</span>
+                </div>
+                <div className="nav-hud-sub">
+                  剩余 {navState.remainingMeters} 米 · 约 {navState.remainingMins} 分钟{navState.currentRoad?` · ${navState.currentRoad}`:""}
+                </div>
+              </>
+            )}
+          </div>
+        </button>
+        <div className="nav-hud-bar">
+          <button type="button" className={"nav-ctrl-btn"+(voiceMuted?" muted":"")} onClick={()=>setVoiceMuted(v=>!v)}>
+            {voiceMuted?"已静音":"语音开"}
           </button>
-        )}
-        {hasSavedCustom && <button type="button" className="mib-route-btn clear" onClick={removeCustomPin}>恢复默认</button>}
+          <button type="button" className={"nav-ctrl-btn"+(navFollow?" active":"")} onClick={()=>{
+            navFollowRef.current=true;
+            setNavFollow(true);
+            if(myPos && mapRef.current) mapRef.current.setZoomAndCenter(18.4,myPos,false,260);
+          }}>
+            {navFollow?"视角跟随":"回当前位置"}
+          </button>
+          {navSimMode && !navArrived && (
+            <button type="button" className="nav-ctrl-btn sim" onClick={stepSimulation}>模拟前进</button>
+          )}
+          <button type="button" className="nav-ctrl-btn stop" onClick={()=>stopLiveNav()}>结束导航</button>
+        </div>
       </div>
-    </div>}
+    ) : (
+      <>
+        <div className="map-toolbar">
+          <form className="map-search-form" onSubmit={submitSearch}>
+            <div className="map-search-row">
+              <input
+                type="search"
+                value={customQuery}
+                placeholder="搜实训2 / 二教 / 思源楼 / 食堂…"
+                onChange={e=>setCustomQuery(e.target.value)}
+              />
+              <button type="submit" className="map-mini-btn primary-search">搜索</button>
+            </div>
+            <div className="map-tool-btns">
+              <button type="button" className="map-mini-btn" disabled={locating} onClick={()=>locateMe({pan:true}).catch(()=>{})}>{locating?"定位中…":"GPS定位"}</button>
+              <button type="button" className={"map-mini-btn"+(pickingStart?" active-pick":"")} onClick={()=>{setPinning(false);setPickingStart(v=>!v);}}>{pickingStart?"点图设起点…":"点图选位置"}</button>
+              <button type="button" className="map-mini-btn" onClick={()=>{setSelectedRoom("");setCustomQuery("");locateMeta(null);}}>回校园</button>
+            </div>
+          </form>
+        </div>
 
-    {pickingStart && <div className="map-pin-banner">请点击地图中你现在所在的位置（如宿舍栋/食堂/路口），设为导航起点</div>}
-    {pinning && <div className="map-pin-banner">请点击地图中「{parsed.building}」位置完成微调</div>}
+        {(selectedRoom || activePoi) && <div className="map-info-bar">
+          <div className="mib-left">
+            <IconComponent name="pin" size={14}/>
+            <strong>{activePoi?.name || parsed.building}</strong>
+            {parsed.floor && <span className="mib-badge">{parsed.floor}</span>}
+            {parsed.room && parsed.room!==parsed.building && <span className="mib-room">{parsed.room}</span>}
+          </div>
+          <div className="mib-actions">
+            {activePoi?.location && <>
+              <button type="button" className="mib-route-btn primary-nav" disabled={locating} onClick={navigateFromMe}>从当前位置导航</button>
+              <button type="button" className="mib-route-btn" onClick={()=>runWalking(CAMPUS_GATES.west.lnglat,"西门")}>西门</button>
+              <button type="button" className="mib-route-btn" onClick={()=>runWalking(CAMPUS_GATES.south.lnglat,"南门")}>南门</button>
+              {routeInfo && <button type="button" className="mib-route-btn clear" onClick={clearRoute}>清路线</button>}
+            </>}
+            {parsed.buildingKey && (
+              <button type="button" className={"mib-route-btn"+(pinning?" active-pin":"")} onClick={()=>setPinning(v=>!v)}>
+                {pinning?"点地图微调…":"微调位置"}
+              </button>
+            )}
+            {hasSavedCustom && <button type="button" className="mib-route-btn clear" onClick={removeCustomPin}>恢复默认</button>}
+          </div>
+        </div>}
 
-    {routeInfo && <div className="map-route-box">
-      <div className="map-route-head">
-        <span>{routeInfo.summary}</span>
-        {routeInfo.steps.length>0 && <button type="button" className="route-steps-btn" onClick={()=>setShowSteps(v=>!v)}>{showSteps?"收起路线":"路线详情"}</button>}
-      </div>
-      {showSteps && routeInfo.steps.length>0 && <ol className="map-route-steps">
-        {routeInfo.steps.map((s,i)=><li key={i}>{s}</li>)}
-      </ol>}
-    </div>}
+        {pickingStart && <div className="map-pin-banner">请点击地图中你现在所在的位置，设为导航起点</div>}
+        {pinning && <div className="map-pin-banner">请点击地图中「{parsed.building}」位置完成微调</div>}
 
-    {pois.length>1 && <div className="map-poi-hits">
-      {pois.map(p=><button key={p.id||p.name} type="button" className={"poi-hit"+(activePoi?.id===p.id?" active":"")} onClick={()=>dropTargetMarker(p.name,p.location,parsed,p.sub||"",false,p.entryLngLat||null)}>
-        {p.name}
-      </button>)}
-    </div>}
+        {routeInfo && <div className="map-route-box">
+          <div className="map-route-head">
+            <span>{routeInfo.summary}</span>
+            <div className="map-route-btns">
+              {routeInfo.plan && <button type="button" className="route-start-btn" onClick={startLiveNav}>开始导航</button>}
+              {routeInfo.steps.length>0 && <button type="button" className="route-steps-btn" onClick={()=>setShowSteps(v=>!v)}>{showSteps?"收起":"路线详情"}</button>}
+            </div>
+          </div>
+          {showSteps && routeInfo.steps.length>0 && <ol className="map-route-steps">
+            {routeInfo.steps.map((s,i)=><li key={i}>{s}</li>)}
+          </ol>}
+        </div>}
 
-    <div className={"map-amap-wrap"+(pinning||pickingStart?" is-pinning":"")}>
+        {pois.length>1 && <div className="map-poi-hits">
+          {pois.map(p=><button key={p.id||p.name} type="button" className={"poi-hit"+(activePoi?.id===p.id?" active":"")} onClick={()=>dropTargetMarker(p.name,p.location,parsed,p.sub||"",false,p.entryLngLat||null)}>
+            {p.name}
+          </button>)}
+        </div>}
+      </>
+    )}
+
+    <div className={"map-amap-wrap"+(pinning||pickingStart?" is-pinning":"")+(navActive?" nav-tall":"")}>
       <div ref={containerRef} className="map-amap-canvas"/>
       <div className="map-zoom-pad">
         <button type="button" aria-label="放大" onClick={()=>stepZoom(1)}>+</button>
@@ -672,7 +1089,7 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
       {!error && status && <div className="map-status-chip">{status}</div>}
     </div>
 
-    <div className="map-my-rooms">
+    {!navActive && <div className="map-my-rooms">
       <span className="mmr-label">课表教室</span>
       <div className="mmr-list">
         {uniqueRooms.map(item=>{
@@ -685,6 +1102,7 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],close,DialogCompo
           </button>;
         })}
       </div>
-    </div>
+    </div>}
+    {navActive && lastVoiceText && <div className="nav-voice-caption">{lastVoiceText}</div>}
   </DialogComponent>;
 }

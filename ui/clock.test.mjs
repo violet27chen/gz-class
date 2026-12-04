@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {academicCalendar,buildColorMap,campusTime,findNextLesson,formatCountdown,GZ_DEFAULT_BELLS,lessonColorKey,lessonsForView,level,weekNumber,occurs,parseRoomInfo,periods} from "./clock.mjs";
 import {timetable} from "./timetable.mjs";
-import {CAMPUS_GATES,OFFICIAL_BUILDINGS,planCampusRoute} from "./campusRouter.mjs";
+import {CAMPUS_GATES,OFFICIAL_BUILDINGS,buildAmapVoicePrompt,planCampusRoute,trackRouteProgress} from "./campusRouter.mjs";
 const calendar={Monday:"2026-09-07",Bells:{1:{Start:"08:00",End:"08:45"},2:{Start:"08:55",End:"09:40"}}};
 const lesson={Day:"周四",Period:"1–2节",Weeks:"1-16周(双)"};
 const now=time=>campusTime(Date.parse("2026-12-10T"+time+":00+08:00"));
@@ -174,4 +174,37 @@ test("广职教室楼层解析：2-1T/2T/3T 实地核验3/4/5楼、未收录阶�
   const cus=parseRoomInfo({Room:"2-3T",Floor:"5"},{"2-3T":"5楼西阶梯"});
   assert.equal(cus.badge,"5楼西阶梯");
   assert.equal(cus.source,"custom");
+});
+
+test("实时步行导航追踪与高德式语音播报文案（转向、偏航、到达含楼层提示）",()=>{
+  const t2=OFFICIAL_BUILDINGS["第二教学楼"];
+  const plan=planCampusRoute(CAMPUS_GATES.west.lnglat,t2.lnglat,t2.entryLngLat);
+  assert.ok(plan && plan.maneuvers.length>=3);
+  assert.equal(plan.maneuvers[0].action,"start");
+  assert.equal(plan.maneuvers[plan.maneuvers.length-1].action,"arrive");
+
+  const pStart=trackRouteProgress(plan.path[0],plan);
+  assert.equal(pStart.arrived,false);
+  assert.equal(pStart.offRoute,false);
+  assert.ok(pStart.remainingMeters>=plan.distance-10);
+  assert.ok(pStart.nextManeuver && pStart.distToNext>0);
+
+  // 偏离路线约 60 米 -> 触发偏航
+  const offPt=[plan.path[1][0],plan.path[1][1]+0.0006];
+  const pOff=trackRouteProgress(offPt,plan);
+  assert.equal(pOff.offRoute,true);
+  assert.ok(pOff.offRouteMeters>=32);
+
+  // 接近终点 -> 触发到达
+  const pEnd=trackRouteProgress(plan.path[plan.path.length-1],plan);
+  assert.equal(pEnd.arrived,true);
+  assert.equal(pEnd.remainingMeters,0);
+
+  // 语音文案验证
+  const vStart=buildAmapVoicePrompt("start",{destName:"第二教学楼",distance:plan.distance,mins:plan.mins,firstRoad:plan.maneuvers[0].road,firstDir:plan.maneuvers[0].dir});
+  assert.ok(vStart.includes("开始步行导航") && vStart.includes("第二教学楼"));
+  const vTurn=buildAmapVoicePrompt("preview",{destName:"第二教学楼",maneuver:{action:"right",label:"右转",road:"博雅路"},dist:38});
+  assert.equal(vTurn,"前方 40 米准备右转，进入博雅路。");
+  const vArrive=buildAmapVoicePrompt("arrive",{destName:"第二教学楼",floor:"5楼阶梯教室"});
+  assert.ok(vArrive.includes("已到达目的地第二教学楼") && vArrive.includes("5楼阶梯教室"));
 });

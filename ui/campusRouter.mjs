@@ -306,14 +306,27 @@ function cardinalDir(a, b) {
   return dy >= 0 ? "北" : "南";
 }
 
-function turnVerb(prevA, prevB, nextB) {
+function turnAction(prevA, prevB, nextB) {
   const v1x = prevB[0] - prevA[0], v1y = prevB[1] - prevA[1];
   const v2x = nextB[0] - prevB[0], v2y = nextB[1] - prevB[1];
   const cross = v1x * v2y - v1y * v2x;
   const dot = v1x * v2x + v1y * v2y;
   const mag = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
-  if (!mag || dot / mag > 0.85) return "直行进入";
-  return cross > 0 ? "左转进入" : "右转进入";
+  if (!mag) return { action: "straight", label: "直行", verb: "直行进入" };
+  const deg = Math.atan2(cross, dot) * 180 / Math.PI;
+  if (Math.abs(deg) <= 22) return { action: "straight", label: "直行", verb: "直行进入" };
+  if (deg > 22 && deg < 55) return { action: "slight-left", label: "向左前方", verb: "向左前方进入" };
+  if (deg >= 55) return { action: "left", label: "左转", verb: "左转进入" };
+  if (deg < -22 && deg > -55) return { action: "slight-right", label: "向右前方", verb: "向右前方进入" };
+  return { action: "right", label: "右转", verb: "右转进入" };
+}
+
+function roundVoiceMeters(m) {
+  const n = Math.max(0, Math.round(Number(m) || 0));
+  if (n <= 12) return 10;
+  if (n < 50) return Math.max(10, Math.round(n / 5) * 5);
+  if (n < 200) return Math.round(n / 10) * 10;
+  return Math.round(n / 10) * 10;
 }
 
 // 校内 Dijkstra 最短路径规划（全程贴合官网彩图灰线道路，零穿模）
@@ -382,42 +395,215 @@ export function planCampusRoute(originLngLat, destLngLat, destEntryLngLat = null
     const last = path[path.length - 1];
     if (!last || distMeters(last, pt) >= 2) path.push(pt);
   };
-  if (distMeters(originLngLat, snapStart.proj) >= 4) pushPt(originLngLat);
+  const startLead = distMeters(originLngLat, snapStart.proj) >= 4 ? distMeters(originLngLat, snapStart.proj) : 0;
+  if (startLead > 0) pushPt(originLngLat);
   pushPt(snapStart.proj);
   for (const s of segs) pushPt(s.to);
   if (distMeters(snapEnd.proj, destLngLat) >= 4) pushPt(destLngLat);
 
-  // 合并同路名生成清晰逐步导航指引
+  // 合并同路名生成清晰逐步导航指引与精准路口节点
   const grouped = [];
+  let accum = startLead;
   for (const s of segs) {
-    if (s.w < 2) continue;
+    if (s.w < 2) { accum += s.w; continue; }
     const last = grouped[grouped.length - 1];
     if (last && last.road === s.road) {
       last.to = s.to;
+      last.lastFrom = s.from;
+      last.lastTo = s.to;
       last.w += s.w;
     } else {
-      grouped.push({ road: s.road, from: s.from, to: s.to, w: s.w });
+      grouped.push({
+        road: s.road,
+        from: s.from,
+        to: s.to,
+        firstFrom: s.from,
+        firstTo: s.to,
+        lastFrom: s.from,
+        lastTo: s.to,
+        distFromStart: Math.round(accum),
+        w: s.w
+      });
     }
+    accum += s.w;
   }
-
-  const steps = [];
-  for (let i = 0; i < grouped.length; i++) {
-    const g = grouped[i];
-    const m = Math.max(5, Math.round(g.w));
-    const dir = cardinalDir(g.from, g.to);
-    if (i === 0) {
-      steps.push(`沿${g.road}向${dir}步行约 ${m} 米`);
-    } else {
-      const verb = turnVerb(grouped[i - 1].from, grouped[i - 1].to, g.to);
-      steps.push(`${verb}${g.road}，向${dir}走约 ${m} 米`);
-    }
-  }
-  if (!steps.length) steps.push("目的地就在附近，步行即达");
 
   let totalMeters = 0;
   for (let i = 1; i < path.length; i++) totalMeters += distMeters(path[i - 1], path[i]);
   totalMeters = Math.max(10, Math.round(totalMeters));
   const mins = Math.max(1, Math.round(totalMeters / 75));
 
-  return { path, distance: totalMeters, mins, steps };
+  const steps = [];
+  const maneuvers = [];
+  for (let i = 0; i < grouped.length; i++) {
+    const g = grouped[i];
+    const m = Math.max(5, Math.round(g.w));
+    const dir = cardinalDir(g.firstFrom, g.firstTo);
+    if (i === 0) {
+      const text = `沿${g.road}向${dir}步行约 ${m} 米`;
+      steps.push(text);
+      maneuvers.push({
+        index: maneuvers.length,
+        point: g.from,
+        distFromStart: g.distFromStart,
+        action: "start",
+        label: "直行",
+        road: g.road,
+        dir,
+        segmentMeters: m,
+        instruction: text
+      });
+    } else {
+      const prevG = grouped[i - 1];
+      const ta = turnAction(prevG.lastFrom, prevG.lastTo, g.firstTo);
+      const text = `${ta.verb}${g.road}，向${dir}走约 ${m} 米`;
+      steps.push(text);
+      maneuvers.push({
+        index: maneuvers.length,
+        point: g.from,
+        distFromStart: g.distFromStart,
+        action: ta.action,
+        label: ta.label,
+        road: g.road,
+        dir,
+        segmentMeters: m,
+        instruction: `${ta.verb}${g.road}`
+      });
+    }
+  }
+  if (!steps.length) steps.push("目的地就在附近，步行即达");
+  maneuvers.push({
+    index: maneuvers.length,
+    point: path[path.length - 1],
+    distFromStart: totalMeters,
+    action: "arrive",
+    label: "到达",
+    road: "",
+    dir: "",
+    segmentMeters: 0,
+    instruction: "到达目的地"
+  });
+
+  return { path, distance: totalMeters, mins, steps, maneuvers };
+}
+
+// 实时追踪用户在规划路线上的位置、下一转弯路口距离、剩余里程与偏航状态
+export function trackRouteProgress(posLngLat, routePlan) {
+  if (!posLngLat || !routePlan || !Array.isArray(routePlan.path) || routePlan.path.length < 2) {
+    return null;
+  }
+  const path = routePlan.path;
+  const cum = [0];
+  for (let i = 1; i < path.length; i++) {
+    cum.push(cum[i - 1] + distMeters(path[i - 1], path[i]));
+  }
+  const totalMeters = Math.max(1, cum[cum.length - 1]);
+
+  let best = null;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i], b = path[i + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((posLngLat[0] - a[0]) * dx + (posLngLat[1] - a[1]) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const proj = [Number((a[0] + t * dx).toFixed(6)), Number((a[1] + t * dy).toFixed(6))];
+    const off = distMeters(posLngLat, proj);
+    if (!best || off < best.off) {
+      const segLen = cum[i + 1] - cum[i];
+      best = { segIdx: i, t, proj, off, traveled: cum[i] + t * segLen };
+    }
+  }
+  if (!best) return null;
+
+  const traveledMeters = Math.round(best.traveled);
+  const remainingMeters = Math.max(0, Math.round(totalMeters - best.traveled));
+  const remainingMins = Math.max(1, Math.round(remainingMeters / 75));
+  const destPt = path[path.length - 1];
+  const directDistToDest = Math.round(distMeters(posLngLat, destPt));
+  const arrived = remainingMeters <= 16 || directDistToDest <= 18;
+  const offRouteMeters = Math.round(best.off);
+  const offRoute = !arrived && offRouteMeters >= 32;
+
+  const traveledPath = path.slice(0, best.segIdx + 1);
+  traveledPath.push(best.proj);
+  const remainingPath = [best.proj, ...path.slice(best.segIdx + 1)];
+
+  const maneuvers = Array.isArray(routePlan.maneuvers) && routePlan.maneuvers.length
+    ? routePlan.maneuvers
+    : [{ index: 0, point: destPt, distFromStart: totalMeters, action: "arrive", label: "到达", road: "", dir: "", segmentMeters: 0, instruction: "到达目的地" }];
+
+  let nextIdx = maneuvers.length - 1;
+  for (let i = 0; i < maneuvers.length; i++) {
+    const m = maneuvers[i];
+    if (i === 0 && m.action === "start") continue;
+    if (m.distFromStart > traveledMeters + 6) {
+      nextIdx = i;
+      break;
+    }
+  }
+  const nextManeuver = maneuvers[nextIdx];
+  const activeSeg = nextIdx > 0 ? maneuvers[nextIdx - 1] : maneuvers[0];
+  const distToNext = arrived ? 0 : Math.max(0, Math.round(nextManeuver.distFromStart - traveledMeters));
+
+  return {
+    snapped: best.proj,
+    offRouteMeters,
+    traveledMeters,
+    remainingMeters,
+    remainingMins,
+    directDistToDest,
+    traveledPath,
+    remainingPath,
+    arrived,
+    offRoute,
+    nextIndex: nextIdx,
+    nextManeuver,
+    distToNext,
+    currentRoad: activeSeg?.road || ""
+  };
+}
+
+// 高德风格自然中文步行导航语音文案生成器
+export function buildAmapVoicePrompt(event, ctx = {}) {
+  const dest = String(ctx.destName || "目的地").trim();
+  const floor = String(ctx.floor || "").trim();
+  const m = ctx.maneuver || {};
+  const dist = roundVoiceMeters(ctx.dist || 0);
+  const totalDist = roundVoiceMeters(ctx.distance || 0);
+  const mins = Math.max(1, Math.round(Number(ctx.mins) || 1));
+
+  if (event === "start") {
+    const first = ctx.firstRoad
+      ? `请沿${ctx.firstRoad}${ctx.firstDir ? "向" + ctx.firstDir : ""}出发。`
+      : "请沿规划路线出发。";
+    return `开始步行导航，前往${dest}，全程约 ${totalDist} 米，预计 ${mins} 分钟。${first}`;
+  }
+  if (event === "preview") {
+    if (m.action === "arrive") {
+      return `前方 ${dist} 米即将到达${dest}，请留意建筑入口。`;
+    }
+    const roadPart = m.road ? `，进入${m.road}` : "";
+    return `前方 ${dist} 米准备${m.label || "转向"}${roadPart}。`;
+  }
+  if (event === "imminent") {
+    if (m.action === "arrive") {
+      return `即将到达${dest}。`;
+    }
+    const roadPart = m.road ? `，进入${m.road}` : "";
+    return `前方${m.label || "转向"}${roadPart}。`;
+  }
+  if (event === "continue") {
+    const road = String(ctx.road || "").trim();
+    const segM = roundVoiceMeters(ctx.segmentMeters || 0);
+    if (road && segM >= 50) return `沿${road}继续直行约 ${segM} 米。`;
+    return "";
+  }
+  if (event === "reroute") {
+    return "您已偏离路线，已为您重新规划。";
+  }
+  if (event === "arrive") {
+    const floorPart = floor ? `，教室在${floor}` : "";
+    return `已到达目的地${dest}${floorPart}，本次导航结束，祝你上课顺利。`;
+  }
+  return "";
 }
