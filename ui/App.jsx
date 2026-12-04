@@ -179,38 +179,26 @@ function AboutDialog({api,close,openLegal,onNotify}) {
     const ok=await copyText("https://github.com/violet27chen/gz-class", api);
     if(ok) {
       setCopied(true);
-      onNotify?.("ok","已复制开源仓库地址。");
+      onNotify?.("ok","已复制仓库地址。");
       setTimeout(()=>setCopied(false),2200);
     }
   }
-  return <Dialog title="关于与开源协议" close={close} className="legal-dialog about-dialog">
+  return <Dialog title="关于与开源协议" close={close} className="about-dialog">
     <div className="legal-content">
-      <div className="legal-badge"><Icon name="shield" size={15}/>GNU GPL-3.0 开源软件 · 无广告 · 免费使用</div>
-      <div className="legal-section">
-        <h3>广职课表（广西职业技术大学专用）</h3>
-        <p>纯净跨平台校园课表工具，连接校园网即可直接导入与自动更新，离校离线秒看。Copyright © 2026 violet27chen。</p>
-      </div>
-      <div className="legal-section">
-        <h3>开源许可：GNU General Public License v3.0</h3>
-        <ul>
-          <li><strong>自由使用与修改</strong>：你可以免费使用、学习、修改与分享本项目源代码。</li>
-          <li><strong>衍生作品须同协议开源</strong>：任何基于本项目的修改或再打包版本，在对外分发时必须同样采用 GPL-3.0 协议开放源代码，并保留原始版权声明与协议说明。</li>
-          <li><strong>无担保声明</strong>：本软件按「现状」提供（WITHOUT ANY WARRANTY），不附带任何明示或默示担保。</li>
-        </ul>
-      </div>
+      <div className="legal-badge"><Icon name="shield" size={15}/>GNU GPL-3.0 · 免费开源 · 无广告</div>
       <div className="about-repo-row">
-        <code className="about-repo-url">https://github.com/violet27chen/gz-class</code>
+        <code className="about-repo-url">github.com/violet27chen/gz-class</code>
         <button type="button" className="btn-ghost" onClick={handleCopyRepo}>
-          <Icon name={copied?"check":"copy"} size={14}/>{copied?"已复制":"复制地址"}
+          <Icon name={copied?"check":"copy"} size={14}/>{copied?"已复制":"复制"}
         </button>
       </div>
     </div>
     <footer>
       <button type="button" className="btn-ghost" onClick={()=>api.openUpdateUrl?.(LICENSE_URL)}>GPL-3.0 全文</button>
-      <button type="button" className="btn-primary" onClick={()=>api.openUpdateUrl?.(REPO_URL)}>打开开源仓库</button>
+      <button type="button" className="btn-primary" onClick={()=>api.openUpdateUrl?.(REPO_URL)}>开源仓库</button>
     </footer>
     <div className="alt-action">
-      <button type="button" className="link-btn" onClick={openLegal}>查看隐私政策与免责声明</button>
+      <button type="button" className="link-btn" onClick={openLegal}>隐私与免责</button>
     </div>
   </Dialog>;
 }
@@ -366,7 +354,6 @@ function ShareDialog({model,api,initialTab="publish",close,openLegal,onNotify}) 
               <input ref={inputRef} type="text" readOnly value={share.publishUrl} onFocus={e=>e.target.select()} onClick={e=>e.target.select()}/>
               <button type="button" className={"btn-primary"+(copied?" copied-ok":"")} onClick={handleCopy}><Icon name="copy" size={14}/>{copied?"已复制":"复制"}</button>
             </div>
-            <p className="hint" style={{fontSize:"12px",margin:"2px 0 0"}}>同学用浏览器或微信直接打开此链接即可<strong>免装 App 网页直看课表</strong>，也可在软件内粘贴导入同步。</p>
             <footer className="share-actions">
               <button type="button" className="btn-danger" disabled={isBusy} onClick={()=>startAction("stop",()=>api.stopShare())}>
                 {pending==="stop"?<><Spinner size={13}/>停止中…</>:"停止共享"}
@@ -456,9 +443,8 @@ function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
 function PermissionGuideDialog({model,api,onSkip}) {
   const n=model.notify||{};
   const allCoreOk=Boolean(n.overlayOk && n.notifPermOk && n.batteryOk && n.exactAlarmOk);
-  return <Dialog title="开启灵动岛与后台提醒权限" close={onSkip} className="notify-dialog">
+  return <Dialog title="开启提醒与灵动岛权限" close={onSkip} className="notify-dialog">
     <div className="notify-box">
-      <p className="hint">授完以下权限后，退出软件也能在课前 30 分钟自动从顶部挖孔弹出黑色灵动岛胶囊并准时提醒；也可以先跳过，后续随时在右上角「提醒」里重新授权。</p>
       <AndroidPermissionChecklist n={n} api={api} showNextAlarm={false}/>
       <footer>
         <button type="button" className="btn-ghost" onClick={onSkip}>跳过</button>
@@ -488,19 +474,19 @@ function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
     <div className="notify-box">
       <label className="check-row">
         <input type="checkbox" checked={n.enabled!==false} onChange={e=>update({enabled:e.target.checked})}/>
-        <span>课前 30 分钟系统闹钟提醒（退出软件仍唤醒）</span>
+        <span>课前 30 分钟提醒</span>
       </label>
       {isAndroid ? <>
         <label className="check-row">
           <input type="checkbox" checked={n.liveIsland!==false} disabled={n.enabled===false} onChange={e=>update({liveIsland:e.target.checked})}/>
-          <span>顶部挖孔黑色灵动岛胶囊（课前 30 分钟弹出，下课自动收起）</span>
+          <span>顶部灵动岛胶囊</span>
         </label>
         <label className="check-row">
           <input type="checkbox" checked={Boolean(n.calendarSync)} onChange={e=>update({calendarSync:e.target.checked})}/>
-          <span>同步到手机系统日历（iQOO 原子岛 / OPPO 流体云通吃）</span>
+          <span>同步到系统日历</span>
         </label>
         <div className="notify-card">
-          <strong>系统日历上岛联动（不碰个人日程）</strong>
+          <strong>系统日历联动</strong>
           <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
             <button type="button" className="diag-btn" disabled={calBusy} onClick={()=>doCal(()=>api.syncCalendarNow?.())}>
               {calBusy?<><Spinner size={12}/>同步中…</>:`立即同步日历${n.calendarSyncedCount>0?`（已同步 ${n.calendarSyncedCount} 节）`:""}`}
@@ -517,11 +503,11 @@ function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
         </label>
         <label className="check-row">
           <input type="checkbox" checked={Boolean(n.autoStart)} onChange={e=>update({autoStart:e.target.checked})}/>
-          <span>Windows 开机静默自启进托盘（自动守护课前提醒）</span>
+          <span>开机自启进托盘</span>
         </label>
       </>}
       <div className="notify-card">
-        <strong>标准日历文件导出与版本更新</strong>
+        <strong>日历导出与更新</strong>
         <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
           <button type="button" className="diag-btn" onClick={onExportIcs}><Icon name="download" size={13}/>一键导出 .ics 日历</button>
           <button type="button" className="diag-btn" disabled={Boolean(model.update?.checking)} onClick={onCheckUpdate}>
@@ -557,8 +543,7 @@ function UpdateDialog({update,api,close}) {
         <span className="uv-new">最新 v{u.latestVersion||"—"}</span>
         {sizeLabel && <span className="uv-size">{sizeLabel}</span>}
       </div>
-      <div className="update-notes">{u.notes?.trim() || "包含性能优化与问题修复，建议升级到最新版本。"}</div>
-      <p className="hint" style={{fontSize:"12px",margin:0}}>下载走国内加速代理，下载完成后直接覆盖安装即可，本地课表与设置不会丢失。</p>
+      <div className="update-notes">{u.notes?.trim() || "性能优化与问题修复。"}</div>
       <footer>
         <button type="button" className="btn-ghost" onClick={()=>{api.ignoreUpdate?.(u.latestVersion);close();}}>忽略此版本</button>
         <button type="button" className="btn-ghost" onClick={close}>稍后再说</button>
@@ -628,7 +613,6 @@ function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
       <label className="field"><span>教师 / 监考（选填）</span><input value={teacher} onChange={e=>setTeacher(e.target.value)} placeholder="选填"/></label>
       <label className="field"><span>备注（选填）</span><input value={note} onChange={e=>setNote(e.target.value)} placeholder="例如：闭卷考试、带计算器与学生证"/></label>
       {err && <p className="err-msg">{err}</p>}
-      <p className="hint" style={{fontSize:"12px",marginTop:"-2px"}}>自定义日程与备注仅保存在本机，教务系统自动同步时不会被覆盖。</p>
       <footer>
         <button type="button" className="btn-ghost" onClick={close}>取消</button>
         <button type="submit" className="btn-primary">{isExam?"保存考试日程":"添加课程"}</button>
@@ -1634,7 +1618,7 @@ function App(){
           ["上课时间",[detail.Day,detail.Period,lessonStartTime(detail,calendar)?`${lessonStartTime(detail,calendar)}–${lessonEndTime(detail,calendar)||""}`:""].filter(Boolean).join(" · ")],
           ["上课周次",detail.Weeks],
           ["上课地点",detail.Room],
-          ...(detail.Room ? [["楼栋楼层", ri.fullHint || ri.floor || "未识别（可手动校准）"]] : []),
+          ...(detail.Room ? [["楼栋楼层", ri.fullHint || ri.floor || "待校准"]] : []),
           ["任课教师",detail.Teacher]
         ].map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>
           {v||"待定"}
@@ -1646,13 +1630,13 @@ function App(){
           {["1楼","2楼","3楼","4楼","5楼","6楼"].map(f=><button key={f} type="button" className={"floor-qbtn"+(ri.floor===f?" active":"")} onClick={()=>saveRoomFloor(detail.Room,f)}>{f}</button>)}
         </div>
         <div className="detail-note-row">
-          <input type="text" value={floorDraft} onChange={e=>setFloorDraft(e.target.value)} placeholder="或输入如：2楼阶梯 / 负1楼"/>
+          <input type="text" value={floorDraft} onChange={e=>setFloorDraft(e.target.value)} placeholder="如：2楼阶梯 / 负1楼"/>
           <button type="button" className="btn-primary" onClick={()=>saveRoomFloor(detail.Room,floorDraft)}>保存</button>
           {ri.source==="custom" && <button type="button" className="btn-ghost" onClick={()=>saveRoomFloor(detail.Room,"")}>恢复默认</button>}
         </div>
       </div>}
       <div className="detail-note-box">
-        <label className="detail-note-label"><Icon name="note" size={13}/>个人备注（本地保存，教务同步不覆盖）</label>
+        <label className="detail-note-label"><Icon name="note" size={13}/>个人备注</label>
         {getNote(detail) && <div className="saved-note-bar">
           <span>当前备注：{getNote(detail)}</span>
           <button type="button" className="floor-edit-link" onClick={()=>saveNoteForLesson(detail,"")}>清除</button>
