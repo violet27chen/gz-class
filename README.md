@@ -4,6 +4,31 @@
 
 ---
 
+## 界面预览
+
+### 桌面端（Windows 便携版）
+
+<p align="center">
+  <img src="./docs/screenshots/desktop-week.png" alt="广职课表桌面端周表视图" width="880" />
+</p>
+
+### 手机端（Android 客户端）
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/screenshots/mobile-day.png" alt="广职课表手机端按日视图与午休高亮" width="320" /><br />
+      <sub><b>按日视图</b> · 午休时段动态高亮 & 黑金下节课聚焦</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/screenshots/mobile-week.png" alt="广职课表手机端周表网格视图" width="320" /><br />
+      <sub><b>周表网格</b> · 正在上课 & 下节课同屏高亮</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心功能
 
 ### 1. 直连教务与零配置同步
