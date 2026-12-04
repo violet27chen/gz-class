@@ -971,10 +971,17 @@ dd { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); }
 .crash-card p { font-size: 13px; color: var(--ink-3); line-height: 1.6; }
 
 .toast-bar {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 900;
+  width: max-content; max-width: min(520px, calc(100vw - 24px));
   display: flex; align-items: center; gap: 10px;
   padding: 10px 14px; border-radius: 12px; font-size: 13px; font-weight: 500;
   border: 1px solid var(--line); background: #fff; color: var(--ink);
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  animation: toastPop 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes toastPop {
+  from { opacity: 0; transform: translate(-50%, -10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
 .toast-bar span { flex: 1; min-width: 0; line-height: 1.45; }
 .toast-bar button { border: 0; background: transparent; padding: 4px; border-radius: 6px; color: inherit; opacity: 0.7; display: grid; place-items: center; }
@@ -1365,6 +1372,27 @@ dd { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); }
 }
 .toast-bar.loading { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
 :root[data-theme="dark"] .toast-bar.loading { background: rgba(99, 102, 241, 0.22); border-color: rgba(129, 140, 248, 0.45); color: #e0e7ff; }
+.update-state-card {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 10px; padding: 14px 8px 6px;
+}
+.update-state-icon {
+  width: 48px; height: 48px; border-radius: 999px;
+  display: grid; place-items: center;
+}
+.update-state-icon.ok { background: #dcfce7; color: #15803d; }
+.update-state-icon.err { background: #fef3c7; color: #b45309; }
+.update-state-icon.spin { background: #e0e7ff; color: var(--brand); }
+.update-state-title { font-size: 16px; font-weight: 700; color: var(--ink); }
+.update-state-msg { font-size: 13px; color: var(--ink-2); word-break: break-word; }
+.update-ver-pill {
+  font-size: 12px; font-weight: 600; color: var(--ink-2);
+  background: var(--bg-soft); border: 1px solid var(--line);
+  padding: 3px 10px; border-radius: 999px;
+}
+:root[data-theme="dark"] .update-state-icon.ok { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+:root[data-theme="dark"] .update-state-icon.err { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+:root[data-theme="dark"] .update-state-icon.spin { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; }
 .btn-primary.copied-ok { background: #16a34a !important; border-color: #16a34a !important; }
 button:disabled { opacity: 0.68; cursor: progress; }
 

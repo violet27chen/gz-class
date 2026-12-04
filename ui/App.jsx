@@ -532,27 +532,68 @@ function formatBytes(n) {
   return Math.max(1,Math.round(num/1024))+" KB";
 }
 
-function UpdateDialog({update,api,close}) {
+function UpdateDialog({update,pending,api,close,onRetry}) {
   const u=update||{};
+  const checking=Boolean(u.checking || pending);
   const sizeLabel=formatBytes(u.assetSize);
-  return <Dialog title={`发现新版本 v${u.latestVersion||""}`} close={close} className="update-dialog">
-    <div className="update-box">
-      <div className="update-ver-row">
-        <span className="uv-cur">当前 v{u.currentVersion||"—"}</span>
-        <span className="uv-arrow">→</span>
-        <span className="uv-new">最新 v{u.latestVersion||"—"}</span>
-        {sizeLabel && <span className="uv-size">{sizeLabel}</span>}
+  const resStatus=u.lastResult?.status || "";
+  const curVer=u.currentVersion || "0.0.1";
+
+  if(checking) {
+    return <Dialog title="检查更新" close={close} className="update-dialog">
+      <div className="update-state-card">
+        <div className="update-state-icon spin"><Spinner size={24}/></div>
+        <strong className="update-state-title">正在检查更新…</strong>
+        <span className="update-ver-pill">当前 v{curVer}</span>
       </div>
-      <div className="update-notes">{u.notes?.trim() || "性能优化与问题修复。"}</div>
+    </Dialog>;
+  }
+
+  if(u.hasUpdate) {
+    return <Dialog title={`发现新版本 v${u.latestVersion||""}`} close={close} className="update-dialog">
+      <div className="update-box">
+        <div className="update-ver-row">
+          <span className="uv-cur">当前 v{curVer}</span>
+          <span className="uv-arrow">→</span>
+          <span className="uv-new">最新 v{u.latestVersion||"—"}</span>
+          {sizeLabel && <span className="uv-size">{sizeLabel}</span>}
+        </div>
+        <div className="update-notes">{u.notes?.trim() || "性能优化与问题修复。"}</div>
+        <footer>
+          <button type="button" className="btn-ghost" onClick={()=>{api.ignoreUpdate?.(u.latestVersion);close();}}>忽略此版本</button>
+          <button type="button" className="btn-ghost" onClick={close}>稍后再说</button>
+          <button type="button" className="btn-primary" onClick={()=>{api.openUpdateUrl?.(u.downloadUrl||u.htmlUrl);close();}}><Icon name="download" size={14}/>立即下载</button>
+        </footer>
+        {u.htmlUrl && <div className="alt-action">
+          <button type="button" className="link-btn" onClick={()=>api.openUpdateUrl?.(u.htmlUrl)}>查看发布说明</button>
+        </div>}
+      </div>
+    </Dialog>;
+  }
+
+  if(resStatus==="error") {
+    return <Dialog title="检查更新" close={close} className="update-dialog">
+      <div className="update-state-card">
+        <div className="update-state-icon err"><Icon name="alert" size={24}/></div>
+        <strong className="update-state-title">检查更新失败</strong>
+        <span className="update-state-msg">{u.lastResult?.message || "请检查网络连接"}</span>
+      </div>
       <footer>
-        <button type="button" className="btn-ghost" onClick={()=>{api.ignoreUpdate?.(u.latestVersion);close();}}>忽略此版本</button>
-        <button type="button" className="btn-ghost" onClick={close}>稍后再说</button>
-        <button type="button" className="btn-primary" onClick={()=>{api.openUpdateUrl?.(u.downloadUrl||u.htmlUrl);close();}}><Icon name="download" size={14}/>立即下载</button>
+        <button type="button" className="btn-ghost" onClick={close}>关闭</button>
+        <button type="button" className="btn-primary" onClick={onRetry}>重试</button>
       </footer>
-      {u.htmlUrl && <div className="alt-action">
-        <button type="button" className="link-btn" onClick={()=>api.openUpdateUrl?.(u.htmlUrl)}>在 GitHub Releases 查看全部发布说明</button>
-      </div>}
+    </Dialog>;
+  }
+
+  return <Dialog title="检查更新" close={close} className="update-dialog">
+    <div className="update-state-card">
+      <div className="update-state-icon ok"><Icon name="check" size={24}/></div>
+      <strong className="update-state-title">当前已是最新版本</strong>
+      <span className="update-ver-pill">v{curVer}</span>
     </div>
+    <footer>
+      <button type="button" className="btn-primary" onClick={close}>知道了</button>
+    </footer>
   </Dialog>;
 }
 
@@ -1041,7 +1082,7 @@ function App(){
   const [noteDraft,setNoteDraft]=useState("");
   const [floorEditOpen,setFloorEditOpen]=useState(false);
   const [floorDraft,setFloorDraft]=useState("");
-  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[moreOpen,setMoreOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[aboutOpen,setAboutOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
+  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[moreOpen,setMoreOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[updatePending,setUpdatePending]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[aboutOpen,setAboutOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
   const permCheckedRef=useRef(false);
   const lastUpdateNonceRef=useRef(0);
   const moreRef=useRef(null);
@@ -1056,14 +1097,20 @@ function App(){
     return ()=>{ document.removeEventListener("mousedown",onDoc); document.removeEventListener("keydown",onEsc); };
   },[moreOpen]);
 
-  // 仅当用户手动点击「检查更新」并发现新版本时才弹出更新窗口，后台自动检查绝不弹窗打扰
+  // 手动检查更新完成时结束 pending 状态（后台自动检查绝不主动弹窗打扰）
   useEffect(()=>{
     const nonce=Number(model.update?.dialogNonce||0);
     if(nonce>0 && nonce!==lastUpdateNonceRef.current) {
       lastUpdateNonceRef.current=nonce;
-      if(model.update?.hasUpdate) setUpdateOpen(true);
+      setUpdatePending(false);
     }
-  },[model.update?.dialogNonce,model.update?.hasUpdate]);
+  },[model.update?.dialogNonce]);
+
+  useEffect(()=>{
+    if(!updatePending) return;
+    const t=setTimeout(()=>setUpdatePending(false), 10000);
+    return ()=>clearTimeout(t);
+  },[updatePending]);
 
   useEffect(()=>{
     try { localStorage.setItem(THEME_KEY,themeMode); } catch {}
@@ -1284,7 +1331,8 @@ function App(){
     api.sync();
   };
   const triggerCheckUpdate=()=>{
-    notifyUi("loading","正在检查软件更新…");
+    setUpdatePending(true);
+    setUpdateOpen(true);
     api.checkUpdate?.();
   };
   const triggerCheckIntranet=()=>{
@@ -1605,7 +1653,7 @@ function App(){
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable}/>}
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
-    {updateOpen&&model.update?.hasUpdate&&<UpdateDialog update={model.update} api={api} close={()=>setUpdateOpen(false)}/>}
+    {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}

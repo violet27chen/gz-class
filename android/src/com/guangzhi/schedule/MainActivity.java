@@ -100,7 +100,10 @@ public final class MainActivity extends Activity {
     private volatile String ignoredUpdateVersion = "";
     private volatile JSONObject cachedUpdateRemote = null;
     private volatile boolean updateChecking = false;
+    private volatile boolean manualUpdatePending = false;
     private volatile int updateDialogNonce = 0;
+    private volatile String updateResultStatus = "";
+    private volatile String updateResultMessage = "";
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -367,6 +370,13 @@ public final class MainActivity extends Activity {
             u.put("ignored", ignored);
             u.put("checking", updateChecking);
             u.put("dialogNonce", updateDialogNonce);
+            if (!updateResultStatus.isEmpty()) {
+                JSONObject lr = new JSONObject();
+                lr.put("status", updateResultStatus);
+                lr.put("message", updateResultMessage == null ? "" : updateResultMessage);
+                lr.put("nonce", updateDialogNonce);
+                u.put("lastResult", lr);
+            }
             u.put("notes", rem != null ? rem.optString("notes", "") : "");
             u.put("publishedAt", rem != null ? rem.optString("publishedAt", "") : "");
             u.put("htmlUrl", rem != null ? rem.optString("htmlUrl", "") : "");
@@ -377,7 +387,15 @@ public final class MainActivity extends Activity {
     }
 
     private void checkUpdateAsync(boolean manual) {
-        if (updateChecking) return;
+        if (manual) {
+            manualUpdatePending = true;
+            updateResultStatus = "";
+            updateResultMessage = "";
+        }
+        if (updateChecking) {
+            if (manual) publish();
+            return;
+        }
         long now = System.currentTimeMillis();
         if (!manual && lastUpdateAutoCheckAt > 0L && (now - lastUpdateAutoCheckAt) < UPDATE_COOLDOWN_MS) return;
         updateChecking = true;
@@ -407,21 +425,26 @@ public final class MainActivity extends Activity {
                 cachedUpdateRemote = data;
                 lastUpdateAutoCheckAt = System.currentTimeMillis();
                 persistUpdateConfig();
-                if (manual) {
+                boolean isManual = manual || manualUpdatePending;
+                manualUpdatePending = false;
+                if (isManual) {
                     JSONObject st = buildUpdateObj();
-                    if (st.optBoolean("hasUpdate", false)) {
-                        updateDialogNonce++;
-                    } else {
-                        emitToast("ok", "当前已是最新版本 v" + st.optString("currentVersion", getAppVersionName()));
-                    }
+                    updateDialogNonce++;
+                    updateResultStatus = st.optBoolean("hasUpdate", false) ? "available" : "up_to_date";
+                    updateResultMessage = "";
                 }
             } catch (Exception e) {
-                if (manual) {
-                    emitToast("warn", "检查更新失败：" + (e.getMessage() == null ? "请检查公网连接" : e.getMessage()));
+                boolean isManual = manual || manualUpdatePending;
+                manualUpdatePending = false;
+                if (isManual) {
+                    updateDialogNonce++;
+                    updateResultStatus = "error";
+                    updateResultMessage = e.getMessage() == null ? "无法连接更新服务" : e.getMessage();
                 }
             } finally {
                 if (conn != null) conn.disconnect();
                 updateChecking = false;
+                manualUpdatePending = false;
                 publish();
             }
         });

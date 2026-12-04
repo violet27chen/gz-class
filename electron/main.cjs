@@ -39,7 +39,9 @@ let notifyConfig = { enabled: true, closeToTray: true, autoStart: false };
 let notifiedSet = new Set();
 let updateConfig = { lastAutoCheckAt: 0, ignoredVersion: "", cachedRemote: null };
 let updateChecking = false;
+let manualUpdatePending = false;
 let updateDialogNonce = 0;
+let updateLastResult = null;
 
 let saved = null;
 let busy = false;
@@ -223,13 +225,22 @@ function buildUpdateState() {
     ...ev,
     checking: updateChecking,
     dialogNonce: updateDialogNonce,
+    lastResult: updateLastResult,
     downloadUrl: (ev.windows && (ev.windows.url || ev.windows.directUrl)) || ev.htmlUrl || "",
     assetSize: ev.windows ? Number(ev.windows.size || 0) : 0
   };
 }
 
 async function runUpdateCheck(manual = false) {
-  if (updateChecking || headlessTest || testDir) return;
+  if (headlessTest || testDir) return;
+  if (manual) {
+    manualUpdatePending = true;
+    updateLastResult = null;
+  }
+  if (updateChecking) {
+    if (manual) publish();
+    return;
+  }
   const now = Date.now();
   if (!manual && !shouldRunAutoCheck(updateConfig.lastAutoCheckAt, now)) return;
   updateChecking = true;
@@ -244,19 +255,24 @@ async function runUpdateCheck(manual = false) {
     updateConfig.lastAutoCheckAt = Date.now();
     persistUpdateConfig();
     const st = buildUpdateState();
-    if (manual) {
-      if (st.hasUpdate) {
-        updateDialogNonce++;
-      } else {
-        emitToast("ok", `当前已是最新版本 v${st.currentVersion}`);
-      }
+    const isManual = manual || manualUpdatePending;
+    manualUpdatePending = false;
+    if (isManual) {
+      updateDialogNonce++;
+      updateLastResult = st.hasUpdate
+        ? { status: "available", message: "", nonce: updateDialogNonce }
+        : { status: "up_to_date", message: "", nonce: updateDialogNonce };
     }
   } catch (err) {
-    if (manual) {
-      emitToast("warn", "检查更新失败：" + (err?.message || "请检查公网连接"));
+    const isManual = manual || manualUpdatePending;
+    manualUpdatePending = false;
+    if (isManual) {
+      updateDialogNonce++;
+      updateLastResult = { status: "error", message: err?.message || "无法连接更新服务", nonce: updateDialogNonce };
     }
   } finally {
     updateChecking = false;
+    manualUpdatePending = false;
     publish();
   }
 }
