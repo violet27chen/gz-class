@@ -273,3 +273,121 @@ export function level(lesson,calendar,now,view=0,nextInfo=null) {
   }
   return base;
 }
+
+const CN_NUM={一:1,二:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10};
+const OUTDOOR_RE=/体育场|田径场|操场|足球场|篮球场|排球场|网球场|室外|户外|跑道/;
+
+function normalizeFloorLabel(raw) {
+  const s=String(raw||"").trim();
+  if(!s) return "";
+  if(/^负?\d+楼$/.test(s)) return s;
+  let m=s.match(/^(?:B|负|地下)([1-5])(?:楼|层|F)?$/i);
+  if(m) return `负${m[1]}楼`;
+  m=s.match(/^0?(\d{1,2})(?:楼|层|F)?$/i);
+  if(m) {
+    const n=Number(m[1]);
+    return (n>=1 && n<=25) ? `${n}楼` : "";
+  }
+  m=s.match(/^([一二三四五六七八九十])(?:楼|层)?$/);
+  if(m && CN_NUM[m[1]]) return `${CN_NUM[m[1]]}楼`;
+  return s.length<=8 ? s : "";
+}
+
+function guessBuildingShort(room, explicitBuilding) {
+  const src=String(explicitBuilding||room||"").trim();
+  if(!src) return "";
+  if(/第一教学楼|1号教学楼|1教|一教|^1\s*[-－—_]/.test(src)) return "第一教学楼";
+  if(/第二教学楼|2号教学楼|2教|二教|^2\s*[-－—_]/.test(src)) return "第二教学楼";
+  if(/第三教学楼|3号教学楼|3教|三教|^3\s*[-－—_]/.test(src)) return "第三教学楼";
+  if(/综合实训/.test(src)) return "综合实训楼";
+  if(/第一实训|1号实训|实训[1一]/.test(src)) return "第一实训楼";
+  if(/第二实训|2号实训|实训[2二]/.test(src)) return "第二实训楼";
+  if(/涉农|产教融合/.test(src)) return "涉农大楼";
+  if(/思源/.test(src)) return "思源楼";
+  if(/综合楼/.test(src)) return "综合楼";
+  if(/图书信息|图书馆|图信/.test(src)) return "图书信息大楼";
+  if(/博闻/.test(src)) return "博闻楼";
+  if(/文体馆|体育馆/.test(src)) return "文体馆";
+  if(/游泳馆/.test(src)) return "游泳馆";
+  return String(explicitBuilding||"").trim();
+}
+
+// 解析广职教室楼层与楼栋信息（优先级：用户手动校准 > 教务官方 Floor 字段 > 明确楼层词 > 2-3T 阶梯教室 > 3/4位房号）
+export function parseRoomInfo(lessonOrRoom, customFloors={}) {
+  const isObj=lessonOrRoom && typeof lessonOrRoom==="object";
+  const room=String(isObj ? (lessonOrRoom.Room||"") : (lessonOrRoom||"")).trim();
+  const explicitBuilding=isObj ? String(lessonOrRoom.Building||"").trim() : "";
+  const explicitFloor=isObj ? String(lessonOrRoom.Floor||"").trim() : "";
+  const roomType=isObj ? String(lessonOrRoom.RoomType||"").trim() : "";
+  const building=guessBuildingShort(room, explicitBuilding);
+
+  if(!room) return { room:"", building, floor:"", badge:"", roomType, source:"none", fullHint:"" };
+
+  const customKey=room.replace(/\s+/g,"");
+  if(customFloors && customFloors[customKey]) {
+    const f=String(customFloors[customKey]).trim();
+    return {
+      room, building, floor:f, badge:f, roomType, source:"custom",
+      fullHint:[building, f, roomType].filter(Boolean).join(" · ")
+    };
+  }
+
+  // 1. 教务系统官方下发的楼层字段（lc / lch / cdlc）
+  const officialFloor=normalizeFloorLabel(explicitFloor);
+  if(officialFloor) {
+    const isTiered=/阶梯|梯形/.test(roomType) || /T$/i.test(room);
+    return {
+      room, building, floor:officialFloor, badge:officialFloor,
+      roomType:roomType || (isTiered ? "阶梯教室" : ""), source:"official",
+      fullHint:[building, officialFloor, roomType || (isTiered ? "阶梯教室" : "")].filter(Boolean).join(" · ")
+    };
+  }
+
+  // 2. 室外场地不标楼层
+  if(OUTDOOR_RE.test(room)) {
+    return { room, building, floor:"", badge:"", roomType, source:"outdoor", fullHint:building||room };
+  }
+
+  // 3. 教室名本身明确写出楼层（如 3楼 / 三层 / 4F / B1）
+  const explicitMatch=room.match(/(?:B|负|地下)([1-5])(?:楼|层|F)?/i) || room.match(/(?:^|[^\d])([1-9]|1\d)\s*(?:楼|层|F)(?![\da-z])/i) || room.match(/([一二三四五六七八九十])[楼层]/);
+  if(explicitMatch) {
+    const f=normalizeFloorLabel(explicitMatch[0].replace(/^[^\d一二三四五六七八九十B负地下]+/i,""));
+    if(f) {
+      return {
+        room, building, floor:f, badge:f, roomType, source:"explicit",
+        fullHint:[building, f, roomType].filter(Boolean).join(" · ")
+      };
+    }
+  }
+
+  // 4. 广职带 T 阶梯教室（如 2-3T、1-2T、二教3T、实训2-3T）
+  const tieredMatch=room.match(/(?:^|[-－—_\s教楼训])([1-9])\s*[Tt](?:[^\da-z]|$)/);
+  if(tieredMatch) {
+    const f=`${tieredMatch[1]}楼`;
+    const typeLabel=roomType || "阶梯教室";
+    return {
+      room, building, floor:f, badge:`${f}阶梯`, roomType:typeLabel, source:"tiered",
+      fullHint:[building, `${f}（${typeLabel}，如与实际楼层不同可在下方修改）`].filter(Boolean).join(" · ")
+    };
+  }
+
+  // 5. 常规 3 位或 4 位教室门牌号（如 实训2-412 -> 4楼，第一教学楼 305 -> 3楼，思源楼 1102 -> 11楼；排除 101栋 宿舍号）
+  const stripped=room
+    .replace(/第?[一二三四五六七八九十\d]+(?:号)?(?:教学楼|实训楼|食堂|区)/g," ")
+    .replace(/(?:实训|教学楼|教|楼)[一二三四五六七八九十\d]+\s*[-－—_]?/g," ")
+    .replace(/^\d\s*[-－—_]\s*/," ");
+  const numMatch=stripped.match(/(?<!\d)([1-9]\d{2,3})(?!\s*栋|\d)/);
+  if(numMatch) {
+    const code=numMatch[1];
+    const floorNum=code.length===4 ? Number(code.slice(0,2)) : Number(code.slice(0,1));
+    if(floorNum>=1 && floorNum<=20) {
+      const f=`${floorNum}楼`;
+      return {
+        room, building, floor:f, badge:f, roomType, source:"roomNumber",
+        fullHint:[building, f, roomType].filter(Boolean).join(" · ")
+      };
+    }
+  }
+
+  return { room, building, floor:"", badge:"", roomType, source:"unknown", fullHint:[building, roomType].filter(Boolean).join(" · ") };
+}

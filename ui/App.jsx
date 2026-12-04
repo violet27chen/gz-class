@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
-import {academicCalendar,buildColorMap,campusTime,courseToneIndex,findNextLesson,formatCountdown,lessonColorKey,lessonEndTime,lessonStartTime,lessonsForView,level,occurs,periods,weekDates,weekday,weekNumber} from "./clock.mjs";
+import {academicCalendar,buildColorMap,campusTime,courseToneIndex,findNextLesson,formatCountdown,lessonColorKey,lessonEndTime,lessonStartTime,lessonsForView,level,occurs,parseRoomInfo,periods,weekDates,weekday,weekNumber} from "./clock.mjs";
 import {timetable} from "./timetable.mjs";
 import {CampusMapDialog,prefetchAmapSdk} from "./campusMap.jsx";
 import {buildIcsCalendar} from "./icsExport.mjs";
@@ -11,6 +11,7 @@ const CACHE_KEY="gz_schedule_offline_cache_v1";
 const THEME_KEY="gz_theme_v1";
 const CUSTOM_LESSONS_KEY="gz_custom_lessons_v1";
 const COURSE_NOTES_KEY="gz_course_notes_v1";
+const ROOM_FLOORS_KEY="gz_room_floors_v1";
 
 function safeApi() {
   const raw=window.gzSchedule;
@@ -587,7 +588,7 @@ function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
   </Dialog>;
 }
 
-function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor,onOpen}) {
+function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor,onOpen,roomInfoFor}) {
   const [dayFilter,setDayFilter]=useState(-1);
   const [query,setQuery]=useState("");
 
@@ -654,7 +655,7 @@ function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor,onOpen
                 </div>
                 <strong>{item.lesson.Name}</strong>
                 <div className="aw-meta">
-                  <span className="aw-room"><Icon name="pin" size={12}/>{item.lesson.Room||"地点待定"}</span>
+                  <span className="aw-room"><Icon name="pin" size={12}/>{item.lesson.Room||"地点待定"}{roomInfoFor?.(item.lesson)?.badge&&<em className="floor-tag">{roomInfoFor(item.lesson).badge}</em>}</span>
                   {item.lesson.Teacher&&<span className="aw-teacher"><Icon name="teacher" size={12}/>{item.lesson.Teacher}</span>}
                 </div>
               </div>
@@ -666,7 +667,7 @@ function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor,onOpen
   </div>;
 }
 
-function Card({lesson,tone,colorIdx,onOpen,style,range,nextMeta,tall,noteText}) {
+function Card({lesson,tone,colorIdx,onOpen,style,range,nextMeta,tall,noteText,floorBadge}) {
   const palette=(tone==="weekly" || tone==="quiet") ? " p-"+colorIdx : "";
   return <button className={"course "+tone+palette+(tall?" tall":"")+(lesson.IsExam?" is-exam":"")} data-tone={tone} style={style} onClick={()=>onOpen(lesson)}>
     <span className="card-top">
@@ -677,11 +678,11 @@ function Card({lesson,tone,colorIdx,onOpen,style,range,nextMeta,tall,noteText}) 
       {noteText&&<span className="note-dot" title={"备注："+noteText}>注</span>}
     </span>
     <strong>{lesson.Name}</strong>
-    <span className="room"><Icon name="pin" size={12}/><span>{lesson.Room||"地点待定"}</span></span>
+    <span className="room"><Icon name="pin" size={12}/><span>{lesson.Room||"地点待定"}</span>{floorBadge&&<em className="floor-tag">{floorBadge}</em>}</span>
   </button>;
 }
 
-function MobileWeekView({filtered,columns,rows,breaks,now,dates,activeViewWeek,week,calendar,viewArg,nextInfo,colorFor,onOpen,onJumpDay,onStepWeek}) {
+function MobileWeekView({filtered,columns,rows,breaks,now,dates,activeViewWeek,week,calendar,viewArg,nextInfo,colorFor,onOpen,onJumpDay,onStepWeek,roomInfoFor}) {
   const [subMode,setSubMode]=useState("list"); // "list" (thumb-friendly full-week timeline) | "grid" (matrix)
   const hasWeekend=columns[5].length>0 || columns[6].length>0;
   const [showWeekend,setShowWeekend]=useState(false);
@@ -814,7 +815,7 @@ function MobileWeekView({filtered,columns,rows,breaks,now,dates,activeViewWeek,w
                       </div>}
                       <strong>{item.lesson.Name}</strong>
                       <div className="ac-meta">
-                        <span><Icon name="pin" size={12}/>{item.lesson.Room||"地点待定"}</span>
+                        <span><Icon name="pin" size={12}/>{item.lesson.Room||"地点待定"}{roomInfoFor?.(item.lesson)?.badge&&<em className="floor-tag">{roomInfoFor(item.lesson).badge}</em>}</span>
                         {item.lesson.Teacher&&<span><Icon name="teacher" size={12}/>{item.lesson.Teacher}</span>}
                       </div>
                     </div>
@@ -872,7 +873,7 @@ function MobileWeekView({filtered,columns,rows,breaks,now,dates,activeViewWeek,w
   </div>;
 }
 
-function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,breaks=[],calendar,viewArg,nextInfo,colorFor,onOpen,getNote}) {
+function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,breaks=[],calendar,viewArg,nextInfo,colorFor,onOpen,getNote,roomInfoFor}) {
   const isToday=dayIndex===now.day && (activeViewWeek===null || activeViewWeek===week);
   const lunchBrk=breaks.find(b=>b.kind==="lunch") || {start:"11:10",end:"14:00"};
   const dinnerBrk=breaks.find(b=>b.kind==="dinner") || {start:"17:10",end:"19:00"};
@@ -943,7 +944,7 @@ function DayAgenda({filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,
                 </div>
                 <strong>{item.lesson.Name}</strong>
                 <div className="ac-meta">
-                  <span><Icon name="pin" size={13}/>{item.lesson.Room||"地点待定"}</span>
+                  <span><Icon name="pin" size={13}/>{item.lesson.Room||"地点待定"}{roomInfoFor?.(item.lesson)?.badge&&<em className="floor-tag">{roomInfoFor(item.lesson).badge}</em>}</span>
                   {item.lesson.Teacher&&<span><Icon name="teacher" size={13}/>{item.lesson.Teacher}</span>}
                 </div>
                 {getNote && getNote(item.lesson) && <div className="ac-note-line"><Icon name="note" size={12}/>{getNote(item.lesson)}</div>}
@@ -1003,7 +1004,10 @@ function App(){
   const [themeMode,setThemeMode]=useState(()=>readSavedTheme());
   const [customLessons,setCustomLessons]=useState(()=>{const a=readLocalJson(CUSTOM_LESSONS_KEY,[]);return Array.isArray(a)?a:[];});
   const [courseNotes,setCourseNotes]=useState(()=>{const o=readLocalJson(COURSE_NOTES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
+  const [roomFloors,setRoomFloors]=useState(()=>{const o=readLocalJson(ROOM_FLOORS_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [noteDraft,setNoteDraft]=useState("");
+  const [floorEditOpen,setFloorEditOpen]=useState(false);
+  const [floorDraft,setFloorDraft]=useState("");
   const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[moreOpen,setMoreOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
   const permCheckedRef=useRef(false);
   const lastUpdateNonceRef=useRef(0);
@@ -1098,8 +1102,27 @@ function App(){
     setUiToast({id:Date.now(),kind:"info",message:`已删除自定义日程「${item.Name}」。`});
   };
 
+  const roomInfoFor=(l)=>parseRoomInfo(l, roomFloors);
+
+  const saveRoomFloor=(room, val)=>{
+    const key=String(room||"").trim().replace(/\s+/g,"");
+    if(!key) return;
+    const clean=String(val||"").trim();
+    setRoomFloors(prev=>{
+      const next={...prev};
+      if(clean) next[key]=clean;
+      else delete next[key];
+      try { localStorage.setItem(ROOM_FLOORS_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+    setFloorEditOpen(false);
+    setUiToast({id:Date.now(),kind:"ok",message:clean?`已将「${room}」楼层校准为 ${clean}（同教室自动生效）。`:`已恢复「${room}」默认楼层识别。`});
+  };
+
   useEffect(()=>{
     setNoteDraft(detail ? getNote(detail) : "");
+    setFloorEditOpen(false);
+    setFloorDraft(detail ? (parseRoomInfo(detail, roomFloors).floor || "") : "");
   },[detail]);
 
   useEffect(()=>{
@@ -1220,7 +1243,7 @@ function App(){
   const dates=useMemo(()=>weekDates(calendar.Monday,activeViewWeek),[calendar.Monday,activeViewWeek]);
   const nextMeta=nextInfo ? `${nextInfo.dayLabel} ${nextInfo.start}` : "";
 
-  const displayCard=(l,i,style,range,tall=false)=><Card key={i} lesson={l} style={style} range={range} nextMeta={nextMeta} tall={tall} colorIdx={colorFor(l)} tone={level(l,calendar,now,viewArg,nextInfo)} noteText={getNote(l)} onOpen={setDetail}/>;
+  const displayCard=(l,i,style,range,tall=false)=><Card key={i} lesson={l} style={style} range={range} nextMeta={nextMeta} tall={tall} colorIdx={colorFor(l)} tone={level(l,calendar,now,viewArg,nextInfo)} noteText={getNote(l)} floorBadge={roomInfoFor(l).badge} onOpen={setDetail}/>;
   const notifyUi=(kind,message)=>setUiToast({id:Date.now()+Math.random(),kind,message});
   const onSyncClick=()=>{
     if(model.login && !isSharedMode) { setLoginOpen(true); return; }
@@ -1385,7 +1408,7 @@ function App(){
           <button type="button" className="spot-main" onClick={()=>setDetail(liveLesson)}>
             <span className="spot-badge live"><i/>正在上课</span>
             <strong className="spot-title">{liveLesson.Name}</strong>
-            <span className="spot-meta"><Icon name="pin" size={13}/>{liveLesson.Room||"地点待定"}</span>
+            <span className="spot-meta"><Icon name="pin" size={13}/>{liveLesson.Room||"地点待定"}{roomInfoFor(liveLesson).badge&&<em className="floor-tag spot">{roomInfoFor(liveLesson).badge}</em>}</span>
             <span className="spot-time">{lessonStartTime(liveLesson,calendar)}–{lessonEndTime(liveLesson,calendar)}</span>
             {nextInfo&&<span className="spot-sub">下节：{nextInfo.dayLabel} {nextInfo.start} {nextInfo.lesson.Name}</span>}
           </button>
@@ -1396,7 +1419,7 @@ function App(){
               <span className="spot-badge next"><i/>下节课</span>
               <span className="spot-when">{nextInfo.dayLabel} {nextInfo.start}{nextInfo.end?"–"+nextInfo.end:""}</span>
               <strong className="spot-title">{nextInfo.lesson.Name}</strong>
-              <span className="spot-meta"><Icon name="pin" size={13}/>{nextInfo.lesson.Room||"地点待定"}</span>
+              <span className="spot-meta"><Icon name="pin" size={13}/>{nextInfo.lesson.Room||"地点待定"}{roomInfoFor(nextInfo.lesson).badge&&<em className="floor-tag spot">{roomInfoFor(nextInfo.lesson).badge}</em>}</span>
               <span className="spot-count">{formatCountdown(nextInfo.minutesUntil)}</span>
             </button>
             {activeViewWeek!==null && nextInfo.week!==activeViewWeek && (
@@ -1476,13 +1499,13 @@ function App(){
             </div>}
           </div>
         ) : view==="all" ? (
-          <AllWeeksView lessons={lessons} calendar={calendar} currentWeek={week} now={now} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail}/>
+          <AllWeeksView lessons={lessons} calendar={calendar} currentWeek={week} now={now} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} roomInfoFor={roomInfoFor}/>
         ) : activeMode==="day" ? (
           <div className="view-day active-view">
-            <DayAgenda filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} getNote={getNote}/>
+            <DayAgenda filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} getNote={getNote} roomInfoFor={roomInfoFor}/>
           </div>
         ) : isPhone ? (
-          <MobileWeekView filtered={filtered} columns={columns} rows={rows} breaks={breaks} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} onJumpDay={d=>{setSelectedDay(d);setPickedMode("day");}} onStepWeek={stepWeek}/>
+          <MobileWeekView filtered={filtered} columns={columns} rows={rows} breaks={breaks} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} onJumpDay={d=>{setSelectedDay(d);setPickedMode("day");}} onStepWeek={stepWeek} roomInfoFor={roomInfoFor}/>
         ) : (
           <div className="scroll view-week active-view">
             <div className="matrix" style={{gridTemplateColumns:"78px "+columns.map((groups,d)=>{
@@ -1551,15 +1574,29 @@ function App(){
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
     {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
     {confirmAction&&<ConfirmDialog title={confirmAction.title} message={confirmAction.message} confirmText={confirmAction.confirmText} onConfirm={confirmAction.run} close={()=>setConfirmAction(null)}/>}
-    {detail&&<Dialog title={(detail.IsExam?"[考试] ":"")+detail.Name} close={()=>setDetail(null)} className="detail-dialog">
+    {detail&&(()=>{const ri=roomInfoFor(detail); return <Dialog title={(detail.IsExam?"[考试] ":"")+detail.Name} close={()=>setDetail(null)} className="detail-dialog">
       <dl>
         {[
           ["上课时间",[detail.Day,detail.Period,lessonStartTime(detail,calendar)?`${lessonStartTime(detail,calendar)}–${lessonEndTime(detail,calendar)||""}`:""].filter(Boolean).join(" · ")],
           ["上课周次",detail.Weeks],
           ["上课地点",detail.Room],
+          ...(detail.Room ? [["楼栋楼层", ri.fullHint || ri.floor || "未识别（可手动校准）"]] : []),
           ["任课教师",detail.Teacher]
-        ].map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v||"待定"}</dd></React.Fragment>)}
+        ].map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>
+          {v||"待定"}
+          {k==="楼栋楼层" && detail.Room && <button type="button" className="floor-edit-link" onClick={()=>setFloorEditOpen(x=>!x)}>{floorEditOpen?"收起":"校准楼层"}</button>}
+        </dd></React.Fragment>)}
       </dl>
+      {floorEditOpen && detail.Room && <div className="floor-cal-box">
+        <div className="floor-quick-row">
+          {["1楼","2楼","3楼","4楼","5楼","6楼"].map(f=><button key={f} type="button" className={"floor-qbtn"+(ri.floor===f?" active":"")} onClick={()=>saveRoomFloor(detail.Room,f)}>{f}</button>)}
+        </div>
+        <div className="detail-note-row">
+          <input type="text" value={floorDraft} onChange={e=>setFloorDraft(e.target.value)} placeholder="或输入如：2楼阶梯 / 负1楼"/>
+          <button type="button" className="btn-primary" onClick={()=>saveRoomFloor(detail.Room,floorDraft)}>保存</button>
+          {ri.source==="custom" && <button type="button" className="btn-ghost" onClick={()=>saveRoomFloor(detail.Room,"")}>恢复默认</button>}
+        </div>
+      </div>}
       <div className="detail-note-box">
         <label className="detail-note-label"><Icon name="note" size={13}/>个人备注（本地保存，教务同步不覆盖）</label>
         <div className="detail-note-row">
@@ -1571,7 +1608,7 @@ function App(){
         {detail.IsCustom && <button type="button" className="btn-danger" onClick={()=>removeCustomLesson(detail)}><Icon name="trash" size={14}/>删除日程</button>}
         {detail.Room && <button type="button" className="btn-ghost" onClick={()=>{const r=detail.Room;setDetail(null);setMapState({room:r});}}><Icon name="map" size={14}/>在校园地图查看</button>}
       </footer>
-    </Dialog>}
+    </Dialog>;})()}
   </div>;
 }
 

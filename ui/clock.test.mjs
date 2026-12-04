@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {academicCalendar,buildColorMap,campusTime,findNextLesson,formatCountdown,GZ_DEFAULT_BELLS,lessonColorKey,lessonsForView,level,weekNumber,occurs,periods} from "./clock.mjs";
+import {academicCalendar,buildColorMap,campusTime,findNextLesson,formatCountdown,GZ_DEFAULT_BELLS,lessonColorKey,lessonsForView,level,weekNumber,occurs,parseRoomInfo,periods} from "./clock.mjs";
 import {timetable} from "./timetable.mjs";
 import {CAMPUS_GATES,OFFICIAL_BUILDINGS,planCampusRoute} from "./campusRouter.mjs";
 const calendar={Monday:"2026-09-07",Bells:{1:{Start:"08:00",End:"08:45"},2:{Start:"08:55",End:"09:40"}}};
@@ -146,4 +146,24 @@ test("广职校内路网零穿模导航：西门/南门至实训2与产教融合
   const r2=planCampusRoute(CAMPUS_GATES.south.lnglat,sn.lnglat,sn.entryLngLat);
   assert.ok(r2 && r2.path.length>=3);
   assert.ok(r2.steps.some(s=>s.includes("榕树路")));
+});
+
+test("广职教室楼层解析：2-3T 阶梯教室、常规房号、教务官方字段优先与自定义校准",()=>{
+  const t1=parseRoomInfo("2-3T");
+  assert.equal(t1.building,"第二教学楼");
+  assert.equal(t1.floor,"3楼");
+  assert.equal(t1.badge,"3楼阶梯");
+
+  assert.equal(parseRoomInfo("实训2-412").badge,"4楼");
+  assert.equal(parseRoomInfo("第一教学楼 305").badge,"3楼");
+  assert.equal(parseRoomInfo("思源楼 1102").badge,"11楼");
+  assert.equal(parseRoomInfo("体育场").badge,"");
+
+  const off=parseRoomInfo({Room:"2-3T",Building:"第二教学楼",Floor:"2",RoomType:"阶梯教室"});
+  assert.equal(off.floor,"2楼");
+  assert.equal(off.source,"official");
+
+  const cus=parseRoomInfo({Room:"2-3T",Floor:"3"},{"2-3T":"2楼阶梯"});
+  assert.equal(cus.badge,"2楼阶梯");
+  assert.equal(cus.source,"custom");
 });

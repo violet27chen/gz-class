@@ -646,6 +646,9 @@ final class SchoolClient {
             l.put("Period", field(row, "jc", "jcs"));
             l.put("Name", name);
             l.put("Room", field(row, "cdmc", "cdbh"));
+            l.put("Building", field(row, "jxlmc", "lh", "lh_mc", "jxl"));
+            l.put("Floor", field(row, "lc", "lch", "cdlc", "louceng"));
+            l.put("RoomType", field(row, "cdlbmc", "cdlx"));
             l.put("Weeks", field(row, "zcd"));
             l.put("Teacher", field(row, "xm", "jsxm"));
             l.put("CampusId", campusId);

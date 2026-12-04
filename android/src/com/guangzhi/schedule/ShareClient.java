@@ -126,6 +126,9 @@ final class ShareClient {
             out.put("Period", l.optString("Period", ""));
             out.put("Name", l.optString("Name", ""));
             out.put("Room", l.optString("Room", ""));
+            out.put("Building", l.optString("Building", ""));
+            out.put("Floor", l.optString("Floor", ""));
+            out.put("RoomType", l.optString("RoomType", ""));
             out.put("Weeks", l.optString("Weeks", ""));
             out.put("Teacher", l.optString("Teacher", ""));
             out.put("CampusId", l.optString("CampusId", ""));

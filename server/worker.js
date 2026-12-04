@@ -62,6 +62,9 @@ function sanitizePayload(raw) {
     Period: String(l.Period || ""),
     Name: String(l.Name || "").trim(),
     Room: String(l.Room || ""),
+    Building: String(l.Building || ""),
+    Floor: String(l.Floor || ""),
+    RoomType: String(l.RoomType || ""),
     Weeks: String(l.Weeks || ""),
     Teacher: String(l.Teacher || ""),
     CampusId: String(l.CampusId || ""),
@@ -148,7 +151,7 @@ function renderShareWebPage(code, jsonText) {
 .cards{display:flex;flex-direction:column;gap:9px}
 .card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:12px;padding:11px 14px;display:flex;gap:12px;align-items:center}
 .card .tm{min-width:64px;text-align:center;font-variant-numeric:tabular-nums}.card .tm b{display:block;font-size:14px}.card .tm span{font-size:11.5px;color:var(--ink2)}
-.card .bd{min-width:0;flex:1}.card .bd strong{display:block;font-size:14.5px;margin-bottom:4px}.card .bd p{margin:0;font-size:12.5px;color:var(--ink2);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.meta-it{display:inline-flex;align-items:center;gap:4px}.spot-loc{display:inline-flex;align-items:center;gap:4px;opacity:.92}
+.card .bd{min-width:0;flex:1}.card .bd strong{display:block;font-size:14.5px;margin-bottom:4px}.card .bd p{margin:0;font-size:12.5px;color:var(--ink2);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.meta-it{display:inline-flex;align-items:center;gap:4px}.spot-loc{display:inline-flex;align-items:center;gap:4px;opacity:.92}.fl{display:inline-block;padding:0 5px;border-radius:5px;background:rgba(59,91,219,.12);color:var(--brand);font-size:10.5px;font-weight:700;margin-left:3px}.spot .fl{background:rgba(255,255,255,.16);color:#fef08a}
 .empty{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:34px 16px;text-align:center;color:var(--ink2)}
 .foot{margin-top:16px;text-align:center;font-size:12px;color:var(--ink2)}
 </style></head><body><div class="wrap">
@@ -194,6 +197,18 @@ const curWeek=Math.max(1,Math.min(24,Math.floor((Date.parse(todayIso+"T00:00:00Z
 let selWeek=curWeek, selDay=todayDay;
 const sel=document.getElementById("weekSel");
 for(let w=1;w<=24;w++){const o=document.createElement("option");o.value=w;o.textContent=w===curWeek?("本周 · 第 "+w+" 周"):("第 "+w+" 周");sel.appendChild(o);}
+function floorTag(l){
+  const f=String(l.Floor||"").trim();
+  if(f){const m=f.match(/^0?(\\d{1,2})(?:楼|层|F)?$/i);if(m)return m[1]+"楼";if(/楼$/.test(f))return f;}
+  const r=String(l.Room||"").trim();
+  if(!r||/体育场|田径场|操场|足球场|篮球场|室外|户外/.test(r))return "";
+  const tm=r.match(/(?:^|[-－—_\\s教楼训])([1-9])\\s*[Tt](?:[^\\da-z]|$)/);
+  if(tm)return tm[1]+"楼阶梯";
+  const st=r.replace(/第?[一二三四五六七八九十\\d]+(?:号)?(?:教学楼|实训楼|食堂|区)/g," ").replace(/(?:实训|教学楼|教|楼)[一二三四五六七八九十\\d]+\\s*[-－—_]?/g," ").replace(/^\\d\\s*[-－—_]\\s*/," ");
+  const nm=st.match(/(?:^|[^\\d])([1-9]\\d{2,3})(?!\\s*栋|\\d)/);
+  if(nm){const n=nm[1].length===4?+nm[1].slice(0,2):+nm[1].slice(0,1);if(n>=1&&n<=20)return n+"楼";}
+  return "";
+}
 function render(){
   sel.value=String(selWeek);
   const wList=lessons.filter(l=>occ(l.Weeks,selWeek));
@@ -210,12 +225,14 @@ function render(){
   if(!dList.length){box.innerHTML='<div class="empty">'+DAY_NAMES[selDay]+'无课，好好休息一下～</div>';}
   else dList.forEach((it,idx)=>{
     const c=document.createElement("div"); c.className="card"; c.style.borderLeftColor=COLORS[idx%COLORS.length];
+    const fb=floorTag(it.l);
     c.innerHTML='<div class="tm"><b>'+(it.t.s||"--:--")+'</b><span>'+(it.t.e||"")+'<br>'+(it.l.Period||"")+'</span></div>'
-      +'<div class="bd"><strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p><span class="meta-it">'+PIN_SVG+(it.l.Room||"地点待定").replace(/</g,"&lt;")+'</span>'+(it.l.Teacher?'<span class="meta-it">'+USER_SVG+it.l.Teacher.replace(/</g,"&lt;")+'</span>':"")+'<span class="meta-it">'+(it.l.Weeks||"")+'</span></p></div>';
+      +'<div class="bd"><strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p><span class="meta-it">'+PIN_SVG+(it.l.Room||"地点待定").replace(/</g,"&lt;")+(fb?'<span class="fl">'+fb+'</span>':"")+'</span>'+(it.l.Teacher?'<span class="meta-it">'+USER_SVG+it.l.Teacher.replace(/</g,"&lt;")+'</span>':"")+'<span class="meta-it">'+(it.l.Weeks||"")+'</span></p></div>';
     box.appendChild(c);
   });
   const nextToday=lessons.filter(l=>occ(l.Weeks,curWeek)&&wd(l.Day)===todayDay).map(l=>({l,t:times(l)})).filter(x=>x.t.s&&x.t.s>nowHm).sort((a,b)=>a.t.s.localeCompare(b.t.s))[0];
-  document.getElementById("spot").innerHTML=nextToday?('<div class="spot"><span class="tag">今日下节课</span><b>'+nextToday.t.s+' '+nextToday.l.Name.replace(/</g,"&lt;")+'</b><span class="spot-loc">'+PIN_SVG+(nextToday.l.Room||"地点待定").replace(/</g,"&lt;")+'</span></div>'):"";
+  const nfb=nextToday?floorTag(nextToday.l):"";
+  document.getElementById("spot").innerHTML=nextToday?('<div class="spot"><span class="tag">今日下节课</span><b>'+nextToday.t.s+' '+nextToday.l.Name.replace(/</g,"&lt;")+'</b><span class="spot-loc">'+PIN_SVG+(nextToday.l.Room||"地点待定").replace(/</g,"&lt;")+(nfb?'<span class="fl">'+nfb+'</span>':"")+'</span></div>'):"";
 }
 sel.onchange=()=>{selWeek=+sel.value;render();};
 document.getElementById("prevW").onclick=()=>{if(selWeek>1){selWeek--;render();}};
