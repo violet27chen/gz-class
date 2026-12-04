@@ -296,9 +296,9 @@ public final class MainActivity extends Activity {
     private String getAppVersionName() {
         try {
             String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return v == null ? "2.8.0" : v.trim().replaceFirst("^[vV]", "");
+            return v == null ? "0.0.1" : v.trim().replaceFirst("^[vV]", "");
         } catch (Exception e) {
-            return "2.8.0";
+            return "0.0.1";
         }
     }
 

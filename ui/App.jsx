@@ -86,7 +86,8 @@ function Icon({name,size=17}) {
     plus:<><path d="M12 5v14M5 12h14"/></>,
     download:<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>,
     note:<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></>,
-    monitor:<><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></>
+    monitor:<><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></>,
+    more:<><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></>
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -421,7 +422,7 @@ function ReminderDialog({model,api,close,onExportIcs}) {
         <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
           <button type="button" className="diag-btn" onClick={onExportIcs}><Icon name="download" size={13}/>一键导出 .ics 日历</button>
           <button type="button" className="diag-btn" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
-            {model.update?.checking?"检查中…":`检查更新${model.update?.currentVersion?"（v"+model.update.currentVersion+"）":""}`}
+            {model.update?.checking?"检查中…":"检查更新"}
           </button>
         </div>
       </div>
@@ -948,10 +949,20 @@ function App(){
   const [customLessons,setCustomLessons]=useState(()=>{const a=readLocalJson(CUSTOM_LESSONS_KEY,[]);return Array.isArray(a)?a:[];});
   const [courseNotes,setCourseNotes]=useState(()=>{const o=readLocalJson(COURSE_NOTES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [noteDraft,setNoteDraft]=useState("");
-  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
+  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[moreOpen,setMoreOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
   const permCheckedRef=useRef(false);
   const lastUpdateNonceRef=useRef(0);
+  const moreRef=useRef(null);
   const api=useMemo(()=>safeApi(),[]);
+
+  useEffect(()=>{
+    if(!moreOpen) return;
+    const onDoc=e=>{ if(moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false); };
+    const onEsc=e=>{ if(e.key==="Escape") setMoreOpen(false); };
+    document.addEventListener("mousedown",onDoc);
+    document.addEventListener("keydown",onEsc);
+    return ()=>{ document.removeEventListener("mousedown",onDoc); document.removeEventListener("keydown",onEsc); };
+  },[moreOpen]);
 
   // 仅当用户手动点击「检查更新」并发现新版本时才弹出更新窗口，后台自动检查绝不弹窗打扰
   useEffect(()=>{
@@ -1235,29 +1246,22 @@ function App(){
       </div>
       <div className="top-right">
         <span className="stamp" title="北京时间"><Icon name="clock" size={14}/><span className="stamp-date">{now.date.slice(5).replace("-",".")} {days[now.day]}</span><b>{now.time}</b></span>
-        <button id="theme-btn" className="chip-btn theme-chip" title={themeMode==="auto"?"主题：跟随系统（点此切深色）":themeMode==="dark"?"主题：深色模式（点此切浅色）":"主题：浅色模式（点此切跟随系统）"} onClick={cycleTheme}>
-          <Icon name={themeMode==="dark"?"moon":themeMode==="light"?"sun":"monitor"} size={14}/>
-        </button>
         <button id="map-btn" className="chip-btn" title="广西职业技术大学校园地图" onClick={()=>setMapState({room:""})}>
-          <Icon name="map" size={14}/>
+          <Icon name="map" size={15}/>
           <span className="btn-label hide-xs">地图</span>
         </button>
-        <button id="notify-btn" className={"chip-btn"+(model.notify?.enabled!==false?" notify-on":"")} title="课前 30 分钟系统通知设置" onClick={()=>setNotifyOpen(true)}>
-          <Icon name="bell" size={14}/>
+        <button id="notify-btn" className={"chip-btn"+(model.notify?.enabled!==false?" notify-on":"")} title="课前 30 分钟提醒与灵动岛" onClick={()=>setNotifyOpen(true)}>
+          <Icon name="bell" size={15}/>
           <span className="btn-label hide-xs">提醒</span>
         </button>
         <button id="share-btn" className={"chip-btn"+((share.publishEnabled||isSharedMode)?" share-active":"")} title="公网共享课表 / 导入共享链接" onClick={()=>setShareTab(isSharedMode?"import":"publish")}>
-          <Icon name="share" size={14}/>
+          <Icon name="share" size={15}/>
           <span className="btn-label hide-xs">{isSharedMode?"共享中":share.publishEnabled?"已共享":"共享"}</span>
         </button>
         <button id="account-btn" className={"chip-btn"+(student?.Name||isSharedMode?" user-chip":"")} title={userTooltip} onClick={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}>
           {userInitial ? <span className="mini-avatar">{userInitial}</span> : <Icon name={isSharedMode?"share":"user"} size={15}/>}
           <span className="btn-label">{displayUser}</span>
         </button>
-        {(model.hasCredentials || isSharedMode) && <button id="top-logout-btn" className="chip-btn danger-chip" title="退出登录并清除本地账号与缓存" onClick={askLogout}>
-          <Icon name="logout" size={14}/>
-          <span className="btn-label hide-xs">退出</span>
-        </button>}
         <button id="sync" className="btn-primary top-sync" disabled={model.loading} onClick={onSyncClick}>
           <Icon name="sync" size={15}/><span>{model.loading?"同步中":(model.login&&!isSharedMode)?"登录":"同步"}</span>
         </button>
@@ -1340,20 +1344,41 @@ function App(){
               <button type="button" className={activeMode==="day"?"active":""} onClick={()=>setPickedMode("day")}>按日</button>
               <button type="button" className={activeMode==="week"?"active":""} onClick={()=>setPickedMode("week")}>周表</button>
             </div>}
-            <div className="legend">
-              <span><i className="live-dot"/>正在上课</span>
-              <span><i className="next-dot"/>下节课</span>
-              <span><i className="week-dot"/>课程</span>
-            </div>
-            <button type="button" id="add-custom-btn" className="pill-toggle" title="手动添加自定义课程或考试日程" onClick={()=>setAddCustomOpen(true)}>
-              <Icon name="plus" size={13}/><span>加课/考试</span>
+            <button type="button" id="add-custom-btn" className="pill-toggle add-pill" title="手动添加自定义课程或考试日程" onClick={()=>setAddCustomOpen(true)}>
+              <Icon name="plus" size={14}/><span>加课</span>
             </button>
-            {lessons.length>0 && <button type="button" id="export-ics-btn" className="pill-toggle" title="一键导出标准 .ics 日历文件（含课前 30 分钟提醒）" onClick={handleExportIcs}>
-              <Icon name="download" size={13}/><span>导出.ics</span>
-            </button>}
-            {lessons.length>0 && <button type="button" id="clear-timetable-btn" className="pill-toggle danger-pill" title="清空本地缓存的课表数据" onClick={askClearTimetable}>
-              <Icon name="trash" size={13}/><span>清空课表</span>
-            </button>}
+            <div className="more-wrap" ref={moreRef}>
+              <button type="button" id="more-tools-btn" className={"pill-toggle more-pill"+(moreOpen?" active":"")} aria-haspopup="menu" aria-expanded={moreOpen} title="更多功能（主题、导出日历、检查更新、清理）" onClick={()=>setMoreOpen(v=>!v)}>
+                <Icon name="more" size={16}/>
+              </button>
+              {moreOpen && <div className="more-menu" role="menu">
+                <button type="button" role="menuitem" onClick={()=>{cycleTheme();}}>
+                  <Icon name={themeMode==="dark"?"moon":themeMode==="light"?"sun":"monitor"} size={15}/>
+                  <span>外观：{themeMode==="auto"?"跟随系统":themeMode==="dark"?"深色模式":"浅色模式"}</span>
+                </button>
+                <button type="button" role="menuitem" onClick={()=>{setMoreOpen(false);setAddCustomOpen(true);}}>
+                  <Icon name="plus" size={15}/>
+                  <span>添加课程 / 考试日程</span>
+                </button>
+                {lessons.length>0 && <button type="button" role="menuitem" onClick={()=>{setMoreOpen(false);handleExportIcs();}}>
+                  <Icon name="download" size={15}/>
+                  <span>导出 .ics 标准日历</span>
+                </button>}
+                <button type="button" role="menuitem" disabled={Boolean(model.update?.checking)} onClick={()=>{setMoreOpen(false);api.checkUpdate?.();}}>
+                  <Icon name="sync" size={15}/>
+                  <span>{model.update?.checking?"正在检查更新…":"检查软件更新"}</span>
+                </button>
+                {lessons.length>0 && <div className="more-sep"/>}
+                {lessons.length>0 && <button type="button" role="menuitem" className="danger" onClick={()=>{setMoreOpen(false);askClearTimetable();}}>
+                  <Icon name="trash" size={15}/>
+                  <span>清空本地课表</span>
+                </button>}
+                {(model.hasCredentials || isSharedMode) && <button type="button" role="menuitem" className="danger" onClick={()=>{setMoreOpen(false);askLogout();}}>
+                  <Icon name="logout" size={15}/>
+                  <span>退出登录</span>
+                </button>}
+              </div>}
+            </div>
           </div>
         </div>
 
@@ -1376,10 +1401,10 @@ function App(){
           <MobileWeekView filtered={filtered} columns={columns} rows={rows} breaks={breaks} now={now} dates={dates} activeViewWeek={activeViewWeek} week={week} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} onJumpDay={d=>{setSelectedDay(d);setPickedMode("day");}} onStepWeek={stepWeek}/>
         ) : (
           <div className="scroll view-week active-view">
-            <div className="matrix" style={{gridTemplateColumns:"82px "+columns.map((groups,d)=>{
+            <div className="matrix" style={{gridTemplateColumns:"78px "+columns.map((groups,d)=>{
               const maxLanes=Math.max(1,...groups.map(g=>g.lanes));
-              if(d>=5 && groups.length===0) return "minmax(58px,0.52fr)";
-              return maxLanes>1 ? `minmax(${maxLanes*92}px,${maxLanes*0.9}fr)` : "minmax(0,1fr)";
+              if(d>=5 && groups.length===0) return "minmax(74px,0.52fr)";
+              return maxLanes>1 ? `minmax(${maxLanes*108}px,${maxLanes*0.95}fr)` : "minmax(124px,1fr)";
             }).join(" "),gridTemplateRows}}>
               <div className="corner">节次</div>
               {days.map((d,i)=>{
@@ -1425,9 +1450,9 @@ function App(){
       <div className="status">
         <span role="status">{model.updated ? `同步于 ${model.updated}` : ""}</span>
         <div className="status-right">
-          {model.update?.currentVersion && <button type="button" className="legal-trigger" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
-            {model.update?.checking?"检查更新中…":`v${model.update.currentVersion} · 检查更新`}
-          </button>}
+          <button type="button" className="legal-trigger" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
+            {model.update?.checking?"检查更新中…":"检查更新"}
+          </button>
           <button type="button" className="legal-trigger" onClick={()=>setLegalOpen(true)}>隐私与免责</button>
         </div>
       </div>

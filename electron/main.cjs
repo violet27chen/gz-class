@@ -217,7 +217,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "2.8.0";
+  const cur = app.getVersion ? app.getVersion() : "0.0.1";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   return {
     ...ev,

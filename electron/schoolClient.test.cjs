@@ -553,12 +553,12 @@ test("调课/换教室差异对比引擎与标准 .ics 日历导出", async () =
 });
 
 test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽略指定版本与 Worker 0-KV 代理", async () => {
-  // 1. SemVer 三段整数比较（绝不按字典序误判 2.10.0 < 2.8.0，也绝不因 v 前缀误报）
-  assert.equal(compareSemver("2.10.0", "2.8.0"), 1);
-  assert.equal(compareSemver("v2.8.0", "2.8.0"), 0);
-  assert.equal(compareSemver("2.7.9", "2.8.0"), -1);
-  assert.equal(compareSemver("3.0.0", "2.9.9"), 1);
-  assert.equal(compareSemver("invalid", "2.8.0"), 0);
+  // 1. SemVer 三段整数比较（绝不按字典序误判 0.0.10 < 0.0.2，也绝不因 v 前缀误报）
+  assert.equal(compareSemver("0.0.10", "0.0.2"), 1);
+  assert.equal(compareSemver("v0.0.1", "0.0.1"), 0);
+  assert.equal(compareSemver("0.0.1", "0.0.2"), -1);
+  assert.equal(compareSemver("1.0.0", "0.9.9"), 1);
+  assert.equal(compareSemver("invalid", "0.0.1"), 0);
 
   // 2. 12 小时自动检查冷却期
   const t0 = Date.parse("2026-12-04T08:00:00Z");
@@ -566,12 +566,12 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
   assert.equal(shouldRunAutoCheck(t0, t0 + 11 * 3600 * 1000 + 59 * 60 * 1000), false);
   assert.equal(shouldRunAutoCheck(t0, t0 + 12 * 3600 * 1000), true);
 
-  // 3. 忽略版本防打扰：当前 v2.8.0，远端 v2.9.0 -> 亮徽标；用户忽略 v2.9.0 -> 隐藏徽标；后续发 v2.10.0 -> 再次亮徽标
-  const r29 = { version: "2.9.0", notes: "修复与优化" };
-  assert.equal(evaluateUpdateState("2.8.0", { version: "2.8.0" }, "").showBadge, false);
-  assert.equal(evaluateUpdateState("2.8.0", r29, "").showBadge, true);
-  assert.equal(evaluateUpdateState("2.8.0", r29, "2.9.0").showBadge, false);
-  assert.equal(evaluateUpdateState("2.8.0", { version: "2.10.0" }, "2.9.0").showBadge, true);
+  // 3. 忽略版本防打扰：当前 v0.0.1，远端 v0.0.2 -> 亮徽标；用户忽略 v0.0.2 -> 隐藏徽标；后续发 v0.0.3 -> 再次亮徽标
+  const r02 = { version: "0.0.2", notes: "修复与优化" };
+  assert.equal(evaluateUpdateState("0.0.1", { version: "0.0.1" }, "").showBadge, false);
+  assert.equal(evaluateUpdateState("0.0.1", r02, "").showBadge, true);
+  assert.equal(evaluateUpdateState("0.0.1", r02, "0.0.2").showBadge, false);
+  assert.equal(evaluateUpdateState("0.0.1", { version: "0.0.3" }, "0.0.2").showBadge, true);
 
   // 4. Worker /api/update 端到端验证：0 次 KV 读写
   const workerMod = await import("../server/worker.js");
@@ -588,14 +588,14 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
   globalThis.fetch = async (urlStr) => {
     assert.match(String(urlStr), /api\.github\.com\/repos\/violet27chen\/gz-class\/releases\/latest/);
     return new Response(JSON.stringify({
-      tag_name: "v2.9.0",
-      name: "v2.9.0",
+      tag_name: "v0.0.2",
+      name: "v0.0.2",
       published_at: "2026-12-05T00:00:00Z",
-      body: "新增自动更新",
-      html_url: "https://github.com/violet27chen/gz-class/releases/tag/v2.9.0",
+      body: "功能更新",
+      html_url: "https://github.com/violet27chen/gz-class/releases/tag/v0.0.2",
       assets: [
-        { name: "广职课表.apk", size: 512000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v2.9.0/app.apk" },
-        { name: "广职课表-Electron.exe", size: 110000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v2.9.0/app.exe" }
+        { name: "广职课表.apk", size: 512000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/app.apk" },
+        { name: "广职课表-Electron.exe", size: 110000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/app.exe" }
       ]
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -604,7 +604,7 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.ok, true);
-    assert.equal(data.version, "2.9.0");
+    assert.equal(data.version, "0.0.2");
     assert.match(data.android.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/android/);
     assert.match(data.windows.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows/);
     assert.equal(kvTouches, 0, "/api/update 必须 0 次触碰 KV 存储");

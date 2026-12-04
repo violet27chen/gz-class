@@ -227,13 +227,13 @@ select:hover { border-color: #cbd5e1; }
 /* Weekly Matrix & Day Agenda */
 .view-day { display: block; }
 .scroll { max-height: max(360px, calc(100vh - 216px)); overflow: auto; -webkit-overflow-scrolling: touch; }
-.matrix { display: grid; width: 100%; min-width: 0; }
+.matrix { display: grid; width: 100%; min-width: 846px; }
 
 .corner, .day {
   position: sticky; top: 0; z-index: 4;
-  display: flex; align-items: center; justify-content: center; gap: 5px;
-  height: 46px; padding: 0 6px; background: #f8faff; border-bottom: 1px solid var(--line);
-  white-space: nowrap;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  height: 46px; padding: 0 8px; background: #f8faff; border-bottom: 1px solid var(--line);
+  white-space: nowrap; overflow: hidden;
 }
 .corner { left: 0; z-index: 6; font-size: 12px; font-weight: 600; color: var(--ink-3); border-right: 1px solid var(--line-soft); }
 .day { font-weight: 650; font-size: 13px; color: #334155; border-top: 3px solid transparent; }
@@ -1036,18 +1036,41 @@ dd { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); }
 .sub-url { font-size: 11.5px; font-family: ui-monospace, Consolas, monospace; color: #4338ca; word-break: break-all; }
 
 /* Multi-Breakpoint Responsive Ergonomics (Desktop / Tablet / Phone / Narrow 360px) */
+.more-wrap { position: relative; flex: none; }
+.more-pill { width: 34px; padding: 0 !important; justify-content: center; }
+.more-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  min-width: 196px; padding: 6px; border-radius: 13px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.more-menu button {
+  width: 100%; display: flex; align-items: center; gap: 9px;
+  padding: 9px 11px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ink); font-size: 13px; font-weight: 600;
+  text-align: left; white-space: nowrap;
+}
+.more-menu button:hover { background: var(--line-soft); }
+.more-menu button.danger { color: #dc2626; }
+.more-menu button.danger:hover { background: rgba(220, 38, 38, 0.1); }
+.more-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }
+:root[data-theme="dark"] .more-menu { background: #141d2e; border-color: #293852; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); }
+:root[data-theme="dark"] .more-menu button:hover { background: #1e2c44; }
+:root[data-theme="dark"] .more-menu button.danger { color: #fca5a5; }
+
 @media (max-width: 1120px) {
   .stamp { display: none; }
   .brand-sub { max-width: 200px; }
 }
 
-@media (max-width: 940px) {
-  .top { height: 56px; padding: 0 14px; }
-  .hide-xs, .legend { display: none; }
-  .brand-sub { max-width: 155px; }
-  .chip-btn.user-chip .btn-label { max-width: 88px; }
-  main { padding: 12px 12px 18px; gap: 11px; }
-  .tools { padding: 10px 12px; gap: 8px; }
+@media (max-width: 900px) {
+  .top { height: 58px; padding: 0 14px; }
+  .hide-xs { display: none; }
+  .brand-sub { max-width: 170px; }
+  .chip-btn.user-chip .btn-label { max-width: 96px; }
+  main { padding: 12px 12px 20px; gap: 12px; }
+  .tools { padding: 10px 12px; gap: 10px; }
 }
 
 @media (max-width: 640px) {
@@ -1055,83 +1078,84 @@ dd { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); }
   * { scrollbar-width: none; }
   html, body, .shell { max-width: 100vw; overflow-x: clip; }
   .top {
-    padding: env(safe-area-inset-top, 0px) 8px 0;
-    height: calc(52px + env(safe-area-inset-top, 0px));
-    gap: 5px;
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    height: calc(56px + env(safe-area-inset-top, 0px));
+    gap: 8px;
   }
   .top-left { flex: 0 0 auto; }
-  .guang-logo { width: 32px; height: 32px; border-radius: 9px; font-size: 18px; }
-  .brand { gap: 5px; }
+  .guang-logo { width: 34px; height: 34px; border-radius: 10px; font-size: 19px; }
+  .brand { gap: 6px; }
   .brand-text { display: none; }
-  .top-right { gap: 4px; flex: 1 1 auto; justify-content: flex-end; min-width: 0; }
-  .chip-btn { padding: 0; width: 31px; height: 31px; font-size: 12px; justify-content: center; flex: none; }
-  .chip-btn.user-chip { width: auto; padding: 0 7px 0 5px; max-width: 92px; min-width: 0; flex-shrink: 1; }
-  .chip-btn.user-chip .btn-label { max-width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .top-sync { padding: 0 9px; font-size: 12px; height: 31px; flex: none; }
+  .top-right { gap: 6px; flex: 1 1 auto; justify-content: flex-end; min-width: 0; }
+  .chip-btn { padding: 0; width: 36px; height: 36px; font-size: 13px; justify-content: center; flex: none; border-radius: 10px; }
+  .chip-btn.user-chip { width: auto; padding: 0 10px 0 6px; max-width: 104px; min-width: 0; flex-shrink: 1; }
+  .chip-btn.user-chip .btn-label { max-width: 66px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-sync { padding: 0 12px; font-size: 13px; height: 36px; flex: none; border-radius: 10px; }
 
-  main { padding: 8px 8px calc(16px + env(safe-area-inset-bottom, 0px)); gap: 8px; }
-  .health-strip { gap: 6px; }
-  .health-pill { padding: 3px 8px; font-size: 11px; }
-  .spotlight { padding: 8px 10px; flex-wrap: wrap; gap: 6px; border-radius: 12px; }
-  .spot-main { gap: 4px 7px; width: 100%; }
-  .spot-badge { padding: 2px 7px; font-size: 10.5px; }
-  .spot-when { font-size: 11.5px; }
-  .spot-title { font-size: 13px; }
-  .spot-meta { font-size: 11.5px; }
-  .spot-count { margin-left: auto; font-size: 10.5px; padding: 2px 7px; }
-  .spot-jump { width: 100%; justify-content: center; padding: 5px 10px; }
+  main { padding: 10px 10px calc(18px + env(safe-area-inset-bottom, 0px)); gap: 10px; }
+  .health-strip { gap: 8px; }
+  .health-pill { padding: 4px 10px; font-size: 11.5px; }
+  .spotlight { padding: 10px 12px; flex-wrap: wrap; gap: 6px; border-radius: 13px; }
+  .spot-main { gap: 5px 8px; width: 100%; }
+  .spot-badge { padding: 2px 8px; font-size: 11px; }
+  .spot-when { font-size: 12px; }
+  .spot-title { font-size: 13.5px; }
+  .spot-meta { font-size: 12px; }
+  .spot-count { margin-left: auto; font-size: 11px; padding: 2px 8px; }
+  .spot-jump { width: 100%; justify-content: center; padding: 6px 10px; }
 
   .board { border-radius: 14px; overflow: visible; }
-  .tools { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px; border-radius: 14px 14px 0 0; }
-  .week-nav { width: 100%; justify-content: space-between; gap: 4px; }
+  .tools { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 12px; border-radius: 14px 14px 0 0; }
+  .week-nav { width: 100%; justify-content: space-between; gap: 6px; }
   .select-wrap { flex: 1; min-width: 0; }
-  select { width: 100%; height: 34px; font-size: 13px; padding: 0 26px 0 10px; }
-  .nav-step { width: 32px; height: 34px; flex: none; }
-  .pill-toggle { height: 34px; padding: 0 8px; flex: none; font-size: 12px; }
-  .tools-right { width: 100%; justify-content: space-between; gap: 6px; }
-  .mode-switch { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; }
-  .mode-switch button { height: 30px; }
-  .mw-jp { padding: 4px 6px; font-size: 11px; }
+  select { width: 100%; height: 36px; font-size: 13.5px; padding: 0 28px 0 11px; }
+  .nav-step { width: 36px; height: 36px; flex: none; }
+  .pill-toggle { height: 36px; padding: 0 11px; flex: none; font-size: 12.5px; }
+  .tools-right { width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+  .mode-switch { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; }
+  .mode-switch button { height: 30px; padding: 0 8px; font-size: 13px; }
+  .add-pill { display: none; }
+  .more-pill { width: 36px; height: 36px; }
+  .mw-jp { padding: 5px 8px; font-size: 11.5px; }
   .mweek-grid { padding: 0 2px; }
   .mw-tile.live { box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px #38bdf8; animation: none; }
   .mw-tile.next { box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px #facc15; animation: none; }
 
   .scroll { max-height: calc(100dvh - 250px); }
-  .matrix { min-width: 720px; }
   .period { padding: 4px 2px; }
   .period .part-tag { font-size: 9px; padding: 1px 5px; }
   .period b { font-size: 12px; }
   .period small { font-size: 9.5px; }
-  .course { margin: 2.5px; padding: 6px 6px 5px 7px; border-radius: 8px; }
-  .course strong { font-size: 12px; margin: 3px 0 4px; }
-  .card-top, .room { font-size: 10px; }
+  .course { margin: 2.5px; padding: 6px 7px 6px 8px; border-radius: 8px; }
+  .course strong { font-size: 12.5px; margin: 3px 0 4px; }
+  .card-top, .room { font-size: 10.5px; }
 
   .aw-grid { grid-template-columns: 1fr; }
   .aw-slot { width: 78px; padding-right: 8px; }
   .aw-search { width: 100%; flex: 1 1 100%; }
-  .agenda { padding: 10px; gap: 10px; }
-  .day-strip { gap: 4px; }
-  .day-pill { padding: 7px 2px; min-height: 54px; border-radius: 10px; }
-  .day-pill .dp-week { font-size: 11.5px; white-space: nowrap; }
-  .day-pill .dp-date { font-size: 10.5px; white-space: nowrap; }
-  .agenda-card { padding: 11px 12px; gap: 10px; border-radius: 12px; }
+  .agenda { padding: 12px; gap: 12px; }
+  .day-strip { gap: 5px; }
+  .day-pill { padding: 8px 2px; min-height: 56px; border-radius: 11px; }
+  .day-pill .dp-week { font-size: 12px; white-space: nowrap; }
+  .day-pill .dp-date { font-size: 11px; white-space: nowrap; }
+  .agenda-card { padding: 12px 14px; gap: 12px; border-radius: 13px; }
   .ac-time { width: 66px; padding-right: 8px; }
 
   dialog {
-    width: calc(100vw - 20px); max-width: 440px;
+    width: calc(100vw - 24px); max-width: 440px;
     max-height: 88dvh; overflow-y: auto;
-    padding: 16px; border-radius: 16px;
+    padding: 18px; border-radius: 16px;
   }
-  .status { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11.5px; }
+  .status { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; flex-wrap: wrap; }
 }
 
-@media (max-width: 390px) {
-  .top-right { gap: 3px; }
-  .chip-btn { width: 27px; height: 29px; }
-  .chip-btn.user-chip { width: auto; max-width: 70px; padding: 0 5px 0 4px; }
-  .chip-btn.user-chip .btn-label { max-width: 38px; }
-  .top-sync { padding: 0 7px; height: 29px; font-size: 11px; }
-  .tools-right { flex-wrap: wrap; }
+@media (max-width: 380px) {
+  .top { padding: env(safe-area-inset-top, 0px) 10px 0; gap: 6px; }
+  .top-right { gap: 5px; }
+  .chip-btn { width: 34px; height: 34px; }
+  .chip-btn.user-chip { max-width: 90px; padding: 0 8px 0 5px; }
+  .chip-btn.user-chip .btn-label { max-width: 54px; }
+  .top-sync { padding: 0 10px; height: 34px; font-size: 12.5px; }
 }
 
 /* Custom Courses / Exams / Course Notes */
