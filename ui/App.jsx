@@ -167,7 +167,7 @@ function LegalDialog({close}) {
 }
 
 function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout,onRequestClear}) {
-  const [username,setUsername]=useState(model.account||"");
+  const [username,setUsername]=useState("");
   const [password,setPassword]=useState("");
   const [captcha,setCaptcha]=useState("");
   const [showPwd,setShowPwd]=useState(false);
@@ -258,7 +258,7 @@ function ShareDialog({model,api,initialTab="publish",close,openLegal,onNotify}) 
   const share=model.share||{};
   const [tab,setTab]=useState(share.mode==="shared"?"import":initialTab);
   const [hideName,setHideName]=useState(share.hideName!==false);
-  const [importUrl,setImportUrl]=useState(share.subscribeUrl||"");
+  const [importUrl,setImportUrl]=useState("");
   const [copied,setCopied]=useState(false);
   const [localError,setLocalError]=useState("");
   const [pending,setPending]=useState(""); // "start" | "update" | "stop" | "import" | "unsub"
@@ -527,7 +527,7 @@ function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
   const [name,setName]=useState("");
   const [dayIdx,setDayIdx]=useState(defaultDay>=0&&defaultDay<7?defaultDay:0);
   const [period,setPeriod]=useState("1-2节");
-  const [weeks,setWeeks]=useState(defaultWeek>0?`${defaultWeek}周`:"1-16周");
+  const [weeks,setWeeks]=useState("");
   const [room,setRoom]=useState("");
   const [teacher,setTeacher]=useState("");
   const [note,setNote]=useState("");
@@ -556,8 +556,8 @@ function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
   return <Dialog title="添加自定义课程 / 考试日程" close={close} className="custom-dialog">
     <form className="custom-form" onSubmit={submit}>
       <div className="custom-kind-row" role="group" aria-label="类型">
-        <button type="button" className={!isExam?"active":""} onClick={()=>{setIsExam(false);if(weeks===`${defaultWeek}周`)setWeeks("1-16周");}}>自定义课程</button>
-        <button type="button" className={isExam?"active exam":""} onClick={()=>{setIsExam(true);if(defaultWeek>0)setWeeks(`${defaultWeek}周`);}}>考试日程</button>
+        <button type="button" className={!isExam?"active":""} onClick={()=>setIsExam(false)}>自定义课程</button>
+        <button type="button" className={isExam?"active exam":""} onClick={()=>setIsExam(true)}>考试日程</button>
       </div>
       <label className="field"><span>{isExam?"考试科目":"课程 / 活动名称"}</span><input autoFocus value={name} onChange={e=>{setName(e.target.value);setErr("");}} placeholder={isExam?"例如：高等数学期末考":"例如：选修课 / 社团例会"}/></label>
       <div className="custom-grid-2">
@@ -1120,9 +1120,9 @@ function App(){
   };
 
   useEffect(()=>{
-    setNoteDraft(detail ? getNote(detail) : "");
+    setNoteDraft("");
     setFloorEditOpen(false);
-    setFloorDraft(detail ? (parseRoomInfo(detail, roomFloors).floor || "") : "");
+    setFloorDraft("");
   },[detail]);
 
   useEffect(()=>{
@@ -1599,9 +1599,13 @@ function App(){
       </div>}
       <div className="detail-note-box">
         <label className="detail-note-label"><Icon name="note" size={13}/>个人备注（本地保存，教务同步不覆盖）</label>
+        {getNote(detail) && <div className="saved-note-bar">
+          <span>当前备注：{getNote(detail)}</span>
+          <button type="button" className="floor-edit-link" onClick={()=>saveNoteForLesson(detail,"")}>清除</button>
+        </div>}
         <div className="detail-note-row">
-          <input type="text" value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="如：带实验报告、闭卷考、临时调课说明…"/>
-          <button type="button" className="btn-primary" onClick={()=>saveNoteForLesson(detail,noteDraft)}>保存备注</button>
+          <input type="text" value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="输入新备注（如：带实验报告、闭卷考…）"/>
+          <button type="button" className="btn-primary" onClick={()=>{if(noteDraft.trim()){saveNoteForLesson(detail,noteDraft);setNoteDraft("");}}}>保存备注</button>
         </div>
       </div>
       <footer>
