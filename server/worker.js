@@ -412,6 +412,86 @@ function updateMetaCacheRequest() {
   return new Request(`${DOMAIN}/__edge_cache/update/latest`, { method: "GET" });
 }
 
+function stripHtmlTags(html) {
+  return String(html || "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|li|h[1-6]|div)>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function fetchLatestViaWebFallback() {
+  const latestRes = await fetch(`https://github.com/${GITHUB_REPO}/releases/latest`, {
+    redirect: "manual",
+    headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
+  });
+  const loc = latestRes.headers.get("location") || "";
+  const tagMatch = loc.match(/\/releases\/tag\/([^/?#]+)/);
+  if (!tagMatch) {
+    return { ok: true, version: "", tag: "", publishedAt: "", notes: "", htmlUrl: `https://github.com/${GITHUB_REPO}/releases`, android: null, windows: null };
+  }
+  const tag = decodeURIComponent(tagMatch[1]);
+  const version = tag.replace(/^[vV]/, "");
+
+  const [assetsRes, atomRes] = await Promise.all([
+    fetch(`https://github.com/${GITHUB_REPO}/releases/expanded_assets/${encodeURIComponent(tag)}`, {
+      headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
+    }),
+    fetch(`https://github.com/${GITHUB_REPO}/releases.atom`, {
+      headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
+    })
+  ]);
+
+  let apkUrl = "", exeUrl = "";
+  if (assetsRes.ok) {
+    const html = await assetsRes.text();
+    const re = new RegExp(`href="(\\/${GITHUB_REPO.replace("/", "\\/")}\\/releases\\/download\\/[^"]+)"`, "g");
+    for (const m of html.matchAll(re)) {
+      const full = `https://github.com${m[1]}`;
+      if (!apkUrl && full.toLowerCase().endsWith(".apk")) apkUrl = full;
+      if (!exeUrl && full.toLowerCase().endsWith(".exe")) exeUrl = full;
+    }
+  }
+
+  let notes = "", publishedAt = "";
+  if (atomRes.ok) {
+    const xml = await atomRes.text();
+    const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/);
+    if (entryMatch) {
+      const entry = entryMatch[1];
+      const upd = entry.match(/<updated>([^<]+)<\/updated>/);
+      if (upd) publishedAt = upd[1].trim();
+      const body = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/);
+      if (body) notes = stripHtmlTags(body[1]).slice(0, 4000);
+    }
+  }
+
+  return {
+    ok: true,
+    version,
+    tag,
+    name: `广职课表 ${tag}`,
+    publishedAt,
+    notes,
+    htmlUrl: `https://github.com/${GITHUB_REPO}/releases/tag/${encodeURIComponent(tag)}`,
+    android: apkUrl ? {
+      name: `广职课表-${tag}.apk`,
+      size: 0,
+      url: `${DOMAIN}/api/download/android?v=${encodeURIComponent(version)}`,
+      directUrl: apkUrl
+    } : null,
+    windows: exeUrl ? {
+      name: `广职课表-${tag}-Electron.exe`,
+      size: 0,
+      url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
+      directUrl: exeUrl
+    } : null
+  };
+}
+
 async function fetchLatestReleaseMeta(env) {
   const cache = getEdgeCache();
   const cacheKey = updateMetaCacheRequest();
@@ -422,6 +502,7 @@ async function fetchLatestReleaseMeta(env) {
     } catch {}
   }
 
+  let payload = null;
   const headers = {
     "Accept": "application/vnd.github+json",
     "User-Agent": "guangzhi-schedule-worker/1.0"
@@ -430,43 +511,47 @@ async function fetchLatestReleaseMeta(env) {
     headers["Authorization"] = `Bearer ${String(env.GITHUB_TOKEN).trim()}`;
   }
 
-  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers });
-  if (res.status === 404) {
-    return { ok: true, version: "", tag: "", publishedAt: "", notes: "", htmlUrl: `https://github.com/${GITHUB_REPO}/releases`, android: null, windows: null };
-  }
-  if (!res.ok) {
-    throw new Error(`上游版本查询失败（HTTP ${res.status}）`);
-  }
-  const rel = await res.json();
-  const tag = String(rel?.tag_name || "").trim();
-  const version = tag.replace(/^[vV]/, "");
-  const assets = Array.isArray(rel?.assets) ? rel.assets : [];
-  const apkAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk")) || null;
-  const exeAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe")) || null;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers });
+    if (res.status === 404) {
+      payload = { ok: true, version: "", tag: "", publishedAt: "", notes: "", htmlUrl: `https://github.com/${GITHUB_REPO}/releases`, android: null, windows: null };
+    } else if (res.ok) {
+      const rel = await res.json();
+      const tag = String(rel?.tag_name || "").trim();
+      const version = tag.replace(/^[vV]/, "");
+      const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+      const apkAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk")) || null;
+      const exeAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe")) || null;
+      payload = {
+        ok: true,
+        version,
+        tag,
+        name: String(rel?.name || tag),
+        publishedAt: String(rel?.published_at || ""),
+        notes: String(rel?.body || "").slice(0, 4000),
+        htmlUrl: String(rel?.html_url || `https://github.com/${GITHUB_REPO}/releases`),
+        android: apkAsset ? {
+          name: apkAsset.name,
+          size: Number(apkAsset.size || 0),
+          url: `${DOMAIN}/api/download/android?v=${encodeURIComponent(version)}`,
+          directUrl: String(apkAsset.browser_download_url || "")
+        } : null,
+        windows: exeAsset ? {
+          name: exeAsset.name,
+          size: Number(exeAsset.size || 0),
+          url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
+          directUrl: String(exeAsset.browser_download_url || "")
+        } : null
+      };
+    }
+  } catch {}
 
-  const payload = {
-    ok: true,
-    version,
-    tag,
-    name: String(rel?.name || tag),
-    publishedAt: String(rel?.published_at || ""),
-    notes: String(rel?.body || "").slice(0, 4000),
-    htmlUrl: String(rel?.html_url || `https://github.com/${GITHUB_REPO}/releases`),
-    android: apkAsset ? {
-      name: apkAsset.name,
-      size: Number(apkAsset.size || 0),
-      url: `${DOMAIN}/api/download/android?v=${encodeURIComponent(version)}`,
-      directUrl: String(apkAsset.browser_download_url || "")
-    } : null,
-    windows: exeAsset ? {
-      name: exeAsset.name,
-      size: Number(exeAsset.size || 0),
-      url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
-      directUrl: String(exeAsset.browser_download_url || "")
-    } : null
-  };
+  // Cloudflare 共享出口 IP 若命中 GitHub API 403 限流，无缝切换至无限流的 Releases Web/Atom 通道
+  if (!payload) {
+    payload = await fetchLatestViaWebFallback();
+  }
 
-  if (cache && version) {
+  if (cache && payload && payload.version) {
     try {
       await cache.put(cacheKey, new Response(JSON.stringify(payload), {
         status: 200,
