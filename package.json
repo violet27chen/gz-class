@@ -1,6 +1,6 @@
 {
   "name": "guangzhi-schedule",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "广职课表桌面端（React + Electron）",
   "author": "Guangzhi Schedule",
   "private": true,
@@ -33,6 +33,7 @@
       "electron/schoolClient.cjs",
       "electron/shareClient.cjs",
       "electron/notifier.cjs",
+      "electron/updater.cjs",
       "electron/store.cjs",
       "electron/termClock.cjs",
       "assets/icon.ico",

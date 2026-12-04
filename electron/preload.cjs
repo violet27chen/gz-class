@@ -23,5 +23,8 @@ contextBridge.exposeInMainWorld("gzSchedule", {
   unsubscribeShare() { ipcRenderer.send("gz:unsubscribeShare"); },
   updateNotify(payload) { ipcRenderer.send("gz:updateNotify", payload); },
   testNotify() { ipcRenderer.send("gz:testNotify"); },
+  checkUpdate() { ipcRenderer.send("gz:checkUpdate"); },
+  ignoreUpdate(version) { ipcRenderer.send("gz:ignoreUpdate", String(version || "")); },
+  openUpdateUrl(url) { ipcRenderer.send("gz:openUpdateUrl", String(url || "")); },
   clearToast() { ipcRenderer.send("gz:clearToast"); }
 });

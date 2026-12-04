@@ -15,6 +15,7 @@
 //   GET    /_AMapService/*          高德官方安全密钥反向代理（服务端注入 AMAP_JSCODE）
 
 const DOMAIN = "https://class.violet27chen.com";
+const GITHUB_REPO = "violet27chen/gz-class";
 const CODE_RE = /^[a-zA-Z0-9_-]{4,32}$/;
 const MAX_BYTES = 200 * 1024;
 const TTL_SECONDS = 60 * 60 * 24 * 180; // 180 天无更新自动过期清理
@@ -407,6 +408,108 @@ async function handleDelete(code, request, env) {
   return json({ ok: true, deleted: true });
 }
 
+function updateMetaCacheRequest() {
+  return new Request(`${DOMAIN}/__edge_cache/update/latest`, { method: "GET" });
+}
+
+async function fetchLatestReleaseMeta(env) {
+  const cache = getEdgeCache();
+  const cacheKey = updateMetaCacheRequest();
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return await hit.json();
+    } catch {}
+  }
+
+  const headers = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "guangzhi-schedule-worker/1.0"
+  };
+  if (env && env.GITHUB_TOKEN) {
+    headers["Authorization"] = `Bearer ${String(env.GITHUB_TOKEN).trim()}`;
+  }
+
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers });
+  if (res.status === 404) {
+    return { ok: true, version: "", tag: "", publishedAt: "", notes: "", htmlUrl: `https://github.com/${GITHUB_REPO}/releases`, android: null, windows: null };
+  }
+  if (!res.ok) {
+    throw new Error(`上游版本查询失败（HTTP ${res.status}）`);
+  }
+  const rel = await res.json();
+  const tag = String(rel?.tag_name || "").trim();
+  const version = tag.replace(/^[vV]/, "");
+  const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+  const apkAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk")) || null;
+  const exeAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe")) || null;
+
+  const payload = {
+    ok: true,
+    version,
+    tag,
+    name: String(rel?.name || tag),
+    publishedAt: String(rel?.published_at || ""),
+    notes: String(rel?.body || "").slice(0, 4000),
+    htmlUrl: String(rel?.html_url || `https://github.com/${GITHUB_REPO}/releases`),
+    android: apkAsset ? {
+      name: apkAsset.name,
+      size: Number(apkAsset.size || 0),
+      url: `${DOMAIN}/api/download/android?v=${encodeURIComponent(version)}`,
+      directUrl: String(apkAsset.browser_download_url || "")
+    } : null,
+    windows: exeAsset ? {
+      name: exeAsset.name,
+      size: Number(exeAsset.size || 0),
+      url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
+      directUrl: String(exeAsset.browser_download_url || "")
+    } : null
+  };
+
+  if (cache && version) {
+    try {
+      await cache.put(cacheKey, new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=900" }
+      }));
+    } catch {}
+  }
+  return payload;
+}
+
+async function handleUpdateCheck(env) {
+  const meta = await fetchLatestReleaseMeta(env);
+  return json(meta, 200, { "Cache-Control": "public, max-age=300" });
+}
+
+async function handleReleaseDownload(platform, env) {
+  const meta = await fetchLatestReleaseMeta(env);
+  const asset = platform === "android" ? meta.android : meta.windows;
+  if (!asset || !asset.directUrl) {
+    return json({ ok: false, error: "暂未找到对应平台的安装包" }, 404);
+  }
+  // 严格白名单：仅允许转发本仓库的 GitHub Releases 附件
+  const expectedPrefix = `https://github.com/${GITHUB_REPO}/releases/download/`;
+  if (!asset.directUrl.startsWith(expectedPrefix)) {
+    return json({ ok: false, error: "非法下载地址" }, 403);
+  }
+  const upstream = await fetch(asset.directUrl, {
+    redirect: "follow",
+    headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
+  });
+  if (!upstream.ok) {
+    return json({ ok: false, error: `下载源暂不可用（HTTP ${upstream.status}）` }, 502);
+  }
+  const fallbackName = platform === "android" ? `guangzhi-schedule-${meta.version || "latest"}.apk` : `guangzhi-schedule-${meta.version || "latest"}.exe`;
+  const headers = new Headers(CORS_HEADERS);
+  headers.set("Content-Type", platform === "android" ? "application/vnd.android.package-archive" : "application/octet-stream");
+  headers.set("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(asset.name || fallbackName)}`);
+  headers.set("Cache-Control", "public, max-age=3600");
+  const len = upstream.headers.get("content-length");
+  if (len) headers.set("Content-Length", len);
+  return new Response(upstream.body, { status: 200, headers });
+}
+
 async function handleAmapProxy(url, env) {
   const key = String(env?.AMAP_KEY || "").trim();
   const jscode = String(env?.AMAP_JSCODE || "").trim();
@@ -470,6 +573,14 @@ export default {
 
       if (method === "GET" && (pathname === "/health" || pathname === "/api/health")) {
         return json({ ok: true, service: "guangzhi-schedule-kv", amapConfigured: Boolean(env?.AMAP_KEY && env?.AMAP_JSCODE) });
+      }
+
+      if (method === "GET" && pathname === "/api/update") {
+        return await handleUpdateCheck(env);
+      }
+
+      if (method === "GET" && (pathname === "/api/download/android" || pathname === "/api/download/windows")) {
+        return await handleReleaseDownload(pathname.endsWith("/android") ? "android" : "windows", env);
       }
 
       if (method === "GET" && (pathname === "/campus-map.jpg" || pathname === "/campus-overlay.jpg")) {

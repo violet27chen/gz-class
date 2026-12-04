@@ -3,11 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { app, BrowserWindow, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables } = require("./notifier.cjs");
+const { shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate } = require("./updater.cjs");
 
 app.setAppUserModelId("com.guangzhi.schedule");
 
@@ -36,6 +37,9 @@ let dataDir = "";
 
 let notifyConfig = { enabled: true, closeToTray: true, autoStart: false };
 let notifiedSet = new Set();
+let updateConfig = { lastAutoCheckAt: 0, ignoredVersion: "", cachedRemote: null };
+let updateChecking = false;
+let updateDialogNonce = 0;
 
 let saved = null;
 let busy = false;
@@ -197,6 +201,71 @@ function persistNotified() {
   savePlainCache("notified.cache.json", recent);
 }
 
+function loadUpdateConfig() {
+  const loaded = readPlainCache("update.config.json");
+  if (loaded && typeof loaded === "object") {
+    updateConfig = {
+      lastAutoCheckAt: Number(loaded.lastAutoCheckAt || 0),
+      ignoredVersion: String(loaded.ignoredVersion || ""),
+      cachedRemote: loaded.cachedRemote && typeof loaded.cachedRemote === "object" ? loaded.cachedRemote : null
+    };
+  }
+}
+
+function persistUpdateConfig() {
+  savePlainCache("update.config.json", updateConfig);
+}
+
+function buildUpdateState() {
+  const cur = app.getVersion ? app.getVersion() : "2.8.0";
+  const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
+  return {
+    ...ev,
+    checking: updateChecking,
+    dialogNonce: updateDialogNonce,
+    downloadUrl: (ev.windows && (ev.windows.url || ev.windows.directUrl)) || ev.htmlUrl || "",
+    assetSize: ev.windows ? Number(ev.windows.size || 0) : 0
+  };
+}
+
+async function runUpdateCheck(manual = false) {
+  if (updateChecking || headlessTest || testDir) return;
+  const now = Date.now();
+  if (!manual && !shouldRunAutoCheck(updateConfig.lastAutoCheckAt, now)) return;
+  updateChecking = true;
+  if (!manual) {
+    updateConfig.lastAutoCheckAt = now;
+    persistUpdateConfig();
+  }
+  if (manual) publish();
+  try {
+    const remote = await fetchLatestUpdate();
+    updateConfig.cachedRemote = remote;
+    updateConfig.lastAutoCheckAt = Date.now();
+    persistUpdateConfig();
+    const st = buildUpdateState();
+    if (manual) {
+      if (st.hasUpdate) {
+        updateDialogNonce++;
+      } else {
+        emitToast("ok", `当前已是最新版本 v${st.currentVersion}`);
+      }
+    }
+  } catch (err) {
+    if (manual) {
+      emitToast("warn", "检查更新失败：" + (err?.message || "请检查公网连接"));
+    }
+  } finally {
+    updateChecking = false;
+    publish();
+  }
+}
+
+function isAllowedUpdateUrl(url) {
+  const u = String(url || "").trim();
+  return u.startsWith("https://class.violet27chen.com/") || u.startsWith("https://github.com/violet27chen/gz-class/");
+}
+
 function showMainWindow() {
   if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
@@ -316,6 +385,7 @@ function buildState() {
     },
     toast,
     notify: { enabled: notifyConfig.enabled, closeToTray: notifyConfig.closeToTray, autoStart: notifyConfig.autoStart, platform: "desktop" },
+    update: buildUpdateState(),
     auth: {
       busy: authBusy,
       error: authError,
@@ -823,6 +893,7 @@ app.whenReady().then(() => {
   client = new SchoolClient(store, { baseUrl });
   loadShareConfig();
   loadNotifyConfig();
+  loadUpdateConfig();
   saved = loadTimetable();
   if (client.hasCredentials) {
     credState = { state: "verified", message: `已保存账号 ${client.savedUsername}` };
@@ -872,11 +943,25 @@ app.whenReady().then(() => {
     }
   }));
   ipcMain.on("gz:testNotify", safeRun(() => sendTestNotification()));
+  ipcMain.on("gz:checkUpdate", safeRun(() => runUpdateCheck(true)));
+  ipcMain.on("gz:ignoreUpdate", safeRun((_, ver) => {
+    const v = String(ver || "").trim().replace(/^[vV]/, "");
+    if (v) {
+      updateConfig.ignoredVersion = v;
+      persistUpdateConfig();
+      emitToast("info", `已忽略 v${v} 版本提醒，下次发布更高版本时再通知你。`);
+      publish();
+    }
+  }));
+  ipcMain.on("gz:openUpdateUrl", safeRun((_, url) => {
+    if (isAllowedUpdateUrl(url)) shell.openExternal(String(url));
+  }));
   ipcMain.on("gz:clearToast", safeRun(() => { toast = null; publish(); }));
 
   createWindow();
   setupTray();
   checkReminders();
+  setTimeout(() => { runUpdateCheck(false).catch(() => {}); }, 6000);
 
   timer = setInterval(() => {
     if (shareConfig.mode === "shared" || (!needsLogin && !authBusy)) {

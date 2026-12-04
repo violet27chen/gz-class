@@ -93,6 +93,15 @@ public final class MainActivity extends Activity {
     private volatile String shareError = "";
     private volatile long lastSharedAutoSyncMs = 0L;
 
+    // Update state (12h auto-check cooldown, never auto-spams dialogs)
+    private static final long UPDATE_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
+    private static final String UPDATE_API_URL = "https://class.violet27chen.com/api/update";
+    private volatile long lastUpdateAutoCheckAt = 0L;
+    private volatile String ignoredUpdateVersion = "";
+    private volatile JSONObject cachedUpdateRemote = null;
+    private volatile boolean updateChecking = false;
+    private volatile int updateDialogNonce = 0;
+
     private final Runnable pollTask = new Runnable() {
         @Override
         public void run() {
@@ -230,6 +239,7 @@ public final class MainActivity extends Activity {
         calendarSyncedCount = np.getInt("calendar_synced_count", 0);
         ClassReminderReceiver.ensureChannel(this);
         loadShareConfig();
+        loadUpdateConfig();
         saved = loadTimetable();
         if (saved != null) ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
         if (client.hasCredentials()) {
@@ -280,6 +290,141 @@ public final class MainActivity extends Activity {
         });
         setContentView(webView);
         webView.loadUrl("file:///android_asset/ui.html");
+        mainHandler.postDelayed(() -> checkUpdateAsync(false), 6000L);
+    }
+
+    private String getAppVersionName() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v == null ? "2.8.0" : v.trim().replaceFirst("^[vV]", "");
+        } catch (Exception e) {
+            return "2.8.0";
+        }
+    }
+
+    private static int[] parseSemver(String raw) {
+        if (raw == null) return null;
+        String clean = raw.trim().replaceFirst("^[vV]", "").split("-")[0];
+        String[] parts = clean.split("\\.");
+        if (parts.length == 0 || !parts[0].matches("\\d+")) return null;
+        int[] out = new int[] { 0, 0, 0 };
+        for (int i = 0; i < 3 && i < parts.length; i++) {
+            if (!parts[i].matches("\\d+")) return null;
+            out[i] = Integer.parseInt(parts[i]);
+        }
+        return out;
+    }
+
+    private static int compareSemver(String a, String b) {
+        int[] pa = parseSemver(a);
+        int[] pb = parseSemver(b);
+        if (pa == null || pb == null) return 0;
+        for (int i = 0; i < 3; i++) {
+            if (pa[i] != pb[i]) return pa[i] > pb[i] ? 1 : -1;
+        }
+        return 0;
+    }
+
+    private void loadUpdateConfig() {
+        SharedPreferences up = getSharedPreferences("gz_update_prefs", MODE_PRIVATE);
+        lastUpdateAutoCheckAt = up.getLong("last_auto_check_at", 0L);
+        ignoredUpdateVersion = up.getString("ignored_version", "");
+        String raw = up.getString("cached_remote", "");
+        if (raw != null && !raw.isEmpty()) {
+            try { cachedUpdateRemote = new JSONObject(raw); } catch (Exception ignored) { }
+        }
+    }
+
+    private void persistUpdateConfig() {
+        SharedPreferences.Editor ed = getSharedPreferences("gz_update_prefs", MODE_PRIVATE).edit();
+        ed.putLong("last_auto_check_at", lastUpdateAutoCheckAt);
+        ed.putString("ignored_version", ignoredUpdateVersion == null ? "" : ignoredUpdateVersion);
+        ed.putString("cached_remote", cachedUpdateRemote == null ? "" : cachedUpdateRemote.toString());
+        ed.apply();
+    }
+
+    private JSONObject buildUpdateObj() {
+        JSONObject u = new JSONObject();
+        try {
+            String cur = getAppVersionName();
+            JSONObject rem = cachedUpdateRemote;
+            String latest = rem != null ? rem.optString("version", "").trim().replaceFirst("^[vV]", "") : "";
+            boolean hasNew = !latest.isEmpty() && compareSemver(latest, cur) > 0;
+            boolean ignored = hasNew && !ignoredUpdateVersion.isEmpty() && compareSemver(latest, ignoredUpdateVersion) == 0;
+            JSONObject androidAsset = rem != null ? rem.optJSONObject("android") : null;
+            String dlUrl = "";
+            long assetSize = 0L;
+            if (androidAsset != null) {
+                dlUrl = androidAsset.optString("url", "");
+                if (dlUrl.isEmpty()) dlUrl = androidAsset.optString("directUrl", "");
+                assetSize = androidAsset.optLong("size", 0L);
+            }
+            if (dlUrl.isEmpty() && rem != null) dlUrl = rem.optString("htmlUrl", "");
+            u.put("currentVersion", cur);
+            u.put("latestVersion", latest);
+            u.put("hasUpdate", hasNew);
+            u.put("showBadge", hasNew && !ignored);
+            u.put("ignored", ignored);
+            u.put("checking", updateChecking);
+            u.put("dialogNonce", updateDialogNonce);
+            u.put("notes", rem != null ? rem.optString("notes", "") : "");
+            u.put("publishedAt", rem != null ? rem.optString("publishedAt", "") : "");
+            u.put("htmlUrl", rem != null ? rem.optString("htmlUrl", "") : "");
+            u.put("downloadUrl", dlUrl);
+            u.put("assetSize", assetSize);
+        } catch (Exception ignored) { }
+        return u;
+    }
+
+    private void checkUpdateAsync(boolean manual) {
+        if (updateChecking) return;
+        long now = System.currentTimeMillis();
+        if (!manual && lastUpdateAutoCheckAt > 0L && (now - lastUpdateAutoCheckAt) < UPDATE_COOLDOWN_MS) return;
+        updateChecking = true;
+        if (!manual) {
+            lastUpdateAutoCheckAt = now;
+            persistUpdateConfig();
+        }
+        if (manual) publish();
+        io.execute(() -> {
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL url = new java.net.URL(UPDATE_API_URL);
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("Accept", "application/json");
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                java.io.InputStream is = conn.getInputStream();
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) bos.write(buf, 0, n);
+                JSONObject data = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+                if (!data.optBoolean("ok", false)) throw new IOException(data.optString("error", "查询更新失败"));
+                cachedUpdateRemote = data;
+                lastUpdateAutoCheckAt = System.currentTimeMillis();
+                persistUpdateConfig();
+                if (manual) {
+                    JSONObject st = buildUpdateObj();
+                    if (st.optBoolean("hasUpdate", false)) {
+                        updateDialogNonce++;
+                    } else {
+                        emitToast("ok", "当前已是最新版本 v" + st.optString("currentVersion", getAppVersionName()));
+                    }
+                }
+            } catch (Exception e) {
+                if (manual) {
+                    emitToast("warn", "检查更新失败：" + (e.getMessage() == null ? "请检查公网连接" : e.getMessage()));
+                }
+            } finally {
+                if (conn != null) conn.disconnect();
+                updateChecking = false;
+                publish();
+            }
+        });
     }
 
     @Override
@@ -463,6 +608,7 @@ public final class MainActivity extends Activity {
             notifyObj.put("islandOk", ClassReminderReceiver.canPostPromotedNotifications(this));
             notifyObj.put("nextAlarm", ClassReminderReceiver.describeNextAlarm(this, snap, notifyEnabled));
             state.put("notify", notifyObj);
+            state.put("update", buildUpdateObj());
             state.put("auth", auth);
 
             final String payload = state.toString();
@@ -1254,6 +1400,40 @@ public final class MainActivity extends Activity {
                     emitToast("error", "导出 .ics 失败：" + (e.getMessage() == null ? "存储不可用" : e.getMessage()));
                 }
                 publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void checkUpdate() {
+            checkUpdateAsync(true);
+        }
+
+        @JavascriptInterface
+        public void ignoreUpdate(String version) {
+            String v = version == null ? "" : version.trim().replaceFirst("^[vV]", "");
+            if (!v.isEmpty()) {
+                ignoredUpdateVersion = v;
+                persistUpdateConfig();
+                emitToast("info", "已忽略 v" + v + " 版本提醒，下次发布更高版本时再通知你。");
+                publish();
+            }
+        }
+
+        @JavascriptInterface
+        public void openUpdateUrl(String url) {
+            String u = url == null ? "" : url.trim();
+            if (!u.startsWith("https://class.violet27chen.com/") && !u.startsWith("https://github.com/violet27chen/gz-class/")) {
+                return;
+            }
+            mainHandler.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception e) {
+                    emitToast("error", "无法打开下载链接，请手动前往 GitHub Releases 下载。");
+                    publish();
+                }
             });
         }
 

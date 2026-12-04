@@ -10,6 +10,7 @@ const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, diffTimetables } = require("./notifier.cjs");
+const { compareSemver, shouldRunAutoCheck, evaluateUpdateState } = require("./updater.cjs");
 
 function createFakeSafeStorage() {
   const key = crypto.randomBytes(32);
@@ -549,4 +550,65 @@ test("调课/换教室差异对比引擎与标准 .ics 日历导出", async () =
   assert.match(ics.content, /TRIGGER:-PT30M/);
   assert.match(ics.content, /SUMMARY:\[考试\] 期末考试/);
   assert.match(ics.content, /带学生证/);
+});
+
+test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽略指定版本与 Worker 0-KV 代理", async () => {
+  // 1. SemVer 三段整数比较（绝不按字典序误判 2.10.0 < 2.8.0，也绝不因 v 前缀误报）
+  assert.equal(compareSemver("2.10.0", "2.8.0"), 1);
+  assert.equal(compareSemver("v2.8.0", "2.8.0"), 0);
+  assert.equal(compareSemver("2.7.9", "2.8.0"), -1);
+  assert.equal(compareSemver("3.0.0", "2.9.9"), 1);
+  assert.equal(compareSemver("invalid", "2.8.0"), 0);
+
+  // 2. 12 小时自动检查冷却期
+  const t0 = Date.parse("2026-12-04T08:00:00Z");
+  assert.equal(shouldRunAutoCheck(0, t0), true);
+  assert.equal(shouldRunAutoCheck(t0, t0 + 11 * 3600 * 1000 + 59 * 60 * 1000), false);
+  assert.equal(shouldRunAutoCheck(t0, t0 + 12 * 3600 * 1000), true);
+
+  // 3. 忽略版本防打扰：当前 v2.8.0，远端 v2.9.0 -> 亮徽标；用户忽略 v2.9.0 -> 隐藏徽标；后续发 v2.10.0 -> 再次亮徽标
+  const r29 = { version: "2.9.0", notes: "修复与优化" };
+  assert.equal(evaluateUpdateState("2.8.0", { version: "2.8.0" }, "").showBadge, false);
+  assert.equal(evaluateUpdateState("2.8.0", r29, "").showBadge, true);
+  assert.equal(evaluateUpdateState("2.8.0", r29, "2.9.0").showBadge, false);
+  assert.equal(evaluateUpdateState("2.8.0", { version: "2.10.0" }, "2.9.0").showBadge, true);
+
+  // 4. Worker /api/update 端到端验证：0 次 KV 读写
+  const workerMod = await import("../server/worker.js");
+  const worker = workerMod.default;
+  let kvTouches = 0;
+  const env = {
+    SCHEDULES: {
+      async get() { kvTouches++; return null; },
+      async getWithMetadata() { kvTouches++; return { value: null, metadata: null }; },
+      async put() { kvTouches++; }
+    }
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (urlStr) => {
+    assert.match(String(urlStr), /api\.github\.com\/repos\/violet27chen\/gz-class\/releases\/latest/);
+    return new Response(JSON.stringify({
+      tag_name: "v2.9.0",
+      name: "v2.9.0",
+      published_at: "2026-12-05T00:00:00Z",
+      body: "新增自动更新",
+      html_url: "https://github.com/violet27chen/gz-class/releases/tag/v2.9.0",
+      assets: [
+        { name: "广职课表.apk", size: 512000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v2.9.0/app.apk" },
+        { name: "广职课表-Electron.exe", size: 110000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v2.9.0/app.exe" }
+      ]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const res = await worker.fetch(new Request("https://class.violet27chen.com/api/update"), env);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.version, "2.9.0");
+    assert.match(data.android.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/android/);
+    assert.match(data.windows.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows/);
+    assert.equal(kvTouches, 0, "/api/update 必须 0 次触碰 KV 存储");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

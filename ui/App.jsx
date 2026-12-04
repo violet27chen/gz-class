@@ -19,7 +19,7 @@ function safeApi() {
   return {
     onState:()=>noop, ready:noop, sync:noop, online:noop, checkIntranet:noop,
     login:noop, refreshCaptcha:noop, cancelLogin:noop, logout:noop, clearTimetable:noop,
-    startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop, updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop, clearCalendarNow:noop, clearToast:noop
+    startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop, updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop, clearCalendarNow:noop, saveIcsFile:null, checkUpdate:noop, ignoreUpdate:noop, openUpdateUrl:noop, clearToast:noop
   };
 }
 
@@ -417,15 +417,50 @@ function ReminderDialog({model,api,close,onExportIcs}) {
         </label>
       </>}
       <div className="notify-card">
-        <strong>标准日历文件导出（iPhone / macOS / Windows 通用）</strong>
+        <strong>标准日历文件导出与版本更新</strong>
         <div style={{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap",marginTop:"2px"}}>
           <button type="button" className="diag-btn" onClick={onExportIcs}><Icon name="download" size={13}/>一键导出 .ics 日历</button>
+          <button type="button" className="diag-btn" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
+            {model.update?.checking?"检查中…":`检查更新${model.update?.currentVersion?"（v"+model.update.currentVersion+"）":""}`}
+          </button>
         </div>
       </div>
       <footer>
         <button type="button" className="btn-ghost" onClick={()=>api.testNotify()}><Icon name="bell" size={14}/>{isAndroid?"测试灵动岛与通知":"测试通知"}</button>
         <button type="button" className="btn-primary" onClick={close}>完成</button>
       </footer>
+    </div>
+  </Dialog>;
+}
+
+function formatBytes(n) {
+  const num=Number(n||0);
+  if(!num || num<=0) return "";
+  if(num>=1024*1024) return (num/1024/1024).toFixed(1)+" MB";
+  return Math.max(1,Math.round(num/1024))+" KB";
+}
+
+function UpdateDialog({update,api,close}) {
+  const u=update||{};
+  const sizeLabel=formatBytes(u.assetSize);
+  return <Dialog title={`发现新版本 v${u.latestVersion||""}`} close={close} className="update-dialog">
+    <div className="update-box">
+      <div className="update-ver-row">
+        <span className="uv-cur">当前 v{u.currentVersion||"—"}</span>
+        <span className="uv-arrow">→</span>
+        <span className="uv-new">最新 v{u.latestVersion||"—"}</span>
+        {sizeLabel && <span className="uv-size">{sizeLabel}</span>}
+      </div>
+      <div className="update-notes">{u.notes?.trim() || "包含性能优化与问题修复，建议升级到最新版本。"}</div>
+      <p className="hint" style={{fontSize:"12px",margin:0}}>下载走国内加速代理，下载完成后直接覆盖安装即可，本地课表与设置不会丢失。</p>
+      <footer>
+        <button type="button" className="btn-ghost" onClick={()=>{api.ignoreUpdate?.(u.latestVersion);close();}}>忽略此版本</button>
+        <button type="button" className="btn-ghost" onClick={close}>稍后再说</button>
+        <button type="button" className="btn-primary" onClick={()=>{api.openUpdateUrl?.(u.downloadUrl||u.htmlUrl);close();}}><Icon name="download" size={14}/>立即下载</button>
+      </footer>
+      {u.htmlUrl && <div className="alt-action">
+        <button type="button" className="link-btn" onClick={()=>api.openUpdateUrl?.(u.htmlUrl)}>在 GitHub Releases 查看全部发布说明</button>
+      </div>}
     </div>
   </Dialog>;
 }
@@ -913,9 +948,19 @@ function App(){
   const [customLessons,setCustomLessons]=useState(()=>{const a=readLocalJson(CUSTOM_LESSONS_KEY,[]);return Array.isArray(a)?a:[];});
   const [courseNotes,setCourseNotes]=useState(()=>{const o=readLocalJson(COURSE_NOTES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [noteDraft,setNoteDraft]=useState("");
-  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
+  const [detail,setDetail]=useState(null),[addCustomOpen,setAddCustomOpen]=useState(false),[updateOpen,setUpdateOpen]=useState(false),[loginOpen,setLoginOpen]=useState(false),[shareTab,setShareTab]=useState(null),[legalOpen,setLegalOpen]=useState(false),[notifyOpen,setNotifyOpen]=useState(false),[permGuideOpen,setPermGuideOpen]=useState(false),[mapState,setMapState]=useState(null),[confirmAction,setConfirmAction]=useState(null);
   const permCheckedRef=useRef(false);
+  const lastUpdateNonceRef=useRef(0);
   const api=useMemo(()=>safeApi(),[]);
+
+  // 仅当用户手动点击「检查更新」并发现新版本时才弹出更新窗口，后台自动检查绝不弹窗打扰
+  useEffect(()=>{
+    const nonce=Number(model.update?.dialogNonce||0);
+    if(nonce>0 && nonce!==lastUpdateNonceRef.current) {
+      lastUpdateNonceRef.current=nonce;
+      if(model.update?.hasUpdate) setUpdateOpen(true);
+    }
+  },[model.update?.dialogNonce,model.update?.hasUpdate]);
 
   useEffect(()=>{
     try { localStorage.setItem(THEME_KEY,themeMode); } catch {}
@@ -1240,6 +1285,11 @@ function App(){
         </button>
         {net.state==="offline" && snap && <span className="offline-note">离线缓存</span>}
         {cred.state==="invalid" && <button type="button" className="health-fix" onClick={()=>setLoginOpen(true)}>修改密码</button>}
+        {model.update?.showBadge && <button type="button" id="update-badge-btn" className="health-pill update-pill" title={`发现新版本 v${model.update.latestVersion}，点击查看更新`} onClick={()=>setUpdateOpen(true)}>
+          <i/>
+          <Icon name="download" size={12}/>
+          <span>新版本 v{model.update.latestVersion}</span>
+        </button>}
       </div>
 
       {(liveLesson || nextInfo) && <section className={"spotlight "+(liveLesson?"is-live":"is-next")} aria-label="课程焦点提醒">
@@ -1375,6 +1425,9 @@ function App(){
       <div className="status">
         <span role="status">{model.updated ? `同步于 ${model.updated}` : ""}</span>
         <div className="status-right">
+          {model.update?.currentVersion && <button type="button" className="legal-trigger" disabled={Boolean(model.update?.checking)} onClick={()=>api.checkUpdate?.()}>
+            {model.update?.checking?"检查更新中…":`v${model.update.currentVersion} · 检查更新`}
+          </button>}
           <button type="button" className="legal-trigger" onClick={()=>setLegalOpen(true)}>隐私与免责</button>
         </div>
       </div>
@@ -1383,6 +1436,7 @@ function App(){
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable}/>}
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs}/>}
+    {updateOpen&&model.update?.hasUpdate&&<UpdateDialog update={model.update} api={api} close={()=>setUpdateOpen(false)}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
