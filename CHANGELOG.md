@@ -28,7 +28,8 @@
 
 ### 📦 安装包说明
 - **Windows**：
-  - `guangzhi-schedule-v0.0.3-win-x64-setup.exe`：Windows 64 位标准安装程序（推荐首次安装使用）
+  - `guangzhi-schedule-v0.0.3-win-x64-setup.exe`：Windows 64 位标准安装程序（NSIS，推荐首次安装使用）
+  - `guangzhi-schedule-v0.0.3-win-x64.msi`：Windows 64 位 MSI 安装包（支持标准 Windows Installer / 静默部署）
   - `guangzhi-schedule-v0.0.3-win-x64-portable.exe`：Windows 64 位便携绿色版（免安装，双击即用）
 - **macOS**（未公证签名，首次打开如提示“无法验证开发者”，右键打开或在终端执行 `xattr -cr /Applications/广职课表.app` 即可）：
   - `guangzhi-schedule-v0.0.3-mac-arm64.dmg`：macOS Apple Silicon（M1 / M2 / M3 / M4）

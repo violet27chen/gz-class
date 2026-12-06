@@ -722,6 +722,7 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
       assets: [
         { name: "guangzhi-schedule-v0.0.2-android.apk", size: 512000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/app.apk" },
         { name: "guangzhi-schedule-v0.0.2-win-x64-setup.exe", size: 112000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/setup.exe" },
+        { name: "guangzhi-schedule-v0.0.2-win-x64.msi", size: 118000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/setup.msi" },
         { name: "guangzhi-schedule-v0.0.2-win-x64-portable.exe", size: 110000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/portable.exe" },
         { name: "guangzhi-schedule-v0.0.2-mac-arm64.dmg", size: 105000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/mac-arm64.dmg" },
         { name: "guangzhi-schedule-v0.0.2-mac-x64.dmg", size: 108000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/mac-x64.dmg" },
@@ -742,6 +743,8 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.match(data.windows.directUrl, /portable\.exe$/);
     assert.match(data.windowsSetup.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows-setup\?v=/);
     assert.match(data.windowsSetup.directUrl, /setup\.exe$/);
+    assert.match(data.windowsMsi.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows-msi\?v=/);
+    assert.match(data.windowsMsi.directUrl, /setup\.msi$/);
     assert.match(data.macArm64.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/mac-arm64\?v=/);
     assert.match(data.macX64.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/mac-x64\?v=/);
     assert.match(data.linuxDeb.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/linux-deb\?v=/);

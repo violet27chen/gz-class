@@ -38,7 +38,7 @@ async function fetchLatestViaWebFallback() {
     })
   ]);
 
-  let apkUrl = "", exePortableUrl = "", exeSetupUrl = "", exeAnyUrl = "";
+  let apkUrl = "", exePortableUrl = "", exeSetupUrl = "", exeAnyUrl = "", msiUrl = "";
   let macArm64Url = "", macX64Url = "", linuxDebUrl = "", linuxRpmUrl = "";
   if (assetsRes.ok) {
     const html = await assetsRes.text();
@@ -47,6 +47,7 @@ async function fetchLatestViaWebFallback() {
       const full = `https://github.com${m[1]}`;
       const low = full.toLowerCase();
       if (!apkUrl && low.endsWith(".apk")) apkUrl = full;
+      if (!msiUrl && low.endsWith(".msi")) msiUrl = full;
       if (low.endsWith(".exe")) {
         if (!exeAnyUrl) exeAnyUrl = full;
         if (/setup|installer/i.test(low)) {
@@ -105,6 +106,12 @@ async function fetchLatestViaWebFallback() {
       url: `${DOMAIN}/api/download/windows-setup?v=${encodeURIComponent(version)}`,
       directUrl: exeSetupUrl
     } : null,
+    windowsMsi: msiUrl ? {
+      name: `guangzhi-schedule-${tag}-win-x64.msi`,
+      size: 0,
+      url: `${DOMAIN}/api/download/windows-msi?v=${encodeURIComponent(version)}`,
+      directUrl: msiUrl
+    } : null,
     macArm64: macArm64Url ? {
       name: `guangzhi-schedule-${tag}-mac-arm64.dmg`,
       size: 0,
@@ -162,6 +169,7 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
       const assets = Array.isArray(rel?.assets) ? rel.assets : [];
       const apkAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk")) || null;
       const exeAssets = assets.filter(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe"));
+      const msiAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".msi")) || null;
       const exeSetupAsset = exeAssets.find(a => /setup|installer/i.test(a.name)) || null;
       const exeAsset = exeAssets.find(a => /portable/i.test(a.name))
         || exeAssets.find(a => !/setup|installer/i.test(a.name))
@@ -192,6 +200,7 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
         android: wrapAsset(apkAsset, "android"),
         windows: wrapAsset(exeAsset, "windows"),
         windowsSetup: wrapAsset(exeSetupAsset, "windows-setup"),
+        windowsMsi: wrapAsset(msiAsset, "windows-msi"),
         macArm64: wrapAsset(macArm64Asset, "mac-arm64"),
         macX64: wrapAsset(macX64Asset, "mac-x64"),
         linuxDeb: wrapAsset(linuxDebAsset, "linux-deb"),
@@ -226,6 +235,7 @@ export const DOWNLOAD_PLATFORMS = {
   "android": { field: "android", mime: "application/vnd.android.package-archive", ext: "android.apk", friendly: (v) => `广职课表-${v}.apk` },
   "windows": { field: "windows", mime: "application/octet-stream", ext: "win-x64-portable.exe", friendly: (v) => `广职课表-${v}-Portable.exe` },
   "windows-setup": { field: "windowsSetup", fallback: "windows", mime: "application/octet-stream", ext: "win-x64-setup.exe", friendly: (v) => `广职课表-${v}-Setup.exe` },
+  "windows-msi": { field: "windowsMsi", fallback: "windowsSetup", mime: "application/x-msi", ext: "win-x64.msi", friendly: (v) => `广职课表-${v}-Setup.msi` },
   "mac-arm64": { field: "macArm64", mime: "application/x-apple-diskimage", ext: "mac-arm64.dmg", friendly: (v) => `广职课表-${v}-mac-arm64.dmg` },
   "mac-x64": { field: "macX64", mime: "application/x-apple-diskimage", ext: "mac-x64.dmg", friendly: (v) => `广职课表-${v}-mac-x64.dmg` },
   "linux-deb": { field: "linuxDeb", mime: "application/vnd.debian.binary-package", ext: "linux-x64.deb", friendly: (v) => `guangzhi-schedule-${v}-linux-x64.deb` },

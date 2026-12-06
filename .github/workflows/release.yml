@@ -97,17 +97,18 @@ jobs:
             $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -Encoding UTF8
           }
 
-      - name: Build Windows Setup & Portable EXE
+      - name: Build Windows Setup EXE, MSI & Portable EXE
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build
 
-      - name: Upload Windows EXE artifacts
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
           path: |
             dist/广职课表-Setup.exe
+            dist/广职课表-Setup.msi
             dist/广职课表-Electron.exe
           if-no-files-found: error
 
@@ -316,6 +317,7 @@ jobs:
         run: |
           ls -lh
           mv "广职课表-Setup.exe" "guangzhi-schedule-${TAG}-win-x64-setup.exe"
+          mv "广职课表-Setup.msi" "guangzhi-schedule-${TAG}-win-x64.msi"
           mv "广职课表-Electron.exe" "guangzhi-schedule-${TAG}-win-x64-portable.exe"
           mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
           mv "guangzhi-schedule-linux-x64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
@@ -325,6 +327,7 @@ jobs:
           ls -lh
           sha256sum \
             "guangzhi-schedule-${TAG}-win-x64-setup.exe" \
+            "guangzhi-schedule-${TAG}-win-x64.msi" \
             "guangzhi-schedule-${TAG}-win-x64-portable.exe" \
             "guangzhi-schedule-${TAG}-mac-arm64.dmg" \
             "guangzhi-schedule-${TAG}-mac-x64.dmg" \
@@ -353,6 +356,7 @@ jobs:
           make_latest: true
           files: |
             release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64-setup.exe
+            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64.msi
             release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64-portable.exe
             release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-mac-arm64.dmg
             release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-mac-x64.dmg
@@ -388,6 +392,7 @@ jobs:
           TAG: ${{ needs.test.outputs.tag }}
         run: |
           mv "广职课表-Setup.exe" "guangzhi-schedule-${TAG}-win-x64-setup.exe"
+          mv "广职课表-Setup.msi" "guangzhi-schedule-${TAG}-win-x64.msi"
           mv "广职课表-Electron.exe" "guangzhi-schedule-${TAG}-win-x64-portable.exe"
           mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
           mv "guangzhi-schedule-linux-x64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
@@ -396,6 +401,7 @@ jobs:
           mv "guangzhi-schedule-mac-x64.dmg" "guangzhi-schedule-${TAG}-mac-x64.dmg"
           sha256sum \
             "guangzhi-schedule-${TAG}-win-x64-setup.exe" \
+            "guangzhi-schedule-${TAG}-win-x64.msi" \
             "guangzhi-schedule-${TAG}-win-x64-portable.exe" \
             "guangzhi-schedule-${TAG}-mac-arm64.dmg" \
             "guangzhi-schedule-${TAG}-mac-x64.dmg" \
@@ -414,7 +420,7 @@ jobs:
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           CNB_REPO: comfyui27/gz-class
-          CNB_UPLOAD_CONCURRENCY: '8'
+          CNB_UPLOAD_CONCURRENCY: '9'
           TAG: ${{ needs.test.outputs.tag }}
           RELEASE_NAME: 广职课表 ${{ needs.test.outputs.tag }}
           PRERELEASE: ${{ inputs.prerelease == true }}

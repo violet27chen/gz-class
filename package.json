@@ -13,9 +13,10 @@
     "start": "node ui/build.cjs && electron .",
     "test": "node --test ui/clock.test.mjs electron/schoolClient.test.cjs",
     "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
-    "build": "node ui/build.cjs && electron-builder --win nsis portable --publish never",
+    "build": "node ui/build.cjs && electron-builder --win nsis msi portable --publish never",
     "build:portable": "node ui/build.cjs && electron-builder --win portable --publish never",
     "build:setup": "node ui/build.cjs && electron-builder --win nsis --publish never",
+    "build:msi": "node ui/build.cjs && electron-builder --win msi --publish never",
     "build:linux": "node ui/build.cjs && electron-builder --linux deb rpm --x64 --publish never",
     "build:mac": "node ui/build.cjs && electron-builder --mac dmg --arm64 --x64 --publish never"
   },
@@ -56,6 +57,10 @@
           "arch": ["x64"]
         },
         {
+          "target": "msi",
+          "arch": ["x64"]
+        },
+        {
           "target": "portable",
           "arch": ["x64"]
         }
@@ -70,6 +75,15 @@
       "createStartMenuShortcut": true,
       "shortcutName": "广职课表",
       "artifactName": "广职课表-Setup.exe"
+    },
+    "msi": {
+      "oneClick": false,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "广职课表",
+      "warningsAsErrors": false,
+      "artifactName": "广职课表-Setup.msi"
     },
     "portable": {
       "artifactName": "广职课表-Electron.exe"
