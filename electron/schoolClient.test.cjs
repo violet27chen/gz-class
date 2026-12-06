@@ -483,6 +483,95 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
   await assert.rejects(() => fetchShared(pub.url, workerTransport), /不存在或已停止共享/);
 });
 
+test("Cloudflare KV 云端头像同步：永久存储、ETag 304、令牌防篡改、去重省写与删除", async () => {
+  const workerMod = await import("../server/worker.js");
+  const worker = workerMod.default;
+
+  const kvStore = new Map();
+  let kvPutCalls = 0;
+  const env = {
+    SCHEDULES: {
+      async getWithMetadata(k) {
+        const entry = kvStore.get(k);
+        return entry ? { value: entry.value, metadata: entry.metadata } : { value: null, metadata: null };
+      },
+      async put(k, value, opts = {}) {
+        kvPutCalls++;
+        kvStore.set(k, { value, metadata: opts.metadata || null, ttl: opts.expirationTtl || 0 });
+      },
+      async delete(k) {
+        kvStore.delete(k);
+      }
+    }
+  };
+
+  const avatarId = crypto.createHash("sha256").update("gz-avatar-id-v1:20240001").digest("hex").slice(0, 32);
+  const ownerTok = crypto.createHash("sha256").update("gz-avatar-tok-v1:20240001:陈海富").digest("hex");
+  const fakeTok = crypto.createHash("sha256").update("gz-avatar-tok-v1:20240001:冒充者").digest("hex");
+  const samplePng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const apiUrl = `https://class.violet27chen.com/api/avatar/${avatarId}`;
+
+  // 1. 初始不存在返回 404；非法 ID / 非图片格式被拒绝
+  assert.equal((await worker.fetch(new Request(apiUrl), env)).status, 404);
+  assert.equal((await worker.fetch(new Request("https://class.violet27chen.com/api/avatar/20240001"), env)).status, 400);
+  const badImg = await worker.fetch(new Request(apiUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Avatar-Token": ownerTok },
+    body: JSON.stringify({ avatar: "data:text/html;base64,PHNjcmlwdD48L3NjcmlwdD4=" })
+  }), env);
+  assert.equal(badImg.status, 400);
+
+  // 2. 合法上传：永久保留（不设 expirationTtl）
+  const put1 = await worker.fetch(new Request(apiUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Avatar-Token": ownerTok },
+    body: JSON.stringify({ avatar: samplePng })
+  }), env);
+  assert.equal(put1.status, 200);
+  assert.equal(kvPutCalls, 1);
+  assert.equal(kvStore.get(`_avatar:${avatarId}`).ttl, 0, "云端头像必须永久保存，不设 TTL");
+
+  // 3. 相同头像重复上传跳过 KV 写入
+  const putDup = await worker.fetch(new Request(apiUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Avatar-Token": ownerTok },
+    body: JSON.stringify({ avatar: samplePng })
+  }), env);
+  assert.equal(putDup.status, 200);
+  assert.equal((await putDup.json()).unchanged, true);
+  assert.equal(kvPutCalls, 1);
+
+  // 4. 新设备登录后拉取与 ETag 304 省流
+  const get1 = await worker.fetch(new Request(apiUrl), env);
+  assert.equal(get1.status, 200);
+  const etag = get1.headers.get("ETag");
+  assert.ok(etag);
+  assert.equal((await get1.json()).avatar, samplePng);
+  const get304 = await worker.fetch(new Request(apiUrl, { headers: { "If-None-Match": etag } }), env);
+  assert.equal(get304.status, 304);
+
+  // 5. 错误令牌禁止覆盖或删除
+  const hijackedPut = await worker.fetch(new Request(apiUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Avatar-Token": fakeTok },
+    body: JSON.stringify({ avatar: samplePng })
+  }), env);
+  assert.equal(hijackedPut.status, 403);
+  const hijackedDel = await worker.fetch(new Request(apiUrl, {
+    method: "DELETE",
+    headers: { "X-Avatar-Token": fakeTok }
+  }), env);
+  assert.equal(hijackedDel.status, 403);
+
+  // 6. 正确令牌清除后返回 404
+  const delOk = await worker.fetch(new Request(apiUrl, {
+    method: "DELETE",
+    headers: { "X-Avatar-Token": ownerTok }
+  }), env);
+  assert.equal(delOk.status, 200);
+  assert.equal((await worker.fetch(new Request(apiUrl), env)).status, 404);
+});
+
 test("课前 30 分钟提醒引擎：仅在 (0, 30] 分钟窗口内触发一次并支持跨天与周末下一节摘要", () => {
   const snapshot = {
     Term: "2026–2027 学年 · 第一学期",

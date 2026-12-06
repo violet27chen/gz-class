@@ -18,6 +18,54 @@ const CUSTOM_LESSONS_KEY="gz_custom_lessons_v1";
 const COURSE_NOTES_KEY="gz_course_notes_v1";
 const ROOM_FLOORS_KEY="gz_room_floors_v1";
 const USER_AVATAR_KEY="gz_user_avatar_v1";
+const USER_AVATAR_ETAG_KEY="gz_user_avatar_etag_v1";
+const AVATAR_API_BASE="https://class.violet27chen.com/api/avatar";
+
+// 纯 JS 同步 SHA-256（兼容 Electron file:// 与 Android WebView，不依赖 crypto.subtle）
+function sha256HexSync(input) {
+  const bytes=new TextEncoder().encode(String(input||""));
+  const K=[
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  const bitLen=bytes.length*8;
+  const totalLen=Math.ceil((bytes.length+9)/64)*64;
+  const buf=new Uint8Array(totalLen);
+  buf.set(bytes);
+  buf[bytes.length]=0x80;
+  const view=new DataView(buf.buffer);
+  view.setUint32(totalLen-8,Math.floor(bitLen/0x100000000),false);
+  view.setUint32(totalLen-4,bitLen>>>0,false);
+  let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+  const w=new Uint32Array(64);
+  for(let off=0;off<totalLen;off+=64) {
+    for(let i=0;i<16;i++) w[i]=view.getUint32(off+i*4,false);
+    for(let i=16;i<64;i++) {
+      const s0=((w[i-15]>>>7)|(w[i-15]<<25))^((w[i-15]>>>18)|(w[i-15]<<14))^(w[i-15]>>>3);
+      const s1=((w[i-2]>>>17)|(w[i-2]<<15))^((w[i-2]>>>19)|(w[i-2]<<13))^(w[i-2]>>>10);
+      w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;
+    }
+    let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
+    for(let i=0;i<64;i++) {
+      const S1=((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7));
+      const ch=(e&f)^((~e)&g);
+      const t1=(h+S1+ch+K[i]+w[i])>>>0;
+      const S0=((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10));
+      const maj=(a&b)^(a&c)^(b&c);
+      const t2=(S0+maj)>>>0;
+      h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;
+    }
+    h0=(h0+a)>>>0;h1=(h1+b)>>>0;h2=(h2+c)>>>0;h3=(h3+d)>>>0;
+    h4=(h4+e)>>>0;h5=(h5+f)>>>0;h6=(h6+g)>>>0;h7=(h7+h)>>>0;
+  }
+  return [h0,h1,h2,h3,h4,h5,h6,h7].map(v=>v.toString(16).padStart(8,"0")).join("");
+}
 
 function cropAvatarFile(file) {
   return new Promise((resolve,reject)=>{
@@ -32,17 +80,22 @@ function cropAvatarFile(file) {
       img.onerror=()=>reject(new Error("无法解析该图片文件。"));
       img.onload=()=>{
         try {
-          const size=256;
-          const canvas=document.createElement("canvas");
-          canvas.width=size;
-          canvas.height=size;
-          const ctx=canvas.getContext("2d");
-          const side=Math.min(img.width,img.height);
-          const sx=(img.width-side)/2;
-          const sy=(img.height-side)/2;
-          ctx.drawImage(img,sx,sy,side,side,0,0,size,size);
-          let dataUrl=canvas.toDataURL("image/webp",0.86);
-          if(!dataUrl.startsWith("data:image/webp")) dataUrl=canvas.toDataURL("image/jpeg",0.86);
+          const encode=(size,q)=>{
+            const canvas=document.createElement("canvas");
+            canvas.width=size;
+            canvas.height=size;
+            const ctx=canvas.getContext("2d");
+            const side=Math.min(img.width,img.height);
+            const sx=(img.width-side)/2;
+            const sy=(img.height-side)/2;
+            ctx.drawImage(img,sx,sy,side,side,0,0,size,size);
+            let out=canvas.toDataURL("image/webp",q);
+            if(!out.startsWith("data:image/webp")) out=canvas.toDataURL("image/jpeg",q);
+            return out;
+          };
+          let dataUrl=encode(256,0.85);
+          if(dataUrl.length>52000) dataUrl=encode(224,0.75);
+          if(dataUrl.length>52000) dataUrl=encode(180,0.68);
           resolve(dataUrl);
         } catch {
           reject(new Error("处理头像图片失败。"));
@@ -286,13 +339,13 @@ function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout,onRequ
   return <Dialog title={model.hasCredentials?"账号与教务连接":"登录教务系统"} close={handleClose} className="login-dialog">
     <form onSubmit={submit}>
       <div className="profile-card">
-        <button type="button" className="profile-avatar editable" title="点击更换个人头像（仅本软件内生效）" onClick={onPickAvatar}>
+        <button type="button" className="profile-avatar editable" title="点击更换个人头像（登录后自动云端同步，不修改教务系统）" onClick={onPickAvatar}>
           {avatarUrl ? <img src={avatarUrl} alt="个人头像"/> : (initial||<Icon name="user" size={18}/>)}
           <span className="avatar-edit-mask"><Icon name="camera" size={13}/></span>
         </button>
         <div className="profile-meta">
-          <strong>{(student&&student.Name&&!student.IsShared)?student.Name:"自定义本地头像"}</strong>
-          <span>{(student&&student.Name&&!student.IsShared)?[student.Id||model.account,student.ClassName||student.Major].filter(Boolean).join(" · "):"头像仅保存在本软件本地"}</span>
+          <strong>{(student&&student.Name&&!student.IsShared)?student.Name:"自定义头像"}</strong>
+          <span>{(student&&student.Name&&!student.IsShared)?[student.Id||model.account,student.ClassName||student.Major,"头像云端同步"].filter(Boolean).join(" · "):"登录教务账号后自动云端保留（不修改教务系统）"}</span>
         </div>
         <div className="profile-avatar-acts">
           <button type="button" className="diag-btn" onClick={onPickAvatar}>更换头像</button>
@@ -596,18 +649,98 @@ function formatBytes(n) {
   return Math.max(1,Math.round(num/1024))+" KB";
 }
 
+function renderInlineMd(text, onOpenUrl) {
+  const src=String(text||"");
+  const tokenRe=/`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)]+)/g;
+  const out=[];
+  let last=0, idx=0, m;
+  while((m=tokenRe.exec(src))!==null) {
+    if(m.index>last) out.push(src.slice(last,m.index));
+    const key="t"+(idx++);
+    if(m[1]!==undefined) {
+      out.push(<code key={key} className="un-code">{m[1]}</code>);
+    } else if(m[2]!==undefined) {
+      out.push(<strong key={key}>{m[2]}</strong>);
+    } else if(m[3]!==undefined && m[4]!==undefined) {
+      const url=m[4];
+      out.push(onOpenUrl
+        ? <button key={key} type="button" className="un-link" onClick={()=>onOpenUrl(url)}>{m[3]}</button>
+        : <span key={key} className="un-link">{m[3]}</span>);
+    } else if(m[5]!==undefined) {
+      const url=m[5];
+      const cmp=url.match(/\/compare\/([^/?#]+)/);
+      const label=cmp ? cmp[1] : url.replace(/^https?:\/\//,"");
+      out.push(onOpenUrl
+        ? <button key={key} type="button" className="un-link" onClick={()=>onOpenUrl(url)}>{label}</button>
+        : <span key={key} className="un-link">{label}</span>);
+    }
+    last=tokenRe.lastIndex;
+  }
+  if(last<src.length) out.push(src.slice(last));
+  return out;
+}
+
+function UpdateNotesView({text,onOpenUrl}) {
+  const raw=String(text||"").trim() || "性能优化与问题修复。";
+  const lines=raw.split(/\r?\n/);
+  const blocks=[];
+  let listItems=[];
+  let paraLines=[];
+  const flushPara=()=>{
+    if(!paraLines.length) return;
+    blocks.push(<p key={"p"+blocks.length} className="un-p">{renderInlineMd(paraLines.join(" "),onOpenUrl)}</p>);
+    paraLines=[];
+  };
+  const flushList=()=>{
+    if(!listItems.length) return;
+    blocks.push(<ul key={"ul"+blocks.length} className="un-list">{listItems}</ul>);
+    listItems=[];
+  };
+  for(let i=0;i<lines.length;i++) {
+    const line=lines[i];
+    const trimmed=line.trim();
+    if(!trimmed) { flushPara(); flushList(); continue; }
+    if(/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      flushPara(); flushList();
+      blocks.push(<hr key={"hr"+blocks.length} className="un-hr"/>);
+      continue;
+    }
+    const hMatch=trimmed.match(/^#{1,4}\s+(.+)$/);
+    if(hMatch) {
+      flushPara(); flushList();
+      blocks.push(<h4 key={"h"+blocks.length} className="un-h">{renderInlineMd(hMatch[1],onOpenUrl)}</h4>);
+      continue;
+    }
+    const liMatch=line.match(/^(\s*)[-*•]\s+(.+)$/);
+    if(liMatch) {
+      flushPara();
+      const nested=liMatch[1].length>=2;
+      listItems.push(<li key={"li"+i} className={nested?"un-li sub":"un-li"}>{renderInlineMd(liMatch[2],onOpenUrl)}</li>);
+      continue;
+    }
+    flushList();
+    paraLines.push(trimmed);
+  }
+  flushPara();
+  flushList();
+  return <div className="update-notes">{blocks}</div>;
+}
+
 function UpdateDialog({update,pending,platform="desktop",api,close,onRetry}) {
   const u=update||{};
   const checking=Boolean(u.checking || pending);
   const sizeLabel=formatBytes(u.assetSize);
   const resStatus=u.lastResult?.status || "";
   const curVer=u.currentVersion || "0.0.2";
-  const isAndroid=(u.platform || platform)==="android";
+  const plat=u.platform || platform;
+  const isAndroid=plat==="android";
+  const isWindows=plat==="windows" || plat==="desktop";
   const installState=u.installState || "idle";
   const isBusy=installState==="downloading" || installState==="restarting";
   const pct=Number.isFinite(u.installProgress) ? u.installProgress : -1;
   const needUnknownPerm=isAndroid && (u.canInstallUnknownApps===false || installState==="need_permission");
   const canAutoInstall=Boolean(u.downloadUrl && typeof api?.installUpdate==="function");
+  const openAllowedUrl=typeof api?.openUpdateUrl==="function" ? (url)=>api.openUpdateUrl(url) : null;
 
   if(checking) {
     return <Dialog title="检查更新" close={close} className="update-dialog">
@@ -625,10 +758,12 @@ function UpdateDialog({update,pending,platform="desktop",api,close,onRetry}) {
     const primaryLabel=installState==="downloading"
       ? (pct>=0 ? `正在下载 ${pct}%` : "正在下载…")
       : installState==="restarting"
-        ? "正在重启并替换…"
+        ? (u.installMode==="nsis" ? "正在启动安装向导…" : "正在重启并替换…")
         : isAndroid
           ? (needUnknownPerm ? "去允许安装未知软件" : "下载并打开安装程序")
-          : "自动重启并更新";
+          : !isWindows
+            ? "下载新版本安装包"
+            : (u.installMode==="nsis" ? "下载并运行安装程序" : "自动重启并更新");
 
     return <Dialog title={`发现新版本 v${u.latestVersion||""}`} close={()=>{if(!isBusy)close();}} className="update-dialog">
       <div className="update-box">
@@ -638,7 +773,7 @@ function UpdateDialog({update,pending,platform="desktop",api,close,onRetry}) {
           <span className="uv-new">最新 v{u.latestVersion||"—"}</span>
           {sizeLabel && <span className="uv-size">{sizeLabel}</span>}
         </div>
-        <div className="update-notes">{u.notes?.trim() || "性能优化与问题修复。"}</div>
+        <UpdateNotesView text={u.notes} onOpenUrl={openAllowedUrl}/>
 
         {isAndroid && (
           <div className={"update-perm-tip"+(needUnknownPerm?" warn":"")}>
@@ -709,12 +844,16 @@ function UpdateDialog({update,pending,platform="desktop",api,close,onRetry}) {
   }
 
   return <Dialog title="检查更新" close={close} className="update-dialog">
-    <div className="update-state-card">
-      <div className="update-state-icon ok"><Icon name="check" size={22}/></div>
-      <strong className="update-state-title">当前已是最新版本</strong>
-      <span className="update-ver-pill">v{curVer}</span>
+    <div className="update-box">
+      <div className="update-state-card">
+        <div className="update-state-icon ok"><Icon name="check" size={22}/></div>
+        <strong className="update-state-title">当前已是最新版本</strong>
+        <span className="update-ver-pill">v{curVer}</span>
+      </div>
+      {u.notes?.trim() && <UpdateNotesView text={u.notes} onOpenUrl={openAllowedUrl}/>}
     </div>
     <footer>
+      {u.htmlUrl && <button type="button" className="btn-ghost" onClick={()=>api.openUpdateUrl?.(u.htmlUrl)}>发布说明</button>}
       <button type="button" className="btn-primary" onClick={close}>好</button>
     </footer>
   </Dialog>;
@@ -1024,6 +1163,7 @@ function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor,onOpen
 
 function EventBlock({lesson,tone,colorIdx,isSelected,onOpen,style,tall,noteText,floorBadge}) {
   const palette=(tone==="live") ? "" : " p-"+colorIdx;
+  const subText=[lesson.Teacher,lesson.Weeks].filter(Boolean).join(" · ");
   return <button
     type="button"
     className={"event-block "+tone+palette+(tall?" tall":"")+(isSelected?" selected":"")+(lesson.IsExam?" is-exam":"")}
@@ -1037,6 +1177,7 @@ function EventBlock({lesson,tone,colorIdx,isSelected,onOpen,style,tall,noteText,
       {lesson.IsExam && <span className="exam-pill">考</span>}
       {noteText && <span className="note-dot" title={"备注："+noteText}>注</span>}
     </div>
+    {subText && <div className="ev-sub">{subText}</div>}
     <div className="ev-room">
       <span>{lesson.Room||"地点待定"}</span>
       {tone==="next" ? <em className="ev-next-tag">下节</em> : (floorBadge && <em className="floor-tag">{floorBadge}</em>)}
@@ -1512,7 +1653,10 @@ function App() {
   };
 
   const {columns,extra,rows,breaks,gridTemplateRows}=useMemo(()=>timetable(filtered,calendar.Bells),[filtered,calendar.Bells]);
-  const desktopGridRows=useMemo(()=>gridTemplateRows.replace(/^46px/,"56px"),[gridTemplateRows]);
+  const desktopGridRows=useMemo(
+    ()=>gridTemplateRows.replace(/^46px/,"56px").replace(/\b50px\b/g,"minmax(52px, 1fr)"),
+    [gridTemplateRows]
+  );
   const activeBreak=useMemo(()=>breaks.find(b=>b.start && b.end && now.time>=b.start && now.time<b.end)||null,[breaks,now.time]);
   const viewArg=view==="all"?-1:(view==="current"?0:Number(view));
   const activeViewWeek=view==="current"?week:(view==="all"?null:Number(view));
@@ -1525,6 +1669,87 @@ function App() {
     return p.length>=2 ? `${p[0]} 年 ${Number(p[1])} 月` : "";
   },[dates,now.date]);
 
+  const avatarIdentity=useMemo(()=>{
+    if(isSharedMode) return null;
+    const rawAcc=String(model.account || snap?.Student?.Id || "").trim();
+    if(!rawAcc) return null;
+    if(model.login && !model.hasCredentials && !snap) return null;
+    const rawName=String((snap?.Student && !snap.Student.IsShared ? snap.Student.Name : "") || "").trim();
+    const id=sha256HexSync("gz-avatar-id-v1:"+rawAcc).slice(0,32);
+    const token=rawName ? sha256HexSync("gz-avatar-tok-v1:"+rawAcc+":"+rawName) : "";
+    return {
+      id,
+      token,
+      canWrite:Boolean(token),
+      storageKey:`${USER_AVATAR_KEY}:${id}`,
+      etagKey:`${USER_AVATAR_ETAG_KEY}:${id}`
+    };
+  },[isSharedMode,model.account,model.login,model.hasCredentials,snap?.Student?.Id,snap?.Student?.Name,snap?.Student?.IsShared]);
+
+  // 登录教务账号后自动同步云端头像（不触碰教务系统，仅走 Cloudflare Worker）
+  useEffect(()=>{
+    if(!avatarIdentity) {
+      if(isSharedMode) {
+        try { setAvatarUrl(localStorage.getItem(USER_AVATAR_KEY)||""); } catch { setAvatarUrl(""); }
+      } else if(model.login && !model.hasCredentials && !snap) {
+        setAvatarUrl("");
+      }
+      return;
+    }
+    let cancelled=false;
+    let localVal="", localEtag="";
+    try {
+      localVal=localStorage.getItem(avatarIdentity.storageKey)||"";
+      localEtag=localStorage.getItem(avatarIdentity.etagKey)||"";
+      if(!localVal) {
+        const legacy=localStorage.getItem(USER_AVATAR_KEY)||"";
+        if(legacy && legacy.startsWith("data:image/")) {
+          localVal=legacy;
+          localStorage.setItem(avatarIdentity.storageKey,legacy);
+          localStorage.removeItem(USER_AVATAR_KEY);
+        }
+      }
+    } catch {}
+    setAvatarUrl(localVal);
+
+    (async()=>{
+      try {
+        const headers={Accept:"application/json"};
+        if(localVal && localEtag) headers["If-None-Match"]=localEtag;
+        const res=await fetch(`${AVATAR_API_BASE}/${avatarIdentity.id}`,{method:"GET",headers});
+        if(cancelled) return;
+        if(res.status===304) return;
+        if(res.ok) {
+          const data=await res.json();
+          const remoteAvatar=String(data?.avatar||"");
+          if(remoteAvatar.startsWith("data:image/")) {
+            const newEtag=res.headers.get("ETag")||"";
+            setAvatarUrl(remoteAvatar);
+            try {
+              localStorage.setItem(avatarIdentity.storageKey,remoteAvatar);
+              if(newEtag) localStorage.setItem(avatarIdentity.etagKey,newEtag);
+            } catch {}
+          }
+          return;
+        }
+        // 云端尚未保存且本机已有离线/旧版头像 -> 自动补传备份到云端
+        if(res.status===404 && localVal && avatarIdentity.canWrite) {
+          const putRes=await fetch(`${AVATAR_API_BASE}/${avatarIdentity.id}`,{
+            method:"PUT",
+            headers:{"Content-Type":"application/json","X-Avatar-Token":avatarIdentity.token},
+            body:JSON.stringify({avatar:localVal})
+          });
+          if(!cancelled && putRes.ok) {
+            const newEtag=putRes.headers.get("ETag")||"";
+            try { if(newEtag) localStorage.setItem(avatarIdentity.etagKey,newEtag); } catch {}
+          }
+        }
+      } catch {}
+    })();
+
+    return ()=>{ cancelled=true; };
+  },[avatarIdentity?.id,avatarIdentity?.canWrite,isSharedMode,model.login,model.hasCredentials,Boolean(snap)]);
+
   const notifyUi=(kind,message)=>setUiToast({id:Date.now()+Math.random(),kind,message});
   const triggerPickAvatar=()=>avatarInputRef.current?.click();
   const handleAvatarFile=async e=>{
@@ -1534,16 +1759,53 @@ function App() {
     try {
       const dataUrl=await cropAvatarFile(file);
       setAvatarUrl(dataUrl);
-      try { localStorage.setItem(USER_AVATAR_KEY,dataUrl); } catch {}
-      notifyUi("ok","个人头像已更新（仅在本软件本地生效）。");
+      const key=avatarIdentity ? avatarIdentity.storageKey : USER_AVATAR_KEY;
+      try { localStorage.setItem(key,dataUrl); } catch {}
+      if(avatarIdentity && avatarIdentity.canWrite) {
+        try {
+          const res=await fetch(`${AVATAR_API_BASE}/${avatarIdentity.id}`,{
+            method:"PUT",
+            headers:{"Content-Type":"application/json","X-Avatar-Token":avatarIdentity.token},
+            body:JSON.stringify({avatar:dataUrl})
+          });
+          if(res.ok) {
+            const etag=res.headers.get("ETag")||"";
+            try { if(etag) localStorage.setItem(avatarIdentity.etagKey,etag); } catch {}
+            notifyUi("ok","头像已更新并永久同步至云端（换设备登录教务账号自动恢复）。");
+          } else {
+            notifyUi("warn","头像已保存到本地（云端同步暂不可用，下次上线自动同步）。");
+          }
+        } catch {
+          notifyUi("warn","头像已保存到本地（当前离线，联网后将自动同步至云端）。");
+        }
+      } else {
+        notifyUi("ok","个人头像已更新（登录自己教务账号后自动同步云端）。");
+      }
     } catch(err) {
       notifyUi("error",err?.message||"更换头像失败。");
     }
   };
-  const clearAvatar=()=>{
+  const clearAvatar=async()=>{
     setAvatarUrl("");
-    try { localStorage.removeItem(USER_AVATAR_KEY); } catch {}
-    notifyUi("info","已恢复默认文字头像。");
+    try {
+      if(avatarIdentity) {
+        localStorage.removeItem(avatarIdentity.storageKey);
+        localStorage.removeItem(avatarIdentity.etagKey);
+      } else {
+        localStorage.removeItem(USER_AVATAR_KEY);
+      }
+    } catch {}
+    if(avatarIdentity && avatarIdentity.canWrite) {
+      try {
+        await fetch(`${AVATAR_API_BASE}/${avatarIdentity.id}`,{
+          method:"DELETE",
+          headers:{"X-Avatar-Token":avatarIdentity.token}
+        });
+      } catch {}
+      notifyUi("info","已恢复默认文字头像并同步清除云端头像。");
+    } else {
+      notifyUi("info","已恢复默认文字头像。");
+    }
   };
   const onSyncClick=()=>{
     if(model.login && !isSharedMode) { setLoginOpen(true); return; }
@@ -1748,7 +2010,7 @@ function App() {
 
       <div className="sb-foot">
         <div className="sb-account-row">
-          <button type="button" className="sb-avatar editable" title="点击更换个人头像（仅本软件内生效）" onClick={triggerPickAvatar}>
+          <button type="button" className="sb-avatar editable" title={avatarIdentity?"点击更换个人头像（已开启云端同步）":"点击更换个人头像"} onClick={triggerPickAvatar}>
             {avatarUrl ? <img src={avatarUrl} alt="个人头像"/> : (userInitial || <Icon name={isSharedMode?"share":"user"} size={14}/>)}
             <span className="avatar-edit-mask"><Icon name="camera" size={11}/></span>
           </button>
@@ -1897,7 +2159,7 @@ function App() {
               <div className="pref-group">
                 <button type="button" className="pref-action" onClick={triggerPickAvatar}>
                   <span><Icon name="camera" size={16}/>更换个人头像</span>
-                  <em>仅本地生效<Icon name="right" size={14}/></em>
+                  <em>{avatarIdentity?"云端同步":"仅本地生效"}<Icon name="right" size={14}/></em>
                 </button>
                 {avatarUrl && <button type="button" className="pref-action" onClick={clearAvatar}>
                   <span><Icon name="user" size={16}/>恢复默认文字头像</span>
@@ -1984,7 +2246,7 @@ function App() {
               <div
                 className="matrix"
                 style={{
-                  gridTemplateColumns:"66px repeat(7, minmax(92px, 1fr))",
+                  gridTemplateColumns:"clamp(66px, 5vw, 84px) repeat(7, minmax(92px, 1fr))",
                   gridTemplateRows:desktopGridRows
                 }}
               >

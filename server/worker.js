@@ -11,6 +11,9 @@
 //   GET    /api/share/:code         同 GET /:code
 //   PUT    /api/share/:code         创建或更新共享课表（通过 X-Share-Token 校验所有者权限）
 //   DELETE /api/share/:code         停止共享并从 KV 彻底删除（通过 X-Share-Token 校验）
+//   GET    /api/avatar/:id          读取账号关联云端头像（支持 ETag / If-None-Match）
+//   PUT    /api/avatar/:id          上传或更新云端头像（通过 X-Avatar-Token 校验，永久保留）
+//   DELETE /api/avatar/:id          清除云端头像（通过 X-Avatar-Token 校验）
 //   GET    /api/update                   自动更新源（读取最新 GitHub Release，边缘缓存、0 KV 消耗）
 //   GET/HEAD /api/download/android       转发最新 Android APK 安装包
 //   GET/HEAD /api/download/windows       转发最新 Windows 便携版 EXE
@@ -25,6 +28,9 @@
 const DOMAIN = "https://class.violet27chen.com";
 const GITHUB_REPO = "violet27chen/gz-class";
 const CODE_RE = /^[a-zA-Z0-9_-]{4,32}$/;
+const AVATAR_ID_RE = /^[a-f0-9]{16,64}$/;
+const AVATAR_DATAURL_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+const AVATAR_MAX_BYTES = 64 * 1024;
 const MAX_BYTES = 200 * 1024;
 const TTL_SECONDS = 60 * 60 * 24 * 180; // 180 天无更新自动过期清理
 const FORBIDDEN_KEYS = new Set(["password", "pwd", "mm", "cookies", "cookie", "jsessionid", "xh", "xh_id"]);
@@ -32,7 +38,7 @@ const FORBIDDEN_KEYS = new Set(["password", "pwd", "mm", "cookies", "cookie", "j
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-Share-Token, If-None-Match",
+  "Access-Control-Allow-Headers": "Content-Type, X-Share-Token, X-Avatar-Token, If-None-Match",
   "Access-Control-Expose-Headers": "ETag"
 };
 
@@ -766,6 +772,135 @@ async function handleAmapProxy(url, env) {
   return new Response(upstreamRes.body, { status: upstreamRes.status, headers: outHeaders });
 }
 
+function avatarCacheRequest(id) {
+  return new Request(`${DOMAIN}/__edge_cache/avatar/${encodeURIComponent(id)}`, { method: "GET" });
+}
+
+async function handleAvatarGet(id, request, env) {
+  const cache = getEdgeCache();
+  const cacheKey = avatarCacheRequest(id);
+  const inm = request.headers.get("If-None-Match");
+
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const cachedEtag = hit.headers.get("ETag") || "";
+        if (cachedEtag && inm && inm === cachedEtag) {
+          return new Response(null, { status: 304, headers: { ETag: cachedEtag, "Cache-Control": "no-store", ...CORS_HEADERS } });
+        }
+        const headers = {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Cache": "HIT",
+          ...CORS_HEADERS
+        };
+        if (cachedEtag) headers["ETag"] = cachedEtag;
+        return new Response(hit.body, { status: 200, headers });
+      }
+    } catch {}
+  }
+
+  const kvKey = `_avatar:${id}`;
+  const { value, metadata } = await env.SCHEDULES.getWithMetadata(kvKey, "text");
+  if (!value) {
+    return json({ ok: false, error: "暂未设置云端头像" }, 404);
+  }
+  const etag = metadata && metadata.etag ? `"${metadata.etag}"` : "";
+
+  if (cache) {
+    try {
+      const cacheHeaders = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300" };
+      if (etag) cacheHeaders["ETag"] = etag;
+      await cache.put(cacheKey, new Response(value, { status: 200, headers: cacheHeaders }));
+    } catch {}
+  }
+
+  if (etag && inm && inm === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store", ...CORS_HEADERS } });
+  }
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Cache": "MISS",
+    ...CORS_HEADERS
+  };
+  if (etag) headers["ETag"] = etag;
+  return new Response(value, { status: 200, headers });
+}
+
+async function handleAvatarPut(id, request, env) {
+  const token = (request.headers.get("X-Avatar-Token") || "").trim();
+  if (token.length < 16) {
+    return json({ ok: false, error: "缺少头像同步校验令牌" }, 401);
+  }
+  const rawText = await request.text();
+  if (!rawText) return json({ ok: false, error: "请求体不能为空" }, 400);
+  if (new TextEncoder().encode(rawText).byteLength > AVATAR_MAX_BYTES) {
+    return json({ ok: false, error: "头像体积超出限制（最大 64 KB）" }, 413);
+  }
+  let parsed;
+  try { parsed = JSON.parse(rawText); } catch {
+    return json({ ok: false, error: "请求体必须为合法 JSON" }, 400);
+  }
+  const avatar = String(parsed?.avatar || "").trim();
+  if (!AVATAR_DATAURL_RE.test(avatar)) {
+    return json({ ok: false, error: "仅支持 JPEG / PNG / WebP 头像图片" }, 400);
+  }
+
+  const kvKey = `_avatar:${id}`;
+  const tokenHash = await sha256Hex(token);
+  const existing = await env.SCHEDULES.getWithMetadata(kvKey, "text");
+  if (existing && existing.value && existing.metadata && existing.metadata.tokenHash) {
+    if (existing.metadata.tokenHash !== tokenHash) {
+      return json({ ok: false, error: "头像校验令牌不匹配，无权覆盖" }, 403);
+    }
+  }
+
+  const etag = (await sha256Hex(avatar)).slice(0, 24);
+  if (existing && existing.value && existing.metadata && existing.metadata.etag === etag) {
+    return json({ ok: true, id, updatedAt: existing.metadata.updatedAt || new Date().toISOString(), unchanged: true }, 200, { ETag: `"${etag}"` });
+  }
+
+  const updatedAt = new Date().toISOString();
+  const bodyText = JSON.stringify({ ok: true, avatar, updatedAt });
+  // 永久保留：不设置 expirationTtl
+  await env.SCHEDULES.put(kvKey, bodyText, {
+    metadata: { tokenHash, etag, updatedAt }
+  });
+
+  const cache = getEdgeCache();
+  if (cache) {
+    try { await cache.delete(avatarCacheRequest(id)); } catch {}
+  }
+
+  return json({ ok: true, id, updatedAt, etag }, 200, { ETag: `"${etag}"` });
+}
+
+async function handleAvatarDelete(id, request, env) {
+  const token = (request.headers.get("X-Avatar-Token") || "").trim();
+  if (token.length < 16) {
+    return json({ ok: false, error: "缺少头像同步校验令牌" }, 401);
+  }
+  const kvKey = `_avatar:${id}`;
+  const existing = await env.SCHEDULES.getWithMetadata(kvKey, "text");
+  if (!existing || !existing.value) {
+    return json({ ok: true, deleted: true });
+  }
+  if (existing.metadata && existing.metadata.tokenHash) {
+    const tokenHash = await sha256Hex(token);
+    if (existing.metadata.tokenHash !== tokenHash) {
+      return json({ ok: false, error: "头像校验令牌不匹配，无权删除" }, 403);
+    }
+  }
+  await env.SCHEDULES.delete(kvKey);
+  const cache = getEdgeCache();
+  if (cache) {
+    try { await cache.delete(avatarCacheRequest(id)); } catch {}
+  }
+  return json({ ok: true, deleted: true });
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -834,6 +969,17 @@ export default {
 
       if (!env || !env.SCHEDULES) {
         return json({ ok: false, error: "服务端未绑定 Cloudflare KV 命名空间 SCHEDULES" }, 500);
+      }
+
+      // /api/avatar/:id -> GET / PUT / DELETE（账号关联永久云端头像）
+      const avatarMatch = pathname.match(/^\/api\/avatar\/([^/]+)\/?$/);
+      if (avatarMatch) {
+        const avatarId = avatarMatch[1];
+        if (!AVATAR_ID_RE.test(avatarId)) return json({ ok: false, error: "头像标识格式无效" }, 400);
+        if (method === "GET") return await handleAvatarGet(avatarId, request, env);
+        if (method === "PUT") return await handleAvatarPut(avatarId, request, env);
+        if (method === "DELETE") return await handleAvatarDelete(avatarId, request, env);
+        return json({ ok: false, error: "不支持的请求方法" }, 405);
       }
 
       // /api/share/:code -> GET / PUT / DELETE（始终返回 JSON）
