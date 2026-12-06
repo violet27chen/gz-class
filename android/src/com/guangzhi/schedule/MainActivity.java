@@ -544,7 +544,7 @@ public final class MainActivity extends Activity {
         String directUrl = androidAsset != null ? androidAsset.optString("directUrl", "") : "";
         long expectedSize = androidAsset != null ? androidAsset.optLong("size", 0L) : 0L;
         if (primaryUrl.isEmpty()) primaryUrl = directUrl;
-        if (primaryUrl.isEmpty() || (!primaryUrl.startsWith("https://class.violet27chen.com/") && !primaryUrl.startsWith("https://github.com/violet27chen/gz-class/"))) {
+        if (primaryUrl.isEmpty() || (!primaryUrl.startsWith("https://class.violet27chen.com/") && !primaryUrl.startsWith("https://cnb.cool/comfyui27/gz-class/") && !primaryUrl.startsWith("https://github.com/violet27chen/gz-class/"))) {
             updateInstallState = "error";
             updateInstallMessage = "未找到可用的 Android APK 更新包。";
             publish();
@@ -1848,7 +1848,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void openUpdateUrl(String url) {
             String u = url == null ? "" : url.trim();
-            if (!u.startsWith("https://class.violet27chen.com/") && !u.startsWith("https://github.com/violet27chen/gz-class/")) {
+            if (!u.startsWith("https://class.violet27chen.com/") && !u.startsWith("https://cnb.cool/comfyui27/gz-class/") && !u.startsWith("https://github.com/violet27chen/gz-class/")) {
                 return;
             }
             mainHandler.post(() -> {

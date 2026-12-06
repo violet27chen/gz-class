@@ -89,7 +89,9 @@ async function fetchLatestUpdate(transport = null) {
 
 function isAllowedUpdateAssetUrl(url) {
   const u = String(url || "").trim();
-  return u.startsWith("https://class.violet27chen.com/") || u.startsWith("https://github.com/violet27chen/gz-class/");
+  return u.startsWith("https://class.violet27chen.com/")
+    || u.startsWith("https://cnb.cool/comfyui27/gz-class/")
+    || u.startsWith("https://github.com/violet27chen/gz-class/");
 }
 
 function detectWindowsInstallMode(execPath = process.execPath, env = process.env) {

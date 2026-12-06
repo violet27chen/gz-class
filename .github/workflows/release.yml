@@ -33,6 +33,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -72,6 +74,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -114,6 +118,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -164,6 +170,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -209,6 +217,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -290,6 +300,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download built artifacts
         uses: actions/download-artifact@v4
@@ -348,6 +360,33 @@ jobs:
             release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-linux-x64.rpm
             release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-android.apk
             release-assets/SHA256SUMS.txt
+
+      - name: Sync Git branch/tag & Release assets to CNB (if CNB_TOKEN is set)
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: comfyui27/gz-class
+          TAG: ${{ needs.test.outputs.tag }}
+          RELEASE_NAME: 广职课表 ${{ needs.test.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease == true }}
+          BODY_FILE: release-notes.md
+          ASSETS_DIR: release-assets
+        run: |
+          if [[ -z "$CNB_TOKEN" ]]; then
+            echo "CNB_TOKEN secret not set; skipping CNB sync."
+            exit 0
+          fi
+          ASKPASS="$(mktemp)"
+          cat <<'EOF' > "$ASKPASS"
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "cnb" ;;
+            *) printf '%s\n' "$CNB_TOKEN" ;;
+          esac
+          EOF
+          chmod +x "$ASKPASS"
+          trap 'rm -f "$ASKPASS"' EXIT
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push "https://cnb.cool/${CNB_REPO}.git" "HEAD:refs/heads/main" "refs/tags/${TAG}" --force
+          node scripts/sync-cnb-release.cjs
 
       - name: Warm up Worker auto-update cache
         continue-on-error: true

@@ -27,6 +27,7 @@
 
 const DOMAIN = "https://class.violet27chen.com";
 const GITHUB_REPO = "violet27chen/gz-class";
+const CNB_REPO = "comfyui27/gz-class";
 const CODE_RE = /^[a-zA-Z0-9_-]{4,32}$/;
 const AVATAR_ID_RE = /^[a-f0-9]{16,64}$/;
 const AVATAR_DATAURL_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
@@ -639,6 +640,7 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
         name: a.name,
         size: Number(a.size || 0),
         url: `${DOMAIN}/api/download/${slug}?v=${encodeURIComponent(version)}`,
+        cnbUrl: tag && a.name ? `https://cnb.cool/${CNB_REPO}/-/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(a.name)}` : "",
         directUrl: String(a.browser_download_url || "")
       } : null;
       payload = {
@@ -693,6 +695,25 @@ const DOWNLOAD_PLATFORMS = {
   "linux-rpm": { field: "linuxRpm", mime: "application/x-rpm", ext: "linux-x64.rpm", friendly: (v) => `guangzhi-schedule-${v}-linux-x64.rpm` }
 };
 
+async function isCnbAssetReady(cnbUrl) {
+  if (!cnbUrl || !cnbUrl.startsWith(`https://cnb.cool/${CNB_REPO}/-/releases/download/`)) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    const res = await fetch(cnbUrl, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "guangzhi-schedule-worker/1.0" },
+      signal: ctrl.signal
+    });
+    return res.status === 200 || (res.status >= 301 && res.status <= 308);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleReleaseDownload(platform, method, env) {
   const spec = DOWNLOAD_PLATFORMS[platform];
   if (!spec) return json({ ok: false, error: "不支持的平台" }, 404);
@@ -701,7 +722,19 @@ async function handleReleaseDownload(platform, method, env) {
   if (!asset || !asset.directUrl) {
     return json({ ok: false, error: "暂未找到对应平台的安装包" }, 404);
   }
-  // 严格白名单：仅允许转发本仓库的 GitHub Releases 附件
+  // 优先走 CNB 腾讯云国内高速直链（302 跳转直连国内 COS 节点，跑满校园网带宽且不耗 Worker 出口流量）
+  if (asset.cnbUrl && await isCnbAssetReady(asset.cnbUrl)) {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: asset.cnbUrl,
+        "Cache-Control": "public, max-age=600",
+        "X-Download-Mirror": "cnb",
+        ...CORS_HEADERS
+      }
+    });
+  }
+  // 严格白名单：CNB 尚未同步时回退转发本仓库 GitHub Releases 附件
   const expectedPrefix = `https://github.com/${GITHUB_REPO}/releases/download/`;
   if (!asset.directUrl.startsWith(expectedPrefix)) {
     return json({ ok: false, error: "非法下载地址" }, 403);

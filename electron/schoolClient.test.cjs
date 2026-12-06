@@ -702,8 +702,17 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     }
   };
   const origFetch = globalThis.fetch;
-  globalThis.fetch = async (urlStr) => {
-    assert.match(String(urlStr), /api\.github\.com\/repos\/violet27chen\/gz-class\/releases\/latest/);
+  let cnbReady = true;
+  globalThis.fetch = async (urlStr, opts = {}) => {
+    const u = String(urlStr);
+    if (u.startsWith("https://cnb.cool/comfyui27/gz-class/-/releases/download/")) {
+      assert.equal(opts.method, "HEAD");
+      return new Response(null, { status: cnbReady ? 302 : 404 });
+    }
+    if (u.startsWith("https://github.com/violet27chen/gz-class/releases/download/")) {
+      return new Response("MZfake-exe", { status: 200, headers: { "Content-Length": "10" } });
+    }
+    assert.match(u, /api\.github\.com\/repos\/violet27chen\/gz-class\/releases\/latest/);
     return new Response(JSON.stringify({
       tag_name: "v0.0.2",
       name: "v0.0.2",
@@ -729,6 +738,7 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.equal(data.version, "0.0.2");
     assert.match(data.android.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/android/);
     assert.match(data.windows.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows\?v=/);
+    assert.match(data.windows.cnbUrl, /^https:\/\/cnb\.cool\/comfyui27\/gz-class\/-\/releases\/download\/v0\.0\.2\//);
     assert.match(data.windows.directUrl, /portable\.exe$/);
     assert.match(data.windowsSetup.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows-setup\?v=/);
     assert.match(data.windowsSetup.directUrl, /setup\.exe$/);
@@ -737,6 +747,18 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.match(data.linuxDeb.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/linux-deb\?v=/);
     assert.match(data.linuxRpm.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/linux-rpm\?v=/);
     assert.equal(kvTouches, 0, "/api/update 必须 0 次触碰 KV 存储");
+
+    // 验证 CNB 国内直链就绪时 302 跳转直连腾讯云加速，不可用时无缝回退 GitHub 转发
+    cnbReady = true;
+    const dlCnb = await worker.fetch(new Request("https://class.violet27chen.com/api/download/windows"), env);
+    assert.equal(dlCnb.status, 302);
+    assert.equal(dlCnb.headers.get("X-Download-Mirror"), "cnb");
+    assert.match(dlCnb.headers.get("Location") || "", /^https:\/\/cnb\.cool\/comfyui27\/gz-class\/-\/releases\/download\/v0\.0\.2\//);
+
+    cnbReady = false;
+    const dlGh = await worker.fetch(new Request("https://class.violet27chen.com/api/download/windows"), env);
+    assert.equal(dlGh.status, 200);
+    assert.equal(await dlGh.text(), "MZfake-exe");
 
     // 5. Windows 安装模式判定、便携版目标解析与自动替换脚本校验（绝不误覆盖开发态 electron.exe）
     assert.equal(detectWindowsInstallMode("C:\\repo\\node_modules\\electron\\dist\\electron.exe", {}), "dev");
