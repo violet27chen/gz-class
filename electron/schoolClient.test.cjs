@@ -867,6 +867,56 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
   assert.equal(jNav.actions[0]?.type, "navigate");
   assert.equal(jNav.actions[0]?.room, "2-3T");
 
+  // 2.5 验证共同空课查询（既支持已导入的 compareFriend，也支持直接在对话里贴共享短链读 KV）
+  const ctxWithFriend = {
+    ...sampleCtx,
+    compareFriend: {
+      name: "室友小王",
+      lessons: [
+        { Name: "大学英语", Day: "星期一", Period: "3-4节", Room: "1-202", Weeks: "1-16周" }
+      ]
+    }
+  };
+  const rCommon = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "我和室友今天什么时候有共同空课？" }], context: ctxWithFriend })
+  }), {});
+  const jCommon = await rCommon.json();
+  assert.equal(jCommon.ok, true);
+  assert.match(jCommon.reply, /室友小王/);
+  assert.match(jCommon.reply, /8-9节/);
+  assert.doesNotMatch(jCommon.reply, /1-2节/);
+  assert.doesNotMatch(jCommon.reply, /3-4节/);
+  assert.equal(jCommon.actions[0]?.type, "open_compare");
+
+  // 2.6 验证无需发链接，直接发“舍友/名字”即可按昵称自动识别对应好友找共同空课
+  const ctxMultiFriends = {
+    ...sampleCtx,
+    compareFriends: [
+      {
+        name: "舍友小王",
+        nickname: "舍友",
+        lessons: [{ Name: "大学英语", Day: "星期一", Period: "3-4节", Room: "1-202", Weeks: "1-16周" }]
+      },
+      {
+        name: "小红",
+        nickname: "小红",
+        lessons: [{ Name: "高数", Day: "星期一", Period: "8-9节", Room: "2-101", Weeks: "1-16周" }]
+      }
+    ]
+  };
+  const rByName = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "我和小红今天哪节有空" }], context: ctxMultiFriends })
+  }), {});
+  const jByName = await rByName.json();
+  assert.equal(jByName.ok, true);
+  assert.match(jByName.reply, /小红/);
+  assert.match(jByName.reply, /3-4节/);
+  assert.doesNotMatch(jByName.reply, /8-9节/);
+
   // 3. 配置 AI_API_KEY 后：验证 OpenAI 兼容多轮 Tool Calling（查课表 + 导航 + 加考试）
   const origFetch = globalThis.fetch;
   let llmRound = 0;

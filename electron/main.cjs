@@ -226,7 +226,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.0.4";
+  const cur = app.getVersion ? app.getVersion() : "0.0.5";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;

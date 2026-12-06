@@ -1,0 +1,1020 @@
+/* ==================== MULTI-LAYOUT & CARD STYLE ENGINE ==================== */
+/* 1. 侧边栏左右切换 */
+:root[data-sidebar-pos="right"] .app-shell:not(.is-mobile) {
+  flex-direction: row-reverse;
+}
+:root[data-sidebar-pos="right"] .sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--hairline);
+}
+:root[data-sidebar-pos="right"] .app-shell.sidebar-collapsed .sidebar {
+  border-left-color: transparent;
+}
+
+/* 2. 排版预设：立体卡片流 (card) */
+:root[data-layout="card"] .event-block {
+  margin: 4px 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.14);
+}
+:root[data-layout="card"] .event-block:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px -4px rgba(0, 0, 0, 0.18);
+}
+:root[data-layout="card"] .mw-tile {
+  border-radius: 9px;
+  margin: 2px;
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.12);
+}
+:root[data-layout="card"] .ar-card {
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.10);
+}
+:root[data-layout="card"] .mini-cal,
+:root[data-layout="card"] .sb-focus {
+  border-radius: 14px;
+}
+
+/* 3. 排版预设：极速紧凑 (compact) */
+:root[data-layout="compact"] .sidebar {
+  width: clamp(214px, 14.5vw, 252px);
+  padding: 10px 9px;
+  gap: 10px;
+}
+:root[data-layout="compact"] .toolbar {
+  height: 46px;
+}
+:root[data-layout="compact"] .day-head {
+  padding: 4px 6px;
+}
+:root[data-layout="compact"] .event-block {
+  margin: 1.5px 2px;
+  padding: 4px 6px 4px 7px;
+  border-radius: 5px;
+}
+:root[data-layout="compact"] .ev-title {
+  font-size: 11.8px;
+  line-height: 1.24;
+}
+:root[data-layout="compact"] .ev-room {
+  font-size: 10.5px;
+  padding-top: 2px;
+}
+:root[data-layout="compact"] .mw-tile {
+  padding: 2px 3px;
+}
+:root[data-layout="compact"] .mw-tile strong {
+  font-size: 10.5px;
+  line-height: 1.18;
+}
+:root[data-layout="compact"] .ar-card {
+  padding: 8px 11px;
+}
+
+/* 4. 排版预设：沉浸宽幕 (focus) */
+:root[data-layout="focus"] .event-block {
+  margin: 4px 5px;
+  padding: 9px 11px;
+  border-radius: 10px;
+}
+:root[data-layout="focus"] .ev-title {
+  font-size: 13.5px;
+  line-height: 1.38;
+}
+:root[data-layout="focus"] .ev-room {
+  font-size: 11.8px;
+}
+:root[data-layout="focus"] .grid-slot {
+  border-left-color: transparent;
+}
+:root[data-layout="focus"] .mw-tile strong {
+  font-size: 12px;
+}
+
+/* 5. 课程卡片样式：糖果满色 (filled) */
+:root[data-card-style="filled"] .event-block:not(.live),
+:root[data-card-style="filled"] .mw-tile:not(.live),
+:root[data-card-style="filled"] .ar-card:not(.live) {
+  background: var(--ev-bar, var(--accent));
+  border-color: transparent;
+  border-left-color: rgba(255, 255, 255, 0.32);
+  color: #FFFFFF;
+}
+:root[data-card-style="filled"] .event-block:not(.live):hover,
+:root[data-card-style="filled"] .mw-tile:not(.live):hover,
+:root[data-card-style="filled"] .ar-card:not(.live):hover {
+  filter: brightness(1.06);
+}
+:root[data-card-style="filled"] .event-block:not(.live) .ev-room,
+:root[data-card-style="filled"] .event-block:not(.live) .ev-sub,
+:root[data-card-style="filled"] .mw-tile:not(.live) .mw-room,
+:root[data-card-style="filled"] .mw-tile:not(.live) .mw-teacher,
+:root[data-card-style="filled"] .ar-card:not(.live) .ar-meta {
+  color: rgba(255, 255, 255, 0.90);
+  opacity: 1;
+}
+:root[data-card-style="filled"] .event-block:not(.live) .floor-tag,
+:root[data-card-style="filled"] .ar-card:not(.live) .floor-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+:root[data-card-style="filled"] .event-block.next,
+:root[data-card-style="filled"] .mw-tile.next,
+:root[data-card-style="filled"] .ar-card.next {
+  box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--accent);
+}
+
+/* 6. 课程卡片样式：极简线框 (outline) */
+:root[data-card-style="outline"] .event-block:not(.live),
+:root[data-card-style="outline"] .mw-tile:not(.live),
+:root[data-card-style="outline"] .ar-card:not(.live) {
+  background: var(--canvas);
+  border: 1.5px solid var(--ev-bar, var(--accent));
+  border-left-width: 1.5px;
+  color: var(--label);
+}
+:root[data-card-style="outline"] .event-block:not(.live):hover,
+:root[data-card-style="outline"] .ar-card:not(.live):hover {
+  background: var(--ev-bg, var(--accent-soft));
+}
+:root[data-card-style="outline"] .event-block:not(.live) .ev-title,
+:root[data-card-style="outline"] .mw-tile:not(.live) strong,
+:root[data-card-style="outline"] .ar-card:not(.live) .ar-head strong {
+  color: var(--ev-ink, var(--label));
+}
+
+/* 7. 课程卡片样式：通透毛玻璃 (glass) */
+:root[data-card-style="glass"] .event-block:not(.live),
+:root[data-card-style="glass"] .mw-tile:not(.live),
+:root[data-card-style="glass"] .ar-card:not(.live) {
+  background: color-mix(in srgb, var(--ev-bar, var(--accent)) 14%, var(--glass));
+  border: 1px solid color-mix(in srgb, var(--ev-bar, var(--accent)) 32%, transparent);
+  border-left: 3px solid var(--ev-bar, var(--accent));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+:root[data-theme="dark"][data-card-style="glass"] .event-block:not(.live),
+:root[data-theme="dark"][data-card-style="glass"] .mw-tile:not(.live),
+:root[data-theme="dark"][data-card-style="glass"] .ar-card:not(.live) {
+  background: color-mix(in srgb, var(--ev-bar, var(--accent)) 20%, rgba(18, 20, 30, 0.65));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 8. 信息显示开关：显示教师 / 隐藏节次时间 */
+:root[data-show-teacher="1"] .ev-sub {
+  display: block;
+}
+.mw-teacher {
+  display: none;
+  font-size: 9.5px;
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-show-teacher="1"] .mw-teacher {
+  display: block;
+}
+:root[data-show-time="0"] .period-cell small,
+:root[data-show-time="0"] .mw-period span {
+  display: none;
+}
+:root[data-show-time="0"] .period-cell {
+  align-items: center;
+  padding: 4px;
+}
+
+/* 9. 新增排版预设：便当盒浮岛 (bento) */
+:root[data-layout="bento"] .app-shell:not(.is-mobile) {
+  background: var(--grouped);
+  padding: 10px;
+  gap: 10px;
+}
+:root[data-layout="bento"] .sidebar {
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  height: auto;
+  box-shadow: 0 4px 18px -6px rgba(0, 0, 0, 0.08);
+}
+:root[data-layout="bento"] .app-shell.sidebar-collapsed .sidebar {
+  border-width: 0;
+  margin-right: -10px;
+}
+:root[data-layout="bento"] .workspace {
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  overflow: hidden;
+  box-shadow: 0 4px 18px -6px rgba(0, 0, 0, 0.08);
+}
+:root[data-layout="bento"] .event-block {
+  margin: 3px;
+  border-radius: 11px;
+}
+:root[data-layout="bento"] .mw-tile {
+  border-radius: 9px;
+}
+
+/* 10. 新增排版预设：顶栏极简 (topbar) */
+.topbar-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar-nav::-webkit-scrollbar { display: none; }
+.tbn-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.tbn-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+  background: transparent;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.tbn-pill:hover { background: var(--fill); color: var(--label); }
+.tbn-pill.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tbn-focus {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+  max-width: 260px;
+  white-space: nowrap;
+}
+.tbn-focus strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tbn-focus i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+/* 11. 新增排版预设：手帐网格 (journal) */
+:root[data-layout="journal"] .grid-slot,
+:root[data-layout="journal"] .mw-slot {
+  border-style: dashed;
+}
+:root[data-layout="journal"] .event-block {
+  margin: 4px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  align-items: center;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+:root[data-layout="journal"] .ev-head,
+:root[data-layout="journal"] .ev-room {
+  justify-content: center;
+}
+:root[data-layout="journal"] .mw-tile {
+  align-items: center;
+  text-align: center;
+  border-radius: 8px;
+}
+
+/* 12. 新增排版预设：双栏览课 (split：左侧周表 + 右侧常驻今日日程) */
+.split-agenda-pane {
+  width: clamp(276px, 24vw, 340px);
+  flex: none;
+  height: 100%;
+  background: var(--sidebar);
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sap-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.sap-head strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--label);
+}
+.sap-head span {
+  font-size: 11.5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.sap-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+}
+.sap-body .agenda {
+  padding: 0;
+  max-width: none;
+}
+.sap-body .agenda-list {
+  padding: 0;
+}
+.sap-body .ar-time {
+  width: 44px;
+}
+
+/* 13. 新增课程卡片样式：顶条便签 (topband) */
+:root[data-card-style="topband"] .event-block:not(.live),
+:root[data-card-style="topband"] .mw-tile:not(.live),
+:root[data-card-style="topband"] .ar-card:not(.live) {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  border-top: 4px solid var(--ev-bar, var(--accent));
+  color: var(--label);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+:root[data-card-style="topband"] .event-block:not(.live):hover,
+:root[data-card-style="topband"] .ar-card:not(.live):hover {
+  border-color: var(--ev-bar, var(--accent));
+}
+:root[data-card-style="topband"] .event-block:not(.live) .ev-title,
+:root[data-card-style="topband"] .mw-tile:not(.live) strong {
+  color: var(--ev-ink, var(--label));
+}
+
+/* 14. 新增课程卡片样式：渐变炫彩 (gradient) */
+:root[data-card-style="gradient"] .event-block:not(.live),
+:root[data-card-style="gradient"] .mw-tile:not(.live),
+:root[data-card-style="gradient"] .ar-card:not(.live) {
+  background: linear-gradient(
+    135deg,
+    var(--ev-bar, var(--accent)) 0%,
+    color-mix(in srgb, var(--ev-bar, var(--accent)) 68%, var(--accent)) 100%
+  );
+  border: 0;
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--ev-bar, var(--accent)) 55%, transparent);
+}
+:root[data-card-style="gradient"] .event-block:not(.live):hover,
+:root[data-card-style="gradient"] .ar-card:not(.live):hover {
+  filter: brightness(1.06);
+}
+:root[data-card-style="gradient"] .event-block:not(.live) .ev-room,
+:root[data-card-style="gradient"] .event-block:not(.live) .ev-sub,
+:root[data-card-style="gradient"] .mw-tile:not(.live) .mw-room,
+:root[data-card-style="gradient"] .mw-tile:not(.live) .mw-teacher,
+:root[data-card-style="gradient"] .ar-card:not(.live) .ar-meta {
+  color: rgba(255, 255, 255, 0.90);
+  opacity: 1;
+}
+:root[data-card-style="gradient"] .event-block:not(.live) .floor-tag,
+:root[data-card-style="gradient"] .ar-card:not(.live) .floor-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+/* 15. 精细自由排版：文字对齐 / 圆角大小 / 字号 / 网格线风格 */
+:root[data-text-align="center"] .event-block,
+:root[data-text-align="center"] .mw-tile {
+  align-items: center;
+  text-align: center;
+}
+:root[data-text-align="center"] .ev-head,
+:root[data-text-align="center"] .ev-room {
+  justify-content: center;
+}
+
+:root[data-radius="sharp"] .event-block,
+:root[data-radius="sharp"] .ar-card,
+:root[data-radius="sharp"] .mini-cal,
+:root[data-radius="sharp"] .sb-focus { border-radius: 3px !important; }
+:root[data-radius="sharp"] .mw-tile { border-radius: 2px !important; }
+
+:root[data-radius="pill"] .event-block { border-radius: 14px !important; }
+:root[data-radius="pill"] .mw-tile { border-radius: 10px !important; }
+:root[data-radius="pill"] .ar-card,
+:root[data-radius="pill"] .mini-cal,
+:root[data-radius="pill"] .sb-focus { border-radius: 16px !important; }
+
+:root[data-font-scale="sm"] .ev-title { font-size: 11.4px; }
+:root[data-font-scale="sm"] .ev-room { font-size: 10.2px; }
+:root[data-font-scale="sm"] .mw-tile strong { font-size: 10px; }
+:root[data-font-scale="lg"] .ev-title { font-size: 14px; line-height: 1.38; }
+:root[data-font-scale="lg"] .ev-room { font-size: 12px; }
+:root[data-font-scale="lg"] .mw-tile strong { font-size: 12.2px; }
+:root[data-font-scale="lg"] .ar-head strong { font-size: 16px; }
+
+:root[data-grid-lines="dashed"] .grid-slot,
+:root[data-grid-lines="dashed"] .mw-slot,
+:root[data-grid-lines="dashed"] .period-cell {
+  border-style: dashed !important;
+}
+:root[data-grid-lines="none"] .grid-slot,
+:root[data-grid-lines="none"] .mw-slot {
+  border-color: transparent !important;
+}
+
+/* ==================== MOBILE FULL MULTI-LAYOUT ADAPTATION ==================== */
+/* 1. 手机端顶栏极简模式：横向胶囊导航栏 */
+.m-topbar-nav {
+  justify-content: space-between;
+  padding: 5px 8px;
+  gap: 4px;
+}
+.m-topbar-nav .tbn-pill {
+  flex: 1;
+  justify-content: center;
+  padding: 0 6px;
+}
+
+/* 2. 手机端双栏览课模式：上半屏周表 + 下半屏当日日程 */
+.m-split-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.m-split-top {
+  flex: 0 0 47%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 2px solid var(--hairline);
+  overflow: hidden;
+}
+.m-split-bottom {
+  flex: 1 1 53%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sidebar);
+  overflow: hidden;
+}
+
+/* 3. 手机端便当盒浮岛模式 (bento)：悬浮胶囊底栏 + 独立圆角模块 */
+:root[data-layout="bento"] .app-shell.is-mobile {
+  background: var(--grouped);
+}
+:root[data-layout="bento"] .app-shell.is-mobile .canvas-pane {
+  background: var(--grouped);
+}
+:root[data-layout="bento"] .app-shell.is-mobile .ios-day-strip {
+  margin: 8px 10px 4px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+  box-shadow: 0 2px 10px -4px rgba(0, 0, 0, 0.08);
+}
+:root[data-layout="bento"] .app-shell.is-mobile .mweek-wrap {
+  margin: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  box-shadow: 0 3px 12px -5px rgba(0, 0, 0, 0.09);
+}
+:root[data-layout="bento"] .app-shell.is-mobile .ios-tabbar {
+  margin: 0 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: 0;
+  height: 52px;
+  border-radius: 26px;
+  border: 1px solid var(--hairline);
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.16);
+}
+
+/* 4. 手机端立体卡片 / 手帐 / 紧凑 / 沉浸在「按日」视图的直观效果 */
+:root[data-layout="card"] .app-shell.is-mobile .agenda-list { gap: 11px; padding-top: 12px; }
+:root[data-layout="card"] .app-shell.is-mobile .ar-card {
+  border-radius: 16px;
+  padding: 13px 15px;
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.14);
+}
+:root[data-layout="journal"] .app-shell.is-mobile .agenda {
+  background-image: radial-gradient(circle, var(--hairline) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+:root[data-layout="journal"] .app-shell.is-mobile .ar-card {
+  border-radius: 12px;
+  align-items: center;
+  text-align: center;
+  border-left-width: 1px;
+  border-top: 3.5px solid var(--ev-bar, var(--accent));
+}
+:root[data-layout="journal"] .app-shell.is-mobile .ar-head,
+:root[data-layout="journal"] .app-shell.is-mobile .ar-meta {
+  justify-content: center;
+}
+:root[data-layout="journal"] .app-shell.is-mobile .ios-day-strip {
+  border-bottom-style: dashed;
+}
+:root[data-layout="compact"] .app-shell.is-mobile .ios-day-strip { padding: 4px 6px; }
+:root[data-layout="compact"] .app-shell.is-mobile .agenda-list { padding: 8px 10px 18px; gap: 5px; }
+:root[data-layout="compact"] .app-shell.is-mobile .agenda-row { gap: 7px; }
+:root[data-layout="compact"] .app-shell.is-mobile .ar-card { padding: 7px 10px; gap: 2px; border-radius: 7px; }
+:root[data-layout="compact"] .app-shell.is-mobile .ar-head strong { font-size: 13px; }
+:root[data-layout="compact"] .app-shell.is-mobile .ar-meta { font-size: 11px; }
+:root[data-layout="focus"] .app-shell.is-mobile .agenda-list { gap: 12px; padding: 14px 14px 28px; }
+:root[data-layout="focus"] .app-shell.is-mobile .ar-card { padding: 15px 16px; border-radius: 14px; }
+:root[data-layout="focus"] .app-shell.is-mobile .ar-head strong { font-size: 16.5px; }
+:root[data-layout="focus"] .app-shell.is-mobile .ar-meta { font-size: 13px; }
+:root[data-layout="focus"] .app-shell.is-mobile .ids-dot { display: none; }
+
+/* 5. 精细排版开关同步作用于按日视图 */
+:root[data-text-align="center"] .ar-card {
+  align-items: center;
+  text-align: center;
+}
+:root[data-text-align="center"] .ar-head,
+:root[data-text-align="center"] .ar-meta {
+  justify-content: center;
+}
+:root[data-show-time="0"] .ar-time {
+  display: none;
+}
+:root[data-font-scale="sm"] .ar-head strong { font-size: 13px; }
+:root[data-font-scale="sm"] .ar-meta { font-size: 11px; }
+:root[data-font-scale="lg"] .ar-meta { font-size: 13px; }
+:root[data-grid-lines="dashed"] .ios-day-strip { border-bottom-style: dashed; }
+:root[data-grid-lines="none"] .ios-day-strip { border-bottom-color: transparent; }
+
+/* ==================== CUSTOM WALLPAPER & PER-COURSE CARD BACKGROUND ==================== */
+.app-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.app-wp-img {
+  position: absolute;
+  inset: -24px;
+  background-size: cover;
+  background-position: center;
+  transform: scale(1.04);
+}
+.app-wp-dim {
+  position: absolute;
+  inset: 0;
+  background: #FFFFFF;
+}
+:root[data-theme="dark"] .app-wp-dim {
+  background: #000000;
+}
+:root[data-has-wallpaper="1"] .app-shell,
+:root[data-has-wallpaper="1"] .workspace,
+:root[data-has-wallpaper="1"] .canvas-pane,
+:root[data-has-wallpaper="1"] .week-scroll,
+:root[data-has-wallpaper="1"] .mweek-wrap,
+:root[data-has-wallpaper="1"] .agenda {
+  background: transparent !important;
+}
+:root[data-has-wallpaper="1"] .sidebar {
+  background: color-mix(in srgb, var(--sidebar) 76%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+:root[data-has-wallpaper="1"] .toolbar,
+:root[data-has-wallpaper="1"] .m-topbar,
+:root[data-has-wallpaper="1"] .ios-tabbar,
+:root[data-has-wallpaper="1"] .ios-day-strip,
+:root[data-has-wallpaper="1"] .day-head,
+:root[data-has-wallpaper="1"] .corner,
+:root[data-has-wallpaper="1"] .period-cell,
+:root[data-has-wallpaper="1"] .mw-day,
+:root[data-has-wallpaper="1"] .mw-corner,
+:root[data-has-wallpaper="1"] .mw-period {
+  background: color-mix(in srgb, var(--canvas) 74%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+:root[data-has-wallpaper="1"] .workspace,
+:root[data-has-wallpaper="1"] .sidebar {
+  position: relative;
+  z-index: 2;
+}
+
+/* 课程卡片透明度 */
+.event-block,
+.mw-tile,
+.ar-card {
+  opacity: var(--card-opacity, 1);
+}
+.event-block.quiet {
+  opacity: calc(var(--card-opacity, 1) * 0.72);
+}
+
+/* 课程卡片自定义背景图（全局或单门课专属，自动叠加暗化保护保证白字清晰） */
+.event-block.has-card-bg,
+.mw-tile.has-card-bg,
+.ar-card.has-card-bg {
+  position: relative;
+  background-image:
+    linear-gradient(rgba(12, 14, 22, var(--card-bg-dim, 0.45)), rgba(12, 14, 22, var(--card-bg-dim, 0.45))),
+    var(--card-bg-img) !important;
+  background-size: cover !important;
+  background-position: center !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+.event-block.has-card-bg .ev-title,
+.mw-tile.has-card-bg strong,
+.ar-card.has-card-bg .ar-head strong {
+  color: #FFFFFF !important;
+}
+.event-block.has-card-bg .ev-room,
+.event-block.has-card-bg .ev-sub,
+.mw-tile.has-card-bg .mw-room,
+.mw-tile.has-card-bg .mw-teacher,
+.ar-card.has-card-bg .ar-meta {
+  color: rgba(255, 255, 255, 0.90) !important;
+  opacity: 1;
+}
+.event-block.has-card-bg .floor-tag,
+.ar-card.has-card-bg .floor-tag {
+  background: rgba(0, 0, 0, 0.36);
+  color: #FFFFFF;
+}
+
+
+/* ==================== DYNAMIC BACKGROUND & DYNAMIC COURSE CARDS ==================== */
+.dyn-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.dyn-chip-grid.five-cols {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.dyn-chip {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: var(--fill);
+  border: 1px solid var(--hairline-soft);
+  color: var(--label-2);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.dyn-chip:hover { color: var(--label); background: var(--fill-strong); }
+.dyn-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 0 0 1.5px var(--accent-ring);
+}
+
+/* 开启动态背景时，主画布适度透出动态光影层 */
+:root[data-bg-motion]:not([data-bg-motion="none"]) .app-shell,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .workspace,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .canvas-pane,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .week-scroll,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .mweek-wrap,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .agenda {
+  background: transparent;
+}
+:root[data-bg-motion]:not([data-bg-motion="none"]) .sidebar,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .toolbar,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .m-topbar,
+:root[data-bg-motion]:not([data-bg-motion="none"]) .ios-tabbar {
+  background: color-mix(in srgb, var(--sidebar) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+/* 动态背景层基础定位 */
+.dyn-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+}
+.app-shell > .sidebar,
+.app-shell > .workspace {
+  position: relative;
+  z-index: 1;
+}
+
+/* 1. 极光流光 (aurora) */
+.dyn-aurora .da-band {
+  position: absolute;
+  width: 68vmax;
+  height: 42vmax;
+  border-radius: 50%;
+  filter: blur(72px);
+  opacity: 0.34;
+  will-change: transform;
+}
+:root[data-theme="dark"] .dyn-aurora .da-band { opacity: 0.42; }
+.dyn-aurora .b1 {
+  top: -18vmax; left: -12vmax;
+  background: radial-gradient(circle, var(--accent), transparent 70%);
+  animation: dynAuroraA 16s ease-in-out infinite alternate;
+}
+.dyn-aurora .b2 {
+  top: 12vmax; right: -16vmax;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 55%, #A855F7), transparent 70%);
+  animation: dynAuroraB 21s ease-in-out infinite alternate;
+}
+.dyn-aurora .b3 {
+  bottom: -20vmax; left: 22vmax;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 55%, #06B6D4), transparent 70%);
+  animation: dynAuroraC 19s ease-in-out infinite alternate;
+}
+@keyframes dynAuroraA {
+  from { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  to   { transform: translate3d(14vmax, 8vmax, 0) rotate(18deg) scale(1.16); }
+}
+@keyframes dynAuroraB {
+  from { transform: translate3d(0, 0, 0) rotate(0deg) scale(1.06); }
+  to   { transform: translate3d(-15vmax, 10vmax, 0) rotate(-20deg) scale(0.92); }
+}
+@keyframes dynAuroraC {
+  from { transform: translate3d(0, 0, 0) scale(0.96); }
+  to   { transform: translate3d(-10vmax, -10vmax, 0) scale(1.18); }
+}
+
+/* 2. 液态流体 (mesh) */
+.dyn-mesh .dm-blob {
+  position: absolute;
+  width: 56vmax;
+  height: 56vmax;
+  border-radius: 44% 56% 62% 38% / 46% 40% 60% 54%;
+  filter: blur(64px);
+  opacity: 0.30;
+  will-change: transform, border-radius;
+}
+:root[data-theme="dark"] .dyn-mesh .dm-blob { opacity: 0.38; }
+.dyn-mesh .m1 {
+  top: -16vmax; left: -10vmax;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #38BDF8));
+  animation: dynMeshSpin 18s ease-in-out infinite alternate;
+}
+.dyn-mesh .m2 {
+  bottom: -18vmax; right: -12vmax;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 60%, #F43F5E), var(--accent-hover));
+  animation: dynMeshSpin 22s ease-in-out infinite alternate-reverse;
+}
+.dyn-mesh .m3 {
+  top: 28%; left: 32%;
+  width: 42vmax; height: 42vmax;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 50%, #F59E0B), transparent 72%);
+  opacity: 0.22;
+  animation: dynAuroraC 15s ease-in-out infinite alternate;
+}
+@keyframes dynMeshSpin {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); border-radius: 44% 56% 62% 38% / 46% 40% 60% 54%; }
+  50%  { transform: translate3d(6vmax, 5vmax, 0) rotate(65deg) scale(1.12); border-radius: 58% 42% 40% 60% / 56% 60% 40% 44%; }
+  100% { transform: translate3d(-4vmax, 9vmax, 0) rotate(130deg) scale(0.95); border-radius: 48% 52% 55% 45% / 42% 54% 46% 58%; }
+}
+
+/* 3. 微光星尘 (starfield) */
+.dyn-starfield .ds-p {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 75%, #FFFFFF), transparent 70%);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: dynStarDrift var(--d, 10s) ease-in-out var(--dl, 0s) infinite;
+}
+.dyn-starfield .p1 { width: 14px; height: 14px; left: 12%; top: 76%; --d: 11s; --dl: 0s; }
+.dyn-starfield .p2 { width: 9px;  height: 9px;  left: 26%; top: 44%; --d: 9s;  --dl: -2s; }
+.dyn-starfield .p3 { width: 18px; height: 18px; left: 42%; top: 82%; --d: 13s; --dl: -4s; filter: blur(2px); }
+.dyn-starfield .p4 { width: 10px; height: 10px; left: 58%; top: 32%; --d: 8.5s;--dl: -1s; }
+.dyn-starfield .p5 { width: 16px; height: 16px; left: 72%; top: 70%; --d: 12s; --dl: -5s; filter: blur(1.5px); }
+.dyn-starfield .p6 { width: 8px;  height: 8px;  left: 84%; top: 48%; --d: 9.5s;--dl: -3s; }
+.dyn-starfield .p7 { width: 12px; height: 12px; left: 34%; top: 22%; --d: 10.5s;--dl: -6s; }
+.dyn-starfield .p8 { width: 15px; height: 15px; left: 66%; top: 88%; --d: 14s; --dl: -7s; filter: blur(2px); }
+@keyframes dynStarDrift {
+  0%   { transform: translate3d(0, 18px, 0) scale(0.6); opacity: 0; }
+  30%  { opacity: 0.72; }
+  70%  { opacity: 0.55; }
+  100% { transform: translate3d(16px, -68px, 0) scale(1.15); opacity: 0; }
+}
+
+/* 4. 潮汐波纹 (waves) */
+.dyn-waves .dw-wave {
+  position: absolute;
+  left: -25%;
+  width: 150%;
+  height: 46vh;
+  bottom: -24vh;
+  border-radius: 46% 54% 0 0 / 34% 38% 0 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 20%, transparent), transparent 80%);
+  will-change: transform;
+}
+.dyn-waves .w1 { animation: dynWave 12s ease-in-out infinite alternate; opacity: 0.75; }
+.dyn-waves .w2 { bottom: -27vh; animation: dynWave 16s ease-in-out infinite alternate-reverse; opacity: 0.52; }
+.dyn-waves .w3 { bottom: -30vh; animation: dynWave 20s ease-in-out infinite alternate; opacity: 0.35; }
+@keyframes dynWave {
+  from { transform: translate3d(-4%, 0, 0) rotate(-1.5deg); }
+  to   { transform: translate3d(4%, -14px, 0) rotate(1.5deg); }
+}
+
+/* 5. 壁纸呼吸 (kenburns) */
+:root[data-bg-motion="kenburns"] .app-wp-img {
+  will-change: transform;
+  animation: dynKenBurns 22s ease-in-out infinite alternate;
+}
+@keyframes dynKenBurns {
+  from { transform: scale(1.04) translate3d(0, 0, 0); }
+  to   { transform: scale(1.13) translate3d(-1.8%, -1.2%, 0); }
+}
+
+/* ==================== DYNAMIC COURSE CARDS (动态课程卡片) ==================== */
+/* 1. 流光扫掠 (shimmer) */
+:root[data-card-motion="shimmer"] .event-block,
+:root[data-card-motion="shimmer"] .mw-tile,
+:root[data-card-motion="shimmer"] .ar-card,
+:root[data-card-motion="shimmer"] .aw-card {
+  position: relative;
+  overflow: hidden;
+}
+:root[data-card-motion="shimmer"] .event-block::after,
+:root[data-card-motion="shimmer"] .mw-tile::after,
+:root[data-card-motion="shimmer"] .ar-card::after,
+:root[data-card-motion="shimmer"] .aw-card::after {
+  content: "";
+  position: absolute;
+  inset: -40% -90%;
+  background: linear-gradient(
+    112deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 62%
+  );
+  transform: translateX(-120%);
+  pointer-events: none;
+  animation: cardShimmer 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+:root[data-card-motion="shimmer"] .event-block:nth-of-type(2n)::after,
+:root[data-card-motion="shimmer"] .ar-card:nth-of-type(2n)::after { animation-delay: 1.1s; }
+:root[data-card-motion="shimmer"] .event-block:nth-of-type(3n)::after,
+:root[data-card-motion="shimmer"] .ar-card:nth-of-type(3n)::after { animation-delay: 2.3s; }
+@keyframes cardShimmer {
+  0%, 62% { transform: translateX(-120%); }
+  100%    { transform: translateX(120%); }
+}
+
+/* 2. 柔光呼吸 (breathe) */
+:root[data-card-motion="breathe"] .event-block,
+:root[data-card-motion="breathe"] .mw-tile,
+:root[data-card-motion="breathe"] .ar-card,
+:root[data-card-motion="breathe"] .aw-card {
+  animation: cardBreathe 4.2s ease-in-out infinite;
+}
+:root[data-card-motion="breathe"] .event-block:nth-of-type(2n),
+:root[data-card-motion="breathe"] .ar-card:nth-of-type(2n) { animation-delay: -1.4s; }
+:root[data-card-motion="breathe"] .event-block:nth-of-type(3n),
+:root[data-card-motion="breathe"] .ar-card:nth-of-type(3n) { animation-delay: -2.8s; }
+@keyframes cardBreathe {
+  0%, 100% { box-shadow: 0 2px 8px -4px color-mix(in srgb, var(--ev-bar, var(--accent)) 22%, transparent); }
+  50%      { box-shadow: 0 6px 20px -4px color-mix(in srgb, var(--ev-bar, var(--accent)) 50%, transparent); }
+}
+
+/* 3. 轻盈浮游 (float) */
+:root[data-card-motion="float"] .event-block,
+:root[data-card-motion="float"] .mw-tile,
+:root[data-card-motion="float"] .ar-card,
+:root[data-card-motion="float"] .aw-card {
+  will-change: transform;
+  animation: cardFloat 4.8s ease-in-out infinite;
+}
+:root[data-card-motion="float"] .event-block:nth-of-type(2n),
+:root[data-card-motion="float"] .ar-card:nth-of-type(2n) { animation-delay: -1.6s; }
+:root[data-card-motion="float"] .event-block:nth-of-type(3n),
+:root[data-card-motion="float"] .ar-card:nth-of-type(3n) { animation-delay: -3.2s; }
+:root[data-card-motion="float"] .event-block:hover,
+:root[data-card-motion="float"] .ar-card:hover {
+  animation-play-state: paused;
+  transform: translate3d(0, -3px, 0) scale(1.012);
+}
+@keyframes cardFloat {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50%      { transform: translate3d(0, -2.5px, 0); }
+}
+
+/* 4. 色彩流动 (gradient) */
+:root[data-card-motion="gradient"] .event-block:not(.live):not(.has-card-bg),
+:root[data-card-motion="gradient"] .mw-tile:not(.live):not(.has-card-bg),
+:root[data-card-motion="gradient"] .ar-card:not(.live):not(.has-card-bg) {
+  background: linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--ev-bar, var(--accent)) 22%, var(--canvas)),
+    color-mix(in srgb, var(--ev-bar, var(--accent)) 10%, var(--canvas)),
+    color-mix(in srgb, var(--accent) 20%, var(--canvas))
+  );
+  background-size: 220% 220%;
+  animation: cardGradFlow 7s ease-in-out infinite;
+}
+:root[data-card-motion="gradient"][data-card-style="filled"] .event-block:not(.live):not(.has-card-bg),
+:root[data-card-motion="gradient"][data-card-style="gradient"] .event-block:not(.live):not(.has-card-bg),
+:root[data-card-motion="gradient"][data-card-style="filled"] .ar-card:not(.live):not(.has-card-bg),
+:root[data-card-motion="gradient"][data-card-style="gradient"] .ar-card:not(.live):not(.has-card-bg) {
+  background: linear-gradient(
+    130deg,
+    var(--ev-bar, var(--accent)),
+    color-mix(in srgb, var(--ev-bar, var(--accent)) 68%, var(--accent)),
+    color-mix(in srgb, var(--ev-bar, var(--accent)) 84%, #FFFFFF)
+  );
+  background-size: 220% 220%;
+}
+@keyframes cardGradFlow {
+  0%, 100% { background-position: 0% 50%; }
+  50%      { background-position: 100% 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dyn-bg *,
+  :root[data-bg-motion] .app-wp-img,
+  :root[data-card-motion] .event-block,
+  :root[data-card-motion] .event-block::after,
+  :root[data-card-motion] .mw-tile,
+  :root[data-card-motion] .mw-tile::after,
+  :root[data-card-motion] .ar-card,
+  :root[data-card-motion] .ar-card::after,
+  :root[data-card-motion] .aw-card,
+  :root[data-card-motion] .aw-card::after {
+    animation: none !important;
+  }
+}
+
+/* ==================== VIDEO WALLPAPER & VIDEO COURSE CARDS ==================== */
+.app-wp-video {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wp-thumb {
+  position: relative;
+  overflow: hidden;
+}
+.wp-thumb-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.has-card-video {
+  position: relative;
+  overflow: hidden;
+}
+.card-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  z-index: 0;
+}
+.has-card-video::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, var(--card-bg-dim, 0.45));
+  pointer-events: none;
+  z-index: 1;
+}
+.has-card-video > :not(.card-bg-video) {
+  position: relative;
+  z-index: 2;
+}

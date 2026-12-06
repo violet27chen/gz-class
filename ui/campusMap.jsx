@@ -1153,7 +1153,7 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
               <input
                 type="search"
                 value={customQuery}
-                placeholder="搜实训2 / 二教 / 思源楼 / 食堂…"
+                placeholder="搜索地点"
                 onChange={e=>setCustomQuery(e.target.value)}
               />
               <button type="submit" className="map-mini-btn primary-search">搜索</button>

@@ -9,23 +9,32 @@ import { timetable } from "./timetable.mjs";
 import { CampusMapDialog, prefetchAmapSdk } from "./campusMap.jsx";
 import { buildIcsCalendar } from "./icsExport.mjs";
 import {
-  AVATAR_API_BASE, CACHE_KEY, COURSE_NOTES_KEY, CUSTOM_LESSONS_KEY,
-  LAYOUT_KEY, LAYOUT_PRESETS, PALETTE_KEY, ROOM_FLOORS_KEY, THEME_KEY,
-  THEME_PALETTES, USER_AVATAR_ETAG_KEY, USER_AVATAR_KEY,
-  cropAvatarFile, days, readLocalJson, readOfflineSnapshot,
-  readSavedLayout, readSavedPalette, readSavedTheme, safeApi, sha256HexSync
+  AVATAR_API_BASE, CACHE_KEY, COMPARE_FRIEND_KEY, COMPARE_FRIENDS_KEY, COURSE_NOTES_KEY, COURSE_OVERRIDES_KEY,
+  CUSTOM_LESSONS_KEY, LAYOUT_KEY, LAYOUT_PRESETS, PALETTE_KEY, ROOM_FLOORS_KEY,
+  THEME_KEY, THEME_PALETTES, USER_AVATAR_ETAG_KEY, USER_AVATAR_KEY,
+  WALLPAPER_KEY, cropAvatarFile, days, readLocalJson, readOfflineSnapshot,
+  readSavedLayout, readSavedPalette, readSavedTheme, readSavedWallpaper,
+  safeApi, sha256HexSync
 } from "./utils/platform.mjs";
 import { Dialog, ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
 import {
   AboutDialog, AddCustomDialog, ConfirmDialog, LegalDialog, LoginDialog,
-  ReminderDialog, ShareDialog, ThemeDialog, UpdateDialog
+  ReminderDialog, ShareDialog, UpdateDialog
 } from "./components/Dialogs.jsx";
+import { ThemeDialog } from "./components/ThemeDialog.jsx";
+import { CompareDialog, PosterDialog, StatsDialog } from "./components/FeatureDialogs.jsx";
 import {
   AllWeeksView, DayAgenda, EventBlock, LessonInspectorBody,
-  MiniMonthCalendar, MobileWeekGrid
+  MobileWeekGrid
 } from "./components/ScheduleViews.jsx";
 import { AiAssistantPanel } from "./components/AiAssistant.jsx";
-import { ThemeDecor, ThemeEmblem } from "./components/ThemeDecor.jsx";
+import { ThemeDecor } from "./components/ThemeDecor.jsx";
+import { DynamicBg } from "./components/DynamicBg.jsx";
+import { ImportCurtain } from "./components/ImportCurtain.jsx";
+import { DesktopSidebar } from "./components/DesktopSidebar.jsx";
+import { MobileMeView } from "./components/MobileMeView.jsx";
+import { initLiquidDroplets } from "./utils/liquidDroplet.mjs";
+import { useResolvedMedia } from "./utils/mediaStore.mjs";
 
 function App() {
   const [model,setModel]=useState(()=>({
@@ -47,7 +56,12 @@ function App() {
   const [uiToast,setUiToast]=useState(null);
   const [now,setNow]=useState(()=>campusTime());
   const [view,setView]=useState("current"); // "current" | "all" | "1".."30"
-  const [viewportW,setViewportW]=useState(()=>window.innerWidth);
+  const [viewport,setViewport]=useState(()=>({
+    w:document.documentElement?.clientWidth || window.innerWidth || 390,
+    h:document.documentElement?.clientHeight || window.innerHeight || 800
+  }));
+  const viewportW=viewport.w;
+  const viewportH=viewport.h;
   const [desktopMode,setDesktopMode]=useState("week"); // "week" | "day"
   const [mobileTab,setMobileTab]=useState("day"); // "day" | "week" | "ai" | "all" | "me"
   const [aiOpen,setAiOpen]=useState(false);
@@ -56,7 +70,15 @@ function App() {
   const [selectedDay,setSelectedDay]=useState(()=>campusTime().day);
   const [themeMode,setThemeMode]=useState(()=>readSavedTheme());
   const [palette,setPalette]=useState(()=>readSavedPalette());
+  const [wallpaper,setWallpaper]=useState(()=>readSavedWallpaper());
+  const [courseOverrides,setCourseOverrides]=useState(()=>{const o=readLocalJson(COURSE_OVERRIDES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [themeOpen,setThemeOpen]=useState(false);
+  const [compareOpen,setCompareOpen]=useState(false);
+  const [statsOpen,setStatsOpen]=useState(false);
+  const [posterOpen,setPosterOpen]=useState(false);
+  const [importCurtain,setImportCurtain]=useState(null); // null | { phase: "loading"|"show"|"lift", weekText, sub }
+  const prevLessonCountRef=useRef(null);
+  const curtainTimersRef=useRef([]);
   const [customLessons,setCustomLessons]=useState(()=>{const a=readLocalJson(CUSTOM_LESSONS_KEY,[]);return Array.isArray(a)?a:[];});
   const [courseNotes,setCourseNotes]=useState(()=>{const o=readLocalJson(COURSE_NOTES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [roomFloors,setRoomFloors]=useState(()=>{const o=readLocalJson(ROOM_FLOORS_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
@@ -81,7 +103,9 @@ function App() {
   const moreRef=useRef(null);
   const api=useMemo(()=>safeApi(),[]);
 
-  const isMobile=viewportW<=768;
+  const isAndroidApp=typeof window!=="undefined" && Boolean(window.__gzAndroid);
+  const isMobile=viewportW<=768 || (isAndroidApp && (viewportW<=920 || Math.min(viewportW,viewportH)<=560));
+  const isMini=isMobile && (viewportW<=360 || viewportH<=540);
 
   useEffect(()=>{
     if(!moreOpen) return;
@@ -143,6 +167,8 @@ function App() {
     if(layout.gridLines && layout.gridLines!=="solid") d.gridLines=layout.gridLines; else delete d.gridLines;
     if(layout.showTeacher) d.showTeacher="1"; else delete d.showTeacher;
     if(layout.showTime===false) d.showTime="0"; else delete d.showTime;
+    if(layout.liquidGlass) d.liquidGlass="1"; else delete d.liquidGlass;
+    if(layout.cardMotion && layout.cardMotion!=="none") d.cardMotion=layout.cardMotion; else delete d.cardMotion;
   },[layout]);
 
   const updateLayout=patch=>{
@@ -154,6 +180,61 @@ function App() {
       }
       return next;
     });
+  };
+
+  const updateWallpaper=patch=>{
+    setWallpaper(prev=>{
+      const next={...prev,...patch};
+      try { localStorage.setItem(WALLPAPER_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const wpMedia=useResolvedMedia(wallpaper.image);
+
+  useEffect(()=>{
+    const root=document.documentElement;
+    root.style.setProperty("--card-opacity",String(Math.max(0.4,Math.min(1,(wallpaper.cardOpacity??92)/100))));
+    root.style.setProperty("--card-bg-dim",String(Math.max(0.1,Math.min(0.85,(wallpaper.cardBgDim??45)/100))));
+    if(wallpaper.image) root.dataset.hasWallpaper="1";
+    else delete root.dataset.hasWallpaper;
+    if(wallpaper.bgMotion && wallpaper.bgMotion!=="none") root.dataset.bgMotion=wallpaper.bgMotion;
+    else delete root.dataset.bgMotion;
+  },[wallpaper]);
+
+  const courseOvKey=l=>String(l?.Name||"").trim() || lessonColorKey(l);
+
+  const updateCourseOverride=(l,patch)=>{
+    if(!l) return;
+    const k=courseOvKey(l);
+    setCourseOverrides(prev=>{
+      const cur=prev[k]||{};
+      const merged={...cur,...patch};
+      if(merged.colorIdx===undefined) delete merged.colorIdx;
+      if(!merged.alias) delete merged.alias;
+      if(!merged.bgImage) delete merged.bgImage;
+      if(!Array.isArray(merged.hiddenWeeks) || !merged.hiddenWeeks.length) delete merged.hiddenWeeks;
+      const next={...prev};
+      if(Object.keys(merged).length) next[k]=merged; else delete next[k];
+      try { localStorage.setItem(COURSE_OVERRIDES_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const restoreHiddenForWeek=w=>{
+    if(!w || w<=0) return;
+    setCourseOverrides(prev=>{
+      const next={};
+      for(const [k,v] of Object.entries(prev)) {
+        const hw=Array.isArray(v?.hiddenWeeks) ? v.hiddenWeeks.filter(x=>x!==w) : [];
+        const copy={...v};
+        if(hw.length) copy.hiddenWeeks=hw; else delete copy.hiddenWeeks;
+        if(Object.keys(copy).length) next[k]=copy;
+      }
+      try { localStorage.setItem(COURSE_OVERRIDES_KEY,JSON.stringify(next)); } catch {}
+      return next;
+    });
+    notifyUi("ok",`已恢复第 ${w} 周所有停课隐藏的课程。`);
   };
 
   const activePalette=THEME_PALETTES.find(p=>p.id===palette) || THEME_PALETTES[0];
@@ -246,7 +327,17 @@ function App() {
     api.ready();
     const tick=()=>{const next=campusTime();setNow(old=>old.date===next.date&&old.time===next.time?old:next);};
     const onOnline=()=>api.online();
-    const onResize=()=>setViewportW(window.innerWidth);
+    const onResize=()=>{
+      const w=document.documentElement?.clientWidth || window.innerWidth || 390;
+      const h=document.documentElement?.clientHeight || window.innerHeight || 800;
+      setViewport(prev=>(prev.w===w && prev.h===h) ? prev : {w,h});
+    };
+    window.__gzOnViewportChange=onResize;
+    let ro=null;
+    if(typeof ResizeObserver!=="undefined" && document.documentElement) {
+      ro=new ResizeObserver(onResize);
+      ro.observe(document.documentElement);
+    }
     const onErr=e=>setUiToast({id:Date.now(),kind:"error",message:"页面异常："+(e.message||"未知错误")});
     const onRej=e=>setUiToast({id:Date.now(),kind:"error",message:"异步操作失败："+(e.reason?.message||String(e.reason||"未知错误"))});
     const id=setInterval(tick,1000);
@@ -254,13 +345,19 @@ function App() {
     window.addEventListener("focus",tick);
     window.addEventListener("online",onOnline);
     window.addEventListener("resize",onResize);
+    window.addEventListener("orientationchange",onResize);
+    window.visualViewport?.addEventListener?.("resize",onResize);
     window.addEventListener("error",onErr);
     window.addEventListener("unhandledrejection",onRej);
     return ()=>{
       clearInterval(id); clearTimeout(prefetchTimer);
+      if(ro) ro.disconnect();
+      if(window.__gzOnViewportChange===onResize) delete window.__gzOnViewportChange;
       window.removeEventListener("focus",tick);
       window.removeEventListener("online",onOnline);
       window.removeEventListener("resize",onResize);
+      window.removeEventListener("orientationchange",onResize);
+      window.visualViewport?.removeEventListener?.("resize",onResize);
       window.removeEventListener("error",onErr);
       window.removeEventListener("unhandledrejection",onRej);
       unsub();
@@ -302,16 +399,40 @@ function App() {
   const cred=model.credState||{state:"none",message:"尚未登录"};
   const calendar=useMemo(()=>academicCalendar(snap?.Term,snap?.Clock,null),[snap?.Term,snap?.Clock]);
   const week=weekNumber(calendar.Monday,now.date);
-  const filtered=useMemo(()=>lessonsForView(lessons,view,week),[lessons,view,week]);
+  const rawFiltered=useMemo(()=>lessonsForView(lessons,view,week),[lessons,view,week]);
+  const activeViewWeek=view==="current"?week:(view==="all"?null:Number(view));
+  const {filtered,hiddenCountThisWeek}=useMemo(()=>{
+    if(!activeViewWeek || activeViewWeek<=0) return {filtered:rawFiltered,hiddenCountThisWeek:0};
+    let hidden=0;
+    const kept=rawFiltered.filter(l=>{
+      const ov=courseOverrides[courseOvKey(l)] || courseOverrides[lessonColorKey(l)];
+      if(Array.isArray(ov?.hiddenWeeks) && ov.hiddenWeeks.includes(activeViewWeek)) {
+        hidden++;
+        return false;
+      }
+      return true;
+    });
+    return {filtered:kept,hiddenCountThisWeek:hidden};
+  },[rawFiltered,courseOverrides,activeViewWeek]);
   const waitingForWeek=!!snap && view==="current" && week===null;
   const nextInfo=useMemo(()=>findNextLesson(lessons,calendar,now),[lessons,calendar,now.date,now.time]);
   const liveLesson=useMemo(()=>lessons.find(l=>level(l,calendar,now,0)==="live")||null,[lessons,calendar,now.date,now.time]);
 
-  // Apple Calendar 风格：同一门课保持同色
+  // Apple Calendar 风格：同一门课保持同色（支持单门课程自定义颜色覆盖）
   const colorMap=useMemo(()=>buildCourseColorMap(lessons),[lessons]);
   const colorFor=l=>{
+    const ov=courseOverrides[courseOvKey(l)] || courseOverrides[lessonColorKey(l)];
+    if(ov && typeof ov.colorIdx==="number") return ov.colorIdx;
     const hit=colorMap.get(lessonColorKey(l));
     return hit!==undefined ? hit : courseToneIndex(l?.Name,-1);
+  };
+  const displayNameFor=l=>{
+    const ov=courseOverrides[courseOvKey(l)] || courseOverrides[lessonColorKey(l)];
+    return (ov?.alias||"").trim() || l?.Name || "";
+  };
+  const cardBgFor=l=>{
+    const ov=courseOverrides[courseOvKey(l)] || courseOverrides[lessonColorKey(l)];
+    return ov?.bgImage || wallpaper.cardBgImage || "";
   };
 
   const {columns,extra,rows,breaks,gridTemplateRows}=useMemo(()=>timetable(filtered,calendar.Bells),[filtered,calendar.Bells]);
@@ -334,7 +455,6 @@ function App() {
   const desktopPeriodCol=layout.showTime ? (layout.preset==="compact"?"58px":"clamp(66px, 5vw, 84px)") : "48px";
   const activeBreak=useMemo(()=>breaks.find(b=>b.start && b.end && now.time>=b.start && now.time<b.end)||null,[breaks,now.time]);
   const viewArg=view==="all"?-1:(view==="current"?0:Number(view));
-  const activeViewWeek=view==="current"?week:(view==="all"?null:Number(view));
   const isCurrentWeekView=activeViewWeek===null || activeViewWeek===week;
   const dates=useMemo(()=>weekDates(calendar.Monday,activeViewWeek),[calendar.Monday,activeViewWeek]);
 
@@ -620,32 +740,137 @@ function App() {
     saveNoteForLesson(match,note);
     return true;
   };
-  const aiContextPayload=useMemo(()=>({
-    now:{date:now.date,time:now.time,day:now.day,week},
-    term:snap?.Term || "",
-    student:{className:student?.ClassName || ""},
-    monday:calendar.Monday || null,
-    bells:calendar.Bells || {},
-    lessons:lessons.slice(0,220).map(l=>({
-      Name:l.Name||"",
-      Day:l.Day||"",
-      Period:l.Period||"",
-      Room:l.Room||"",
-      Floor:roomInfoFor(l).badge || l.Floor || "",
-      Weeks:l.Weeks||"",
-      Teacher:l.Teacher||"",
-      Starts:l.Starts||null,
-      Ends:l.Ends||null,
-      Note:getNote(l),
-      IsExam:Boolean(l.IsExam)
-    }))
-  }),[now.date,now.time,now.day,week,snap?.Term,student?.ClassName,calendar.Monday,calendar.Bells,lessons,courseNotes,roomFloors]);
+  const aiContextPayload=useMemo(()=>{
+    const rawList=readLocalJson(COMPARE_FRIENDS_KEY,null);
+    const legacyOne=readLocalJson(COMPARE_FRIEND_KEY,null);
+    const friendArr=Array.isArray(rawList) && rawList.length
+      ? rawList
+      : (legacyOne && Array.isArray(legacyOne.lessons) ? [legacyOne] : []);
+    const sanitizeFriend=f=>({
+      name:String(f.nickname || f.name || "TA").trim(),
+      rawName:String(f.name || "").trim(),
+      nickname:String(f.nickname || "").trim(),
+      lessons:(f.lessons || []).slice(0,220).map(l=>({
+        Name:l.Name||"",
+        Day:l.Day||"",
+        Period:l.Period||"",
+        Room:l.Room||"",
+        Weeks:l.Weeks||""
+      }))
+    });
+    const compareFriends=friendArr.filter(f=>f && Array.isArray(f.lessons) && f.lessons.length).slice(0,8).map(sanitizeFriend);
+    const compareFriend=compareFriends[0] || null;
+    return {
+      now:{date:now.date,time:now.time,day:now.day,week},
+      term:snap?.Term || "",
+      student:{className:student?.ClassName || ""},
+      monday:calendar.Monday || null,
+      bells:calendar.Bells || {},
+      compareFriend,
+      compareFriends,
+      lessons:lessons.slice(0,220).map(l=>({
+        Name:displayNameFor(l),
+        Day:l.Day||"",
+        Period:l.Period||"",
+        Room:l.Room||"",
+        Floor:roomInfoFor(l).badge || l.Floor || "",
+        Weeks:l.Weeks||"",
+        Teacher:l.Teacher||"",
+        Starts:lessonStartTime(l,calendar) || l.Starts || "",
+        Ends:lessonEndTime(l,calendar) || l.Ends || "",
+        Note:getNote(l),
+        IsExam:Boolean(l.IsExam)
+      }))
+    };
+  },[now.date,now.time,now.day,week,snap?.Term,student?.ClassName,calendar.Monday,calendar.Bells,lessons,courseNotes,courseOverrides,roomFloors,compareOpen]);
 
   const weekTitleText=view==="all"
     ? "全部周次"
     : (activeViewWeek>0 ? `第 ${activeViewWeek} 周` : "本周");
 
-  return <div className={"app-shell"+(isMobile?" is-mobile":"")+(sidebarOpen?"":" sidebar-collapsed")}>
+  // 首次导入/同步课表加载幕帘：平滑淡入 -> 导入中常驻 -> 导入成功后交叉淡入就绪态 -> 丝绸缓拉揭幕
+  useEffect(()=>{
+    const clearTimers=()=>{
+      for(const id of curtainTimersRef.current) clearTimeout(id);
+      curtainTimersRef.current=[];
+    };
+    const count=lessons.length;
+    const isImportingEmpty=count===0 && (
+      Boolean(model.share?.busy)
+      || (Boolean(model.loading) && Boolean(model.hasCredentials) && !model.login && !loginOpen)
+    );
+
+    if(prevLessonCountRef.current===null) {
+      prevLessonCountRef.current=count;
+      if(isImportingEmpty) {
+        setImportCurtain({phase:"loading",weekText:"正在导入课表",sub:"正在拉取并整理你的课程表…"});
+      }
+      return;
+    }
+
+    const prev=prevLessonCountRef.current;
+    prevLessonCountRef.current=count;
+
+    // 1. 仍在空课表且正在导入 -> 平滑呈现加载幕帘，导入未完成绝不提前消失
+    if(isImportingEmpty) {
+      clearTimers();
+      setImportCurtain(cur=>cur?.phase==="loading" ? cur : {phase:"loading",weekText:"正在导入课表",sub:"正在拉取并整理你的课程表…"});
+      return;
+    }
+
+    // 2. 从 0 变为 >0 -> 真正导入成功！平滑切换为就绪态，短暂停顿后丝滑揭幕
+    if(prev===0 && count>0) {
+      clearTimers();
+      const uniqueCourses=new Set(lessons.map(l=>String(l?.Name||"").trim()).filter(Boolean)).size || count;
+      const wText=week>0 ? `第 ${week} 周` : "课表已就绪";
+      const subText=[student?.ClassName||snap?.Term||"广职课表",`共 ${uniqueCourses} 门课程`].filter(Boolean).join(" · ");
+      setImportCurtain({phase:"show",weekText:wText,sub:subText});
+      const tLift=setTimeout(()=>setImportCurtain(c=>c?{...c,phase:"lift"}:null),560);
+      const tDone=setTimeout(()=>setImportCurtain(null),1520);
+      curtainTimersRef.current=[tLift,tDone];
+      return;
+    }
+
+    // 3. 导入失败/取消 -> 平滑淡出后再卸载，不突兀闪断
+    if(count===0 && !isImportingEmpty) {
+      clearTimers();
+      setImportCurtain(cur=>{
+        if(!cur || cur.phase!=="loading") return cur;
+        const tOut=setTimeout(()=>setImportCurtain(null),340);
+        curtainTimersRef.current=[tOut];
+        return {...cur,phase:"fadeout"};
+      });
+    }
+  },[lessons.length,model.loading,model.share?.busy,model.hasCredentials,model.login,loginOpen,week,student?.ClassName,snap?.Term]);
+
+  useEffect(()=>{
+    const disposeDroplets=initLiquidDroplets();
+    return ()=>{
+      disposeDroplets();
+      for(const id of curtainTimersRef.current) clearTimeout(id);
+    };
+  },[]);
+
+  return <div className={"app-shell"+(isMobile?" is-mobile":"")+(isMini?" is-mini":"")+(sidebarOpen?"":" sidebar-collapsed")+(importCurtain?" is-curtain-"+importCurtain.phase:"")}>
+    <ImportCurtain
+      curtain={importCurtain}
+      onDismiss={()=>{
+        for(const id of curtainTimersRef.current) clearTimeout(id);
+        setImportCurtain(c=>c?{...c,phase:"lift"}:null);
+        curtainTimersRef.current=[setTimeout(()=>setImportCurtain(null),920)];
+      }}
+    />
+    {wallpaper.image && wpMedia.url && (
+      <div className="app-wallpaper" aria-hidden="true">
+        {wpMedia.isVideo ? (
+          <video className="app-wp-img app-wp-video" src={wpMedia.url} autoPlay loop muted playsInline style={{filter:wallpaper.blur>0?`blur(${wallpaper.blur}px)`:undefined}}/>
+        ) : (
+          <div className="app-wp-img" style={{backgroundImage:`url(${wpMedia.url})`,filter:wallpaper.blur>0?`blur(${wallpaper.blur}px)`:undefined}}/>
+        )}
+        <div className="app-wp-dim" style={{opacity:Math.max(0,Math.min(0.85,(wallpaper.dim??20)/100))}}/>
+      </div>
+    )}
+    <DynamicBg mode={wallpaper.bgMotion}/>
     <ThemeDecor palette={palette}/>
     <input ref={avatarInputRef} type="file" accept="image/*" style={{display:"none"}} onChange={handleAvatarFile}/>
     {activeToast && <div className={"toast-bar "+activeToast.kind} role="alert">
@@ -655,97 +880,25 @@ function App() {
     </div>}
 
     {/* ==================== 桌面端左侧边栏（macOS Calendar / 飞书风格） ==================== */}
-    {!isMobile && <aside className="sidebar" aria-label="侧边导航">
-      <div className="sb-brand">
-        <div className="sb-brand-copy">
-          <div className="sb-brand-head">
-            <strong>广职课表</strong>
-            {palette!=="apple" && <span className="sb-theme-badge" title={`当前主题：${activePalette.name}`}><ThemeEmblem palette={palette} size={13}/></span>}
-          </div>
-          <span>{student?.ClassName || snap?.Term || "广西职业技术大学"}</span>
-        </div>
-      </div>
-
-      <MiniMonthCalendar
-        monday={calendar.Monday}
-        activeWeek={activeViewWeek}
-        currentWeek={week}
-        nowDate={now.date}
-        selectedDay={selectedDay}
-        onPickDate={(w,dow)=>{
-          setView(w===week ? "current" : String(w));
-          setSelectedDay(dow);
-        }}
+    {!isMobile && (
+      <DesktopSidebar
+        palette={palette} activePalette={activePalette} student={student} snap={snap}
+        calendar={calendar} activeViewWeek={activeViewWeek} week={week} now={now} selectedDay={selectedDay}
+        onPickDate={(w,dow)=>{ setView(w===week?"current":String(w)); setSelectedDay(dow); }}
+        focusLesson={focusLesson} liveLesson={liveLesson} activeBreak={activeBreak} nextInfo={nextInfo}
+        onOpenDetail={setDetail} onOpenMap={room=>setMapState({room})}
+        aiOpen={aiOpen} onToggleAi={toggleAiDesktop} share={share} isSharedMode={isSharedMode}
+        onOpenShare={()=>setShareTab(isSharedMode?"import":"publish")}
+        notifyEnabled={model.notify?.enabled!==false} onOpenNotify={()=>setNotifyOpen(true)}
+        onOpenAddCustom={()=>setAddCustomOpen(true)} onOpenCompare={()=>setCompareOpen(true)}
+        hasLessons={lessons.length>0} onOpenStats={()=>setStatsOpen(true)} onOpenPoster={()=>setPosterOpen(true)}
+        onExportIcs={handleExportIcs} onOpenTheme={()=>setThemeOpen(true)}
+        avatarIdentity={avatarIdentity} avatarUrl={avatarUrl} userInitial={userInitial}
+        onPickAvatar={triggerPickAvatar} displayUser={displayUser}
+        netDotClass={netDotClass} netShortText={netShortText}
+        onOpenAccount={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}
       />
-
-      {focusLesson && <div className={"sb-focus"+(liveLesson?" is-live":"")}>
-        <div className="sbf-head">
-          <span className="sbf-kicker">
-            <i/>
-            {liveLesson ? "正在上课" : (activeBreak ? `${activeBreak.kind==="lunch"?"午休中":"休息中"} · 下节课` : "即将开始")}
-          </span>
-          {!liveLesson && nextInfo && <span className="sbf-count">{formatCountdown(nextInfo.minutesUntil)}</span>}
-        </div>
-        <button type="button" className="sbf-body" onClick={()=>setDetail(focusLesson)}>
-          <strong>{focusLesson.Name}</strong>
-          <div className="sbf-meta">
-            <span>{liveLesson ? `${lessonStartTime(liveLesson,calendar)}–${lessonEndTime(liveLesson,calendar)}` : `${nextInfo.dayLabel} ${nextInfo.start}`}</span>
-            {focusLesson.Room && <span>· {focusLesson.Room}</span>}
-          </div>
-        </button>
-        {focusLesson.Room && <button type="button" className="sbf-nav-btn" onClick={()=>setMapState({room:focusLesson.Room})}>
-          <Icon name="nav" size={12}/><span>地图导航</span>
-        </button>}
-      </div>}
-
-      <nav className="sb-nav" aria-label="常用工具">
-        <div className="sb-sec-title">工具</div>
-        <button type="button" id="ai-btn" className={"sb-item ai-entry"+(aiOpen?" active":"")} onClick={toggleAiDesktop}>
-          <Icon name="sparkle" size={15}/>
-          <span>AI 课表助手</span>
-          <em className="sb-tag">Agent</em>
-        </button>
-        <button type="button" id="map-btn" className="sb-item" onClick={()=>setMapState({room:""})}>
-          <Icon name="map" size={15}/><span>校园地图与导航</span>
-        </button>
-        <button type="button" id="share-btn" className={"sb-item"+((share.publishEnabled||isSharedMode)?" active-accent":"")} onClick={()=>setShareTab(isSharedMode?"import":"publish")}>
-          <Icon name="share" size={15}/>
-          <span>公网共享课表</span>
-          {(share.publishEnabled||isSharedMode) && <i className="sb-dot"/>}
-        </button>
-        <button type="button" id="notify-btn" className="sb-item" onClick={()=>setNotifyOpen(true)}>
-          <Icon name="bell" size={15}/>
-          <span>提醒与偏好</span>
-          {model.notify?.enabled!==false && <em className="sb-tag">开</em>}
-        </button>
-        <button type="button" id="add-custom-btn" className="sb-item" onClick={()=>setAddCustomOpen(true)}>
-          <Icon name="plus" size={15}/><span>添加课程 / 考试</span>
-        </button>
-        {lessons.length>0 && <button type="button" className="sb-item" onClick={handleExportIcs}>
-          <Icon name="download" size={15}/><span>导出 .ics 日历</span>
-        </button>}
-        <button type="button" id="theme-btn" className="sb-item" onClick={()=>setThemeOpen(true)}>
-          <Icon name="palette" size={15}/>
-          <span>主题与布局</span>
-          <em className="sb-tag">{activePalette.name}</em>
-        </button>
-      </nav>
-
-      <div className="sb-foot">
-        <div className="sb-account-row">
-          <button type="button" className="sb-avatar editable" title={avatarIdentity?"点击更换个人头像（已开启云端同步）":"点击更换个人头像"} onClick={triggerPickAvatar}>
-            {avatarUrl ? <img src={avatarUrl} alt="个人头像"/> : (userInitial || <Icon name={isSharedMode?"share":"user"} size={14}/>)}
-            <span className="avatar-edit-mask"><Icon name="camera" size={11}/></span>
-          </button>
-          <button type="button" id="account-btn" className="sb-account-info" onClick={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}>
-            <div className="sb-acc-meta">
-              <strong>{displayUser}</strong>
-              <span className="sb-net-line"><i className={"net-dot "+netDotClass}/>{netShortText}</span>
-            </div>
-          </button>
-        </div>
-      </div>
-    </aside>}
+    )}
 
     {/* ==================== 主工作区（桌面端右侧满屏 / 移动端主视口） ==================== */}
     <div className="workspace">
@@ -879,13 +1032,30 @@ function App() {
         </div>
       )}
 
+      {isMobile && layout.preset==="topbar" && (
+        <div className="topbar-nav m-topbar-nav" aria-label="顶部导航">
+          <button type="button" className={"tbn-pill"+(mobileTab==="day"?" active":"")} onClick={()=>{if(view==="all")setView("current");setMobileTab("day");}}><Icon name="calendar" size={13}/><span>按日</span></button>
+          <button type="button" className={"tbn-pill"+(mobileTab==="week"?" active":"")} onClick={()=>{if(view==="all")setView("current");setMobileTab("week");}}><Icon name="grid" size={13}/><span>周表</span></button>
+          <button type="button" className={"tbn-pill"+(mobileTab==="ai"?" active":"")} onClick={()=>setMobileTab("ai")}><Icon name="sparkle" size={13}/><span>AI</span></button>
+          <button type="button" className="tbn-pill" onClick={()=>setMapState({room:""})}><Icon name="map" size={13}/><span>地图</span></button>
+          <button type="button" className={"tbn-pill"+(mobileTab==="me"?" active":"")} onClick={()=>setMobileTab("me")}><Icon name="user" size={13}/><span>我的</span></button>
+        </div>
+      )}
+
       {alertBanner && (!isMobile || (mobileTab!=="me" && mobileTab!=="ai")) && <div className={"alert-strip "+alertBanner.kind}>
         <span>{alertBanner.text}</span>
         <button type="button" onClick={alertBanner.onAction}>{alertBanner.actionLabel}</button>
       </div>}
 
+      {hiddenCountThisWeek>0 && (!isMobile || (mobileTab!=="me" && mobileTab!=="ai")) && (
+        <div className="alert-strip info">
+          <span>本周已隐藏 {hiddenCountThisWeek} 门停课课程</span>
+          <button type="button" onClick={()=>restoreHiddenForWeek(activeViewWeek)}>全部恢复</button>
+        </div>
+      )}
+
       {/* 移动端仅在查看非今日或非按日视图时显示极简一行焦点条，避免与今日列表重复 */}
-      {isMobile && mobileTab!=="me" && mobileTab!=="ai" && focusLesson && !(mobileTab==="day" && isCurrentWeekView && selectedDay===now.day) && <button type="button" className={"m-focus-line"+(liveLesson?" live":"")} onClick={()=>openDetailLesson(focusLesson)}>
+      {isMobile && layout.preset!=="focus" && mobileTab!=="me" && mobileTab!=="ai" && focusLesson && !(mobileTab==="day" && isCurrentWeekView && selectedDay===now.day) && <button type="button" className={"m-focus-line"+(liveLesson?" live":"")} onClick={()=>openDetailLesson(focusLesson)}>
         <span className="mfl-badge">{liveLesson?"上课中":"下节课"}</span>
         <strong className="mfl-title">{focusLesson.Name}</strong>
         <span className="mfl-meta">{focusLesson.Room||""}{!liveLesson && nextInfo ? ` · ${formatCountdown(nextInfo.minutesUntil)}` : ""}</span>
@@ -900,88 +1070,31 @@ function App() {
               accountScope={avatarIdentity?.id || "local"}
               contextPayload={aiContextPayload}
               onNavigate={room=>setMapState({room})}
+              onOpenCompare={()=>setCompareOpen(true)}
               onAddCustom={addCustomLesson}
               onSaveNote={saveNoteByCourseName}
               onOpenUrl={url=>api.openUpdateUrl?.(url)}
               onNotify={notifyUi}
             />
           ) : isMobile && mobileTab==="me" ? (
-            <div className="ios-settings">
-              <div className="ios-profile">
-                <button type="button" className="sb-avatar lg editable" title="点击更换个人头像" onClick={triggerPickAvatar}>
-                  {avatarUrl ? <img src={avatarUrl} alt="个人头像"/> : (userInitial || <Icon name={isSharedMode?"share":"user"} size={18}/>)}
-                  <span className="avatar-edit-mask"><Icon name="camera" size={14}/></span>
-                </button>
-                <button type="button" className="ios-prof-main" onClick={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}>
-                  <div className="ios-prof-copy">
-                    <strong>{displayUser}</strong>
-                    <span>{[student?.ClassName || snap?.Term || "点击登录教务账号", netShortText].filter(Boolean).join(" · ")}</span>
-                  </div>
-                  <Icon name="right" size={15}/>
-                </button>
-              </div>
-
-              <div className="pref-group">
-                <button type="button" className="pref-action" onClick={triggerPickAvatar}>
-                  <span><Icon name="camera" size={16}/>更换个人头像</span>
-                  <em>{avatarIdentity?"云端同步":"仅本地生效"}<Icon name="right" size={14}/></em>
-                </button>
-                {avatarUrl && <button type="button" className="pref-action" onClick={clearAvatar}>
-                  <span><Icon name="user" size={16}/>恢复默认文字头像</span>
-                  <Icon name="right" size={14}/>
-                </button>}
-              </div>
-
-              <div className="pref-group">
-                <button type="button" className="pref-action" onClick={()=>setShareTab(isSharedMode?"import":"publish")}>
-                  <span><Icon name="share" size={16}/>公网共享课表</span>
-                  <em>{isSharedMode?"已订阅":share.publishEnabled?"共享中":""}<Icon name="right" size={14}/></em>
-                </button>
-                <button type="button" className="pref-action" onClick={()=>setNotifyOpen(true)}>
-                  <span><Icon name="bell" size={16}/>提醒与偏好</span>
-                  <em>{model.notify?.enabled!==false?"已开启":"已关闭"}<Icon name="right" size={14}/></em>
-                </button>
-                <button type="button" className="pref-action" onClick={()=>setThemeOpen(true)}>
-                  <span><Icon name="palette" size={16}/>主题与排版布局</span>
-                  <em>{themeSummary}<Icon name="right" size={14}/></em>
-                </button>
-              </div>
-
-              <div className="pref-group">
-                <button type="button" className="pref-action" onClick={triggerCheckIntranet}>
-                  <span><Icon name="wifi" size={16}/>检测校园内网</span>
-                  <em>{netShortText}<Icon name="right" size={14}/></em>
-                </button>
-                {lessons.length>0 && <button type="button" className="pref-action" onClick={handleExportIcs}>
-                  <span><Icon name="download" size={16}/>导出 .ics 日历</span>
-                  <Icon name="right" size={14}/>
-                </button>}
-                <button type="button" className="pref-action" onClick={triggerCheckUpdate}>
-                  <span><Icon name="sync" size={16}/>检查软件更新</span>
-                  <Icon name="right" size={14}/>
-                </button>
-                <button type="button" className="pref-action" onClick={()=>setAboutOpen(true)}>
-                  <span><Icon name="shield" size={16}/>关于与隐私协议</span>
-                  <Icon name="right" size={14}/>
-                </button>
-              </div>
-
-              {(lessons.length>0 || model.hasCredentials || isSharedMode) && <div className="pref-group">
-                {lessons.length>0 && <button type="button" className="pref-action danger" onClick={askClearTimetable}>
-                  <span><Icon name="trash" size={16}/>清空本地课表</span>
-                </button>}
-                {(model.hasCredentials || isSharedMode) && <button type="button" className="pref-action danger" onClick={askLogout}>
-                  <span><Icon name="logout" size={16}/>退出登录</span>
-                </button>}
-              </div>}
-
-              {model.updated && <p className="ios-foot-note">上次同步：{model.updated}</p>}
-            </div>
+            <MobileMeView
+              avatarUrl={avatarUrl} userInitial={userInitial} isSharedMode={isSharedMode}
+              displayUser={displayUser} student={student} snap={snap} netShortText={netShortText}
+              avatarIdentity={avatarIdentity} share={share} notifyEnabled={model.notify?.enabled!==false}
+              themeSummary={themeSummary} hasLessons={lessons.length>0} hasCredentials={model.hasCredentials}
+              updated={model.updated} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}
+              onOpenAccount={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}
+              onOpenShare={()=>setShareTab(isSharedMode?"import":"publish")}
+              onOpenNotify={()=>setNotifyOpen(true)} onOpenTheme={()=>setThemeOpen(true)}
+              onOpenCompare={()=>setCompareOpen(true)} onOpenStats={()=>setStatsOpen(true)}
+              onOpenPoster={()=>setPosterOpen(true)} onCheckIntranet={triggerCheckIntranet}
+              onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}
+              onOpenAbout={()=>setAboutOpen(true)} onClearTimetable={askClearTimetable} onLogout={askLogout}
+            />
           ) : !filtered.length ? (
             <div className="empty">
               <span className="app-mark lg">广</span>
               <h2>{waitingForWeek?"待校准校历":snap?"本周无课":net.state==="offline"?"未连接校园网":"广职课表"}</h2>
-              <p>{snap ? "切换教学周或添加自定义日程即可查看。" : "连接校园网登录教务账号，或导入同学的公网共享链接。"}</p>
               {!snap && <div className="empty-actions">
                 <button type="button" className="btn-primary" onClick={()=>setLoginOpen(true)}>登录教务</button>
                 <button type="button" className="btn-ghost" onClick={()=>setShareTab("import")}><Icon name="share" size={14}/>导入共享短链</button>
@@ -989,20 +1102,54 @@ function App() {
             </div>
           ) : (view==="all" || (isMobile && mobileTab==="all")) ? (
             <AllWeeksView lessons={lessons} calendar={calendar} currentWeek={week} now={now} nextInfo={nextInfo} colorFor={colorFor} onOpen={setDetail} roomInfoFor={roomInfoFor}/>
+          ) : (isMobile && layout.preset==="split" && (mobileTab==="day" || mobileTab==="week")) ? (
+            <div className="m-split-wrap">
+              <div className="m-split-top">
+                <MobileWeekGrid
+                  filtered={filtered} columns={columns} rows={rows} breaks={breaks}
+                  now={now} dates={dates} activeViewWeek={activeViewWeek} week={week}
+                  calendar={calendar} viewArg={viewArg} nextInfo={nextInfo}
+                  colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor}
+                  onOpen={openDetailLesson}
+                  onJumpDay={d=>setSelectedDay(d)}
+                  roomInfoFor={roomInfoFor}
+                  visibleDayIndices={visibleDayIndices}
+                  layout={{...layout,preset:"compact"}}
+                />
+              </div>
+              <div className="m-split-bottom">
+                <div className="sap-head">
+                  <strong>{days[selectedDay]}日程</strong>
+                  <span>{dates[selectedDay]?.short || ""}</span>
+                </div>
+                <div className="sap-body">
+                  <DayAgenda
+                    filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay}
+                    now={now} dates={dates} activeViewWeek={activeViewWeek} week={week}
+                    breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo}
+                    colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor}
+                    onOpen={openDetailLesson} getNote={getNote} roomInfoFor={roomInfoFor}
+                    selectedLesson={detail} showStrip={false} hideBreaks={layout.hideBreaks}
+                  />
+                </div>
+              </div>
+            </div>
           ) : (!isMobile && desktopMode==="day") || (isMobile && mobileTab==="day") ? (
             <DayAgenda
               filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay}
               now={now} dates={dates} activeViewWeek={activeViewWeek} week={week}
               breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo}
-              colorFor={colorFor} onOpen={setDetail} getNote={getNote} roomInfoFor={roomInfoFor}
-              selectedLesson={detail} showStrip={true}
+              colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor}
+              onOpen={setDetail} getNote={getNote} roomInfoFor={roomInfoFor}
+              selectedLesson={detail} showStrip={true} hideBreaks={layout.hideBreaks}
             />
           ) : isMobile ? (
             <MobileWeekGrid
               filtered={filtered} columns={columns} rows={rows} breaks={breaks}
               now={now} dates={dates} activeViewWeek={activeViewWeek} week={week}
               calendar={calendar} viewArg={viewArg} nextInfo={nextInfo}
-              colorFor={colorFor} onOpen={setDetail}
+              colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor}
+              onOpen={setDetail}
               onJumpDay={d=>{setSelectedDay(d);setMobileTab("day");}}
               roomInfoFor={roomInfoFor}
               visibleDayIndices={visibleDayIndices}
@@ -1069,6 +1216,8 @@ function App() {
                     return <EventBlock
                       key={i}
                       lesson={b.lesson}
+                      displayName={displayNameFor(b.lesson)}
+                      cardBg={cardBgFor(b.lesson)}
                       tone={tone}
                       colorIdx={colorFor(b.lesson)}
                       isSelected={isSel}
@@ -1085,7 +1234,7 @@ function App() {
               {extra.length>0 && <div className="extra">
                 <h3>其他实践与安排</h3>
                 <div className="extra-grid">
-                  {extra.map((l,i)=><EventBlock key={i} lesson={l} tone={level(l,calendar,now,viewArg,nextInfo)} colorIdx={colorFor(l)} isSelected={detail && lessonColorKey(detail)===lessonColorKey(l)} noteText={getNote(l)} floorBadge={roomInfoFor(l).badge} onOpen={openDetailLesson}/>)}
+                  {extra.map((l,i)=><EventBlock key={i} lesson={l} displayName={displayNameFor(l)} cardBg={cardBgFor(l)} tone={level(l,calendar,now,viewArg,nextInfo)} colorIdx={colorFor(l)} isSelected={detail && lessonColorKey(detail)===lessonColorKey(l)} noteText={getNote(l)} floorBadge={roomInfoFor(l).badge} onOpen={openDetailLesson}/>)}
                 </div>
               </div>}
             </div>
@@ -1104,8 +1253,9 @@ function App() {
                 filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay}
                 now={now} dates={dates} activeViewWeek={activeViewWeek} week={week}
                 breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo}
-                colorFor={colorFor} onOpen={openDetailLesson} getNote={getNote} roomInfoFor={roomInfoFor}
-                selectedLesson={detail} showStrip={false}
+                colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor}
+                onOpen={openDetailLesson} getNote={getNote} roomInfoFor={roomInfoFor}
+                selectedLesson={detail} showStrip={false} hideBreaks={layout.hideBreaks}
               />
             </div>
           </aside>
@@ -1119,6 +1269,7 @@ function App() {
             accountScope={avatarIdentity?.id || "local"}
             contextPayload={aiContextPayload}
             onNavigate={room=>setMapState({room})}
+            onOpenCompare={()=>setCompareOpen(true)}
             onAddCustom={addCustomLesson}
             onSaveNote={saveNoteByCourseName}
             onOpenUrl={url=>api.openUpdateUrl?.(url)}
@@ -1143,6 +1294,10 @@ function App() {
             floorDraft={floorDraft}
             setFloorDraft={setFloorDraft}
             saveFloor={saveRoomFloor}
+            courseOverride={courseOverrides[courseOvKey(detail)] || courseOverrides[lessonColorKey(detail)]}
+            onUpdateOverride={updateCourseOverride}
+            activeViewWeek={activeViewWeek}
+            onNotify={notifyUi}
             onOpenMap={r=>setMapState({room:r})}
             onDelete={removeCustomLesson}
             onClose={()=>setDetail(null)}
@@ -1150,8 +1305,8 @@ function App() {
         </aside>}
       </div>
 
-      {/* 移动端原生毛玻璃底部 Tab Bar（中间凸起 AI 助手主入口） */}
-      {isMobile && <nav className="ios-tabbar has-ai" aria-label="主导航">
+      {/* 移动端原生毛玻璃底部 Tab Bar（顶栏极简模式自动隐藏以释放底部空间） */}
+      {isMobile && layout.preset!=="topbar" && <nav className="ios-tabbar has-ai" aria-label="主导航">
         <button type="button" className={mobileTab==="day"?"active":""} onClick={()=>{if(view==="all")setView("current");setMobileTab("day");}}>
           <Icon name="calendar" size={20}/><span>按日</span>
         </button>
@@ -1188,6 +1343,10 @@ function App() {
           floorDraft={floorDraft}
           setFloorDraft={setFloorDraft}
           saveFloor={saveRoomFloor}
+          courseOverride={courseOverrides[courseOvKey(detail)] || courseOverrides[lessonColorKey(detail)]}
+          onUpdateOverride={updateCourseOverride}
+          activeViewWeek={activeViewWeek}
+          onNotify={notifyUi}
           onOpenMap={r=>{setDetail(null);setMapState({room:r});}}
           onDelete={removeCustomLesson}
           onClose={()=>setDetail(null)}
@@ -1199,7 +1358,10 @@ function App() {
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable} avatarUrl={avatarUrl} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}/>}
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
-    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} isMobile={isMobile} close={()=>setThemeOpen(false)}/>}
+    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} isMobile={isMobile} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
+    {compareOpen&&<CompareDialog myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}
+    {statsOpen&&<StatsDialog lessons={lessons} currentWeek={week||activeViewWeek||1} nowDay={now.day} displayNameFor={displayNameFor} close={()=>setStatsOpen(false)}/>}
+    {posterOpen&&<PosterDialog weekTitle={weekTitleText} subtitle={[student?.ClassName||snap?.Term||"",monthHeading].filter(Boolean).join(" · ")} visibleDayIndices={visibleDayIndices} dates={dates} rows={rows} columns={columns} colorFor={colorFor} displayNameFor={displayNameFor} wallpaper={wallpaper} cardStyle={layout.cardStyle} api={api} onNotify={notifyUi} close={()=>setPosterOpen(false)}/>}
     {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} platform={model.notify?.platform||"desktop"} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} api={api} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}

@@ -1,11 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  CARD_STYLES, DEFAULT_LAYOUT, FONT_SCALES, GRID_LINES, LAYOUT_PRESETS,
-  RADIUS_MODES, TEXT_ALIGNS, THEME_PALETTES, WEEKEND_MODES,
-  copyText, days, formatBytes, fullDays
-} from "../utils/platform.mjs";
+import { copyText, days, formatBytes, fullDays } from "../utils/platform.mjs";
 import { Dialog, Icon, Spinner } from "./Primitives.jsx";
-import { ThemeEmblem } from "./ThemeDecor.jsx";
 
 export function ConfirmDialog({title,message,confirmText,onConfirm,close}) {
   return <Dialog title={title} close={close} className="confirm-dialog">
@@ -149,17 +144,17 @@ export function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout
       </div>
 
       <label>学号 / 教工号
-        <input id="login-user" type="text" autoComplete="username" value={username} placeholder="请输入学号或教工号" disabled={auth.busy} autoFocus={!username} onChange={e=>setUsername(e.target.value)}/>
+        <input id="login-user" type="text" autoComplete="username" value={username} disabled={auth.busy} autoFocus={!username} onChange={e=>setUsername(e.target.value)}/>
       </label>
       <label>教务密码
         <div className="pwd-wrap">
-          <input id="login-pass" type={showPwd?"text":"password"} autoComplete="current-password" value={password} placeholder="请输入教务系统密码" disabled={auth.busy} autoFocus={!!username} onChange={e=>setPassword(e.target.value)}/>
+          <input id="login-pass" type={showPwd?"text":"password"} autoComplete="current-password" value={password} disabled={auth.busy} autoFocus={!!username} onChange={e=>setPassword(e.target.value)}/>
           <button type="button" className="pwd-toggle" onClick={()=>setShowPwd(v=>!v)} disabled={auth.busy}>{showPwd?"隐藏":"显示"}</button>
         </div>
       </label>
       {auth.captcha&&<label>验证码
         <div className="captcha-row">
-          <input id="login-captcha" type="text" value={captcha} placeholder="请输入验证码" disabled={auth.busy} onChange={e=>setCaptcha(e.target.value)}/>
+          <input id="login-captcha" type="text" value={captcha} disabled={auth.busy} onChange={e=>setCaptcha(e.target.value)}/>
           <button type="button" className="captcha-btn" title="点击刷新验证码" disabled={auth.busy} onClick={()=>api.refreshCaptcha()}>
             <img src={auth.captcha} alt="验证码"/>
           </button>
@@ -266,7 +261,7 @@ export function ShareDialog({model,api,initialTab="publish",close,openLegal,onNo
           </div>
         )}
         <label>共享链接或 6 位短码
-          <input id="share-url-input" type="text" value={importUrl} placeholder="https://class.violet27chen.com/xxxxxx" disabled={isBusy} onChange={e=>setImportUrl(e.target.value)}/>
+          <input id="share-url-input" type="text" value={importUrl} disabled={isBusy} onChange={e=>setImportUrl(e.target.value)}/>
         </label>
         <footer>
           {share.mode==="shared" && <button type="button" className="btn-danger" disabled={isBusy} onClick={()=>startAction("unsub",()=>api.unsubscribeShare())}>
@@ -352,7 +347,6 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
         <label className="pref-row">
           <div className="pref-copy">
             <strong>课前 30 分钟提醒</strong>
-            <span>开课前通过系统通知提醒教室与时间</span>
           </div>
           <input type="checkbox" className="ios-switch" checked={n.enabled!==false} onChange={e=>{
             const on=e.target.checked;
@@ -364,7 +358,6 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           <label className="pref-row">
             <div className="pref-copy">
               <strong>顶部灵动岛胶囊</strong>
-              <span>课前 30 分钟在顶部挖孔处显示实时倒计时</span>
             </div>
             <input type="checkbox" className="ios-switch" checked={n.liveIsland!==false} disabled={n.enabled===false} onChange={e=>{
               const on=e.target.checked;
@@ -375,7 +368,6 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           <label className="pref-row">
             <div className="pref-copy">
               <strong>同步到系统日历</strong>
-              <span>联动手机原生原子岛 / 流体云 / 实况窗</span>
             </div>
             <input type="checkbox" className="ios-switch" checked={Boolean(n.calendarSync)} onChange={e=>update({calendarSync:e.target.checked})}/>
           </label>
@@ -383,14 +375,12 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           <label className="pref-row">
             <div className="pref-copy">
               <strong>关闭窗口时最小化至托盘</strong>
-              <span>保持后台运行以准时推送上课通知</span>
             </div>
             <input type="checkbox" className="ios-switch" checked={n.closeToTray!==false} onChange={e=>update({closeToTray:e.target.checked})}/>
           </label>
           <label className="pref-row">
             <div className="pref-copy">
               <strong>开机静默自启进托盘</strong>
-              <span>系统启动后自动驻留托盘并按时同步</span>
             </div>
             <input type="checkbox" className="ios-switch" checked={Boolean(n.autoStart)} onChange={e=>update({autoStart:e.target.checked})}/>
           </label>
@@ -517,7 +507,7 @@ export function UpdateDialog({update,pending,platform="desktop",api,close,onRetr
   const checking=Boolean(u.checking || pending);
   const sizeLabel=formatBytes(u.assetSize);
   const resStatus=u.lastResult?.status || "";
-  const curVer=u.currentVersion || "0.0.4";
+  const curVer=u.currentVersion || "0.0.5";
   const plat=u.platform || platform;
   const isAndroid=plat==="android";
   const isWindows=plat==="windows" || plat==="desktop";
@@ -676,7 +666,7 @@ export function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
         <button type="button" className={!isExam?"active":""} onClick={()=>setIsExam(false)}>自定义课程</button>
         <button type="button" className={isExam?"active exam":""} onClick={()=>setIsExam(true)}>考试日程</button>
       </div>
-      <label className="field"><span>{isExam?"考试科目":"课程 / 活动名称"}</span><input type="text" autoFocus value={name} onChange={e=>{setName(e.target.value);setErr("");}} placeholder={isExam?"例如：高等数学期末考":"例如：选修课 / 社团例会"}/></label>
+      <label className="field"><span>{isExam?"考试科目":"课程 / 活动名称"}</span><input type="text" autoFocus value={name} onChange={e=>{setName(e.target.value);setErr("");}}/></label>
       <div className="custom-grid-2">
         <label className="field"><span>星期</span>
           <select value={dayIdx} onChange={e=>setDayIdx(Number(e.target.value))}>
@@ -690,11 +680,11 @@ export function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
         </label>
       </div>
       <div className="custom-grid-2">
-        <label className="field"><span>周次</span><input type="text" value={weeks} onChange={e=>setWeeks(e.target.value)} placeholder="如 16周 或 1-16周"/></label>
-        <label className="field"><span>教室 / 考场</span><input type="text" value={room} onChange={e=>setRoom(e.target.value)} placeholder="如 第一教学楼 305"/></label>
+        <label className="field"><span>周次</span><input type="text" value={weeks} onChange={e=>setWeeks(e.target.value)}/></label>
+        <label className="field"><span>教室 / 考场</span><input type="text" value={room} onChange={e=>setRoom(e.target.value)}/></label>
       </div>
-      <label className="field"><span>教师 / 监考（选填）</span><input type="text" value={teacher} onChange={e=>setTeacher(e.target.value)} placeholder="选填"/></label>
-      <label className="field"><span>备注（选填）</span><input type="text" value={note} onChange={e=>setNote(e.target.value)} placeholder="例如：闭卷考试、带计算器与学生证"/></label>
+      <label className="field"><span>教师 / 监考</span><input type="text" value={teacher} onChange={e=>setTeacher(e.target.value)}/></label>
+      <label className="field"><span>备注</span><input type="text" value={note} onChange={e=>setNote(e.target.value)}/></label>
       {err && <p className="err-msg">{err}</p>}
       <footer>
         <button type="button" className="btn-ghost" onClick={close}>取消</button>
@@ -704,388 +694,3 @@ export function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
   </Dialog>;
 }
 
-function LayoutWireframe({ id }) {
-  if (id === "topbar") {
-    return (
-      <div className="lw-box lw-topbar" aria-hidden="true">
-        <span className="lw-top-strip"/>
-        <div className="lw-grid">
-          <span className="lw-c c1"/><span className="lw-c c2"/><span className="lw-c c3"/>
-          <span className="lw-c c4"/><span className="lw-c c5"/><span className="lw-c c6"/>
-        </div>
-      </div>
-    );
-  }
-  if (id === "split") {
-    return (
-      <div className="lw-box lw-split" aria-hidden="true">
-        <div className="lw-grid">
-          <span className="lw-c c1"/><span className="lw-c c2"/><span className="lw-c c3"/>
-          <span className="lw-c c4"/><span className="lw-c c5"/><span className="lw-c c6"/>
-        </div>
-        <div className="lw-agenda">
-          <span/><span/><span/>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className={"lw-box lw-"+id} aria-hidden="true">
-      {id !== "focus" && <span className="lw-sb"/>}
-      <div className="lw-grid">
-        <span className="lw-c c1"/><span className="lw-c c2"/><span className="lw-c c3"/>
-        <span className="lw-c c4"/><span className="lw-c c5"/><span className="lw-c c6"/>
-      </div>
-    </div>
-  );
-}
-
-export function ThemeDialog({themeMode,setThemeMode,palette,setPalette,layout,updateLayout,isMobile=false,close}) {
-  const [tab,setTab]=useState("theme"); // "theme" | "layout"
-  const [cat,setCat]=useState("all");
-  const curLayout=layout || DEFAULT_LAYOUT;
-  const modes=[
-    {id:"light",label:"浅色",icon:"sun"},
-    {id:"auto",label:"跟随系统",icon:"monitor"},
-    {id:"dark",label:"深色",icon:"moon"}
-  ];
-  const motifPalettes=THEME_PALETTES.filter(p=>p.group==="motif");
-  const coolPalettes=THEME_PALETTES.filter(p=>p.group==="cool");
-  const softPalettes=THEME_PALETTES.filter(p=>p.group==="soft");
-  const cats=[
-    {id:"all",label:`全部 (${THEME_PALETTES.length})`},
-    {id:"motif",label:`意境元素 (${motifPalettes.length})`},
-    {id:"cool",label:`酷炫机能 (${coolPalettes.length})`},
-    {id:"soft",label:`少女清新 (${softPalettes.length})`}
-  ];
-
-  const renderCard=p=>{
-    const active=palette===p.id;
-    const pillBg=p.swatch2 ? `linear-gradient(90deg, ${p.swatch}, ${p.swatch2})` : p.swatch;
-    return (
-      <button
-        key={p.id}
-        type="button"
-        role="radio"
-        aria-checked={active}
-        className={"theme-card"+(active?" active":"")+(p.darkPreview?" is-cool":"")}
-        onClick={()=>setPalette(p.id)}
-      >
-        <div className="tc-preview" style={{background:p.bg}}>
-          <span className="tc-side" style={{background:p.swatch,opacity:p.darkPreview?0.26:0.18}}/>
-          <div className="tc-lines">
-            <span className="tc-pill" style={{background:pillBg}}/>
-            <span className="tc-bar" style={{background:p.swatch2||p.swatch,opacity:p.darkPreview?0.36:0.28}}/>
-          </div>
-          {p.id!=="apple" && (
-            <span className="tc-emblem" style={{color:p.swatch2||p.swatch}}>
-              <ThemeEmblem palette={p.id} size={17}/>
-            </span>
-          )}
-        </div>
-        <div className="tc-meta">
-          <div className="tc-title-row">
-            <span className="tc-dot" style={{background:pillBg}}/>
-            <strong>{p.name}</strong>
-          </div>
-          <div className="tc-sub-row">
-            <small>{p.desc}</small>
-            {p.motif && <span className="tc-motif-tag">{p.motif}</span>}
-          </div>
-        </div>
-        {active && <span className="tc-check" aria-hidden="true"><Icon name="check" size={12}/></span>}
-      </button>
-    );
-  };
-
-  return <Dialog title="主题与排版布局" close={close} className="theme-dialog">
-    <div className="theme-box">
-      <div className="theme-top-tabs" role="tablist" aria-label="外观分类">
-        <button type="button" role="tab" aria-selected={tab==="theme"} className={tab==="theme"?"active":""} onClick={()=>setTab("theme")}>
-          <Icon name="palette" size={14}/><span>配色主题 ({THEME_PALETTES.length})</span>
-        </button>
-        <button type="button" role="tab" aria-selected={tab==="layout"} className={tab==="layout"?"active":""} onClick={()=>setTab("layout")}>
-          <Icon name="grid" size={14}/><span>排版布局</span>
-        </button>
-      </div>
-
-      {tab==="theme" ? (
-        <>
-          <div className="theme-sec">
-            <span className="theme-sec-label">明暗外观</span>
-            <div className="theme-mode-seg" role="radiogroup" aria-label="明暗模式">
-              {modes.map(m=>(
-                <button
-                  key={m.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={themeMode===m.id}
-                  className={themeMode===m.id?"active":""}
-                  onClick={()=>setThemeMode(m.id)}
-                >
-                  <Icon name={m.icon} size={14}/>
-                  <span>{m.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="theme-cat-bar" role="tablist" aria-label="主题分类">
-            {cats.map(c=>(
-              <button
-                key={c.id}
-                type="button"
-                role="tab"
-                aria-selected={cat===c.id}
-                className={"theme-cat-pill"+(cat===c.id?" active":"")}
-                onClick={()=>setCat(c.id)}
-              >
-                {c.label}
-              </button>
-            ))}
-            {themeMode!=="dark" && (
-              <button type="button" className="theme-dark-tip" onClick={()=>setThemeMode("dark")}>
-                <Icon name="moon" size={11}/><span>切至深色</span>
-              </button>
-            )}
-          </div>
-
-          {(cat==="all" || cat==="motif") && <div className="theme-sec">
-            <span className="theme-sec-label">意境与特色元素</span>
-            <div className="theme-grid" role="radiogroup" aria-label="意境元素主题">
-              {motifPalettes.map(renderCard)}
-            </div>
-          </div>}
-
-          {(cat==="all" || cat==="cool") && <div className="theme-sec">
-            <span className="theme-sec-label">酷炫与机能风</span>
-            <div className="theme-grid" role="radiogroup" aria-label="酷炫配色主题">
-              {coolPalettes.map(renderCard)}
-            </div>
-          </div>}
-
-          {(cat==="all" || cat==="soft") && <div className="theme-sec">
-            <span className="theme-sec-label">少女与清新经典</span>
-            <div className="theme-grid" role="radiogroup" aria-label="少女与经典配色主题">
-              {softPalettes.map(renderCard)}
-            </div>
-          </div>}
-        </>
-      ) : (
-        <>
-          <div className="theme-sec">
-            <span className="theme-sec-label">整体排版架构（8 套风格）</span>
-            <div className="theme-grid" role="radiogroup" aria-label="排版风格">
-              {LAYOUT_PRESETS.map(lp=>{
-                const active=curLayout.preset===lp.id;
-                return (
-                  <button
-                    key={lp.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    className={"theme-card layout-card"+(active?" active":"")}
-                    onClick={()=>updateLayout?.({preset:lp.id})}
-                  >
-                    <LayoutWireframe id={lp.id}/>
-                    <div className="tc-meta">
-                      <strong>{lp.name}</strong>
-                      <small className="lc-desc">{lp.desc}</small>
-                    </div>
-                    {active && <span className="tc-check" aria-hidden="true"><Icon name="check" size={12}/></span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="theme-sec">
-            <span className="theme-sec-label">课程卡片样式（6 种风格）</span>
-            <div className="card-style-grid six-cols" role="radiogroup" aria-label="课程卡片样式">
-              {CARD_STYLES.map(cs=>{
-                const active=curLayout.cardStyle===cs.id;
-                return (
-                  <button
-                    key={cs.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    className={"cs-card"+(active?" active":"")}
-                    onClick={()=>updateLayout?.({cardStyle:cs.id})}
-                  >
-                    <span className={"cs-sample cs-"+cs.id}>高数</span>
-                    <strong>{cs.name}</strong>
-                    <small>{cs.desc}</small>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="theme-sec">
-            <span className="theme-sec-label">周表列显示</span>
-            <div className="theme-mode-seg" role="radiogroup" aria-label="周表列模式">
-              {WEEKEND_MODES.map(wm=>(
-                <button
-                  key={wm.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={curLayout.weekendMode===wm.id}
-                  className={curLayout.weekendMode===wm.id?"active":""}
-                  onClick={()=>updateLayout?.({weekendMode:wm.id})}
-                >
-                  <span>{wm.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="layout-pair-row">
-            <div className="theme-sec">
-              <span className="theme-sec-label">文字对齐</span>
-              <div className="theme-mode-seg two-col" role="radiogroup" aria-label="文字对齐">
-                {TEXT_ALIGNS.map(ta=>(
-                  <button
-                    key={ta.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={curLayout.textAlign===ta.id}
-                    className={curLayout.textAlign===ta.id?"active":""}
-                    onClick={()=>updateLayout?.({textAlign:ta.id})}
-                  >
-                    <span>{ta.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="theme-sec">
-              <span className="theme-sec-label">卡片圆角</span>
-              <div className="theme-mode-seg" role="radiogroup" aria-label="卡片圆角">
-                {RADIUS_MODES.map(rm=>(
-                  <button
-                    key={rm.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={curLayout.radius===rm.id}
-                    className={curLayout.radius===rm.id?"active":""}
-                    onClick={()=>updateLayout?.({radius:rm.id})}
-                  >
-                    <span>{rm.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="layout-pair-row">
-            <div className="theme-sec">
-              <span className="theme-sec-label">课表字号</span>
-              <div className="theme-mode-seg" role="radiogroup" aria-label="课表字号">
-                {FONT_SCALES.map(fs=>(
-                  <button
-                    key={fs.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={curLayout.fontScale===fs.id}
-                    className={curLayout.fontScale===fs.id?"active":""}
-                    onClick={()=>updateLayout?.({fontScale:fs.id})}
-                  >
-                    <span>{fs.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="theme-sec">
-              <span className="theme-sec-label">网格线风格</span>
-              <div className="theme-mode-seg" role="radiogroup" aria-label="网格线风格">
-                {GRID_LINES.map(gl=>(
-                  <button
-                    key={gl.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={curLayout.gridLines===gl.id}
-                    className={curLayout.gridLines===gl.id?"active":""}
-                    onClick={()=>updateLayout?.({gridLines:gl.id})}
-                  >
-                    <span>{gl.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {!isMobile && curLayout.preset!=="topbar" && <div className="theme-sec">
-            <span className="theme-sec-label">桌面侧边栏位置</span>
-            <div className="theme-mode-seg two-col" role="radiogroup" aria-label="侧边栏位置">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={curLayout.sidebarPos!=="right"}
-                className={curLayout.sidebarPos!=="right"?"active":""}
-                onClick={()=>updateLayout?.({sidebarPos:"left"})}
-              >
-                <span>经典左侧</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={curLayout.sidebarPos==="right"}
-                className={curLayout.sidebarPos==="right"?"active":""}
-                onClick={()=>updateLayout?.({sidebarPos:"right"})}
-              >
-                <span>反转右侧</span>
-              </button>
-            </div>
-          </div>}
-
-          <div className="theme-sec">
-            <span className="theme-sec-label">周表细节开关</span>
-            <div className="layout-toggles">
-              <label className="layout-toggle-row">
-                <div>
-                  <strong>周表卡片显示教师姓名</strong>
-                  <small>关闭时仅保留课程名与教室，视野更清爽</small>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(curLayout.showTeacher)}
-                  onChange={e=>updateLayout?.({showTeacher:e.target.checked})}
-                />
-              </label>
-              <label className="layout-toggle-row">
-                <div>
-                  <strong>节次栏显示上下课时间</strong>
-                  <small>关闭可收窄左侧节次列，为课程腾出更宽空间</small>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={curLayout.showTime!==false}
-                  onChange={e=>updateLayout?.({showTime:e.target.checked})}
-                />
-              </label>
-              <label className="layout-toggle-row">
-                <div>
-                  <strong>隐藏午休 / 晚休横条</strong>
-                  <small>开启后上午、下午、晚课紧密相连，一屏显示更多节次</small>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={Boolean(curLayout.hideBreaks)}
-                  onChange={e=>updateLayout?.({hideBreaks:e.target.checked})}
-                />
-              </label>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-    <footer>
-      {tab==="layout" && (
-        <button type="button" className="btn-ghost" style={{marginRight:"auto"}} onClick={()=>updateLayout?.({...DEFAULT_LAYOUT})}>恢复默认排版</button>
-      )}
-      <button type="button" className="btn-primary" onClick={close}>完成</button>
-    </footer>
-  </Dialog>;
-}

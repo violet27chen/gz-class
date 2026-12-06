@@ -1,6 +1,8 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AI_CHAT_API_URL, copyText } from "../utils/platform.mjs";
 import { Icon, Spinner } from "./Primitives.jsx";
+import { AiConfigDialog } from "./AiConfigDialog.jsx";
+import { readSavedAiConfig, streamDirectOpenAi } from "../utils/aiConfig.mjs";
 
 const AI_SESSIONS_PREFIX = "gz_ai_sessions_v1";
 const LEGACY_HISTORY_KEY = "gz_ai_chat_history_v1";
@@ -9,6 +11,7 @@ const MAX_MESSAGES_PER_SESSION = 60;
 
 const QUICK_PROMPTS = [
   { label: "今天还有什么课？", text: "今天还有什么课？" },
+  { label: "找我和 TA 共同空课", text: "帮我查一下我和室友/对象本周有哪些共同空课？" },
   { label: "明天哪节有空课？", text: "明天有哪些空闲大节？" },
   { label: "广职实时天气", text: "查一下广职南宁校园今天的实时天气，需要带伞吗？" },
   { label: "导航去下节课", text: "帮我导航去下节课的教室" },
@@ -318,6 +321,7 @@ const MessageBubble = memo(function MessageBubble({
   onRegenerate,
   onDelete,
   onNavigate,
+  onOpenCompare,
   onOpenUrl,
   onCopyCode
 }) {
@@ -376,6 +380,13 @@ const MessageBubble = memo(function MessageBubble({
               <Icon name="right" size={13}/>
             </button>;
           }
+          if (act.type === "open_compare") {
+            return <button key={idx} type="button" className="ai-action-btn nav" onClick={() => onOpenCompare?.()}>
+              <Icon name="users" size={14}/>
+              <span>{act.label || "打开双人课表对比"}</span>
+              <Icon name="right" size={13}/>
+            </button>;
+          }
           if (act.type === "add_custom") {
             return <div key={idx} className="ai-action-card done">
               <Icon name="check" size={14}/>
@@ -424,6 +435,7 @@ export function AiAssistantPanel({
   accountScope = "local",
   contextPayload,
   onNavigate,
+  onOpenCompare,
   onAddCustom,
   onSaveNote,
   onOpenUrl,
@@ -434,6 +446,8 @@ export function AiAssistantPanel({
   const [sessions, setSessions] = useState(() => loadSessions(storageKey));
   const [activeId, setActiveId] = useState(() => loadSessions(storageKey)[0]?.id || "");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [aiConfig, setAiConfig] = useState(readSavedAiConfig);
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState("");
 
@@ -552,6 +566,8 @@ export function AiAssistantPanel({
         applied.push({ ...act, done: Boolean(ok) });
       } else if (act.type === "navigate" && act.room) {
         applied.push(act);
+      } else if (act.type === "open_compare") {
+        applied.push(act);
       }
     }
     return applied;
@@ -603,6 +619,42 @@ export function AiAssistantPanel({
         .filter((m) => m.role === "user" || m.role === "assistant")
         .slice(-12)
         .map((m) => ({ role: m.role, content: m.content }));
+
+      if (aiConfig.mode === "custom") {
+        curStatus = `直连 ${aiConfig.model || "自定义模型"}…`;
+        scheduleFlush();
+        const directRes = await streamDirectOpenAi({
+          cfg: aiConfig,
+          messages: apiMsgs,
+          contextPayload,
+          signal: ctrl.signal,
+          onStatus: (text) => {
+            curStatus = text || "";
+            scheduleFlush();
+          },
+          onTool: (label) => {
+            if (label && !accTools.includes(label)) {
+              accTools = [...accTools, label];
+              scheduleFlush();
+            }
+          },
+          onDelta: (delta) => {
+            accText += delta;
+            curStatus = "";
+            scheduleFlush();
+          }
+        });
+        const processed = applyActions(directRes?.actions || []);
+        commitFinal({
+          id: assistantId,
+          role: "assistant",
+          content: accText.trim() || "处理完成。",
+          actions: processed,
+          toolsUsed: [...new Set([...accTools, ...(directRes?.toolsUsed || [])])],
+          mode: "custom"
+        });
+        return;
+      }
 
       const res = await fetch(AI_CHAT_API_URL, {
         method: "POST",
@@ -888,10 +940,19 @@ export function AiAssistantPanel({
               </button>
             )}
           </div>
-          <span>AI 课表助手 · 本地永久保留历史</span>
+          <span>{aiConfig.mode === "custom" ? `直连 · ${aiConfig.model}` : "官网托管"}</span>
         </div>
       </div>
       <div className="ai-head-acts">
+        <button
+          type="button"
+          className={"ai-cfg-trigger" + (aiConfig.mode === "custom" ? " is-custom" : "")}
+          title="配置 AI 模型与接口"
+          onClick={() => setConfigOpen(true)}
+        >
+          <Icon name="sparkle" size={13}/>
+          <span>{aiConfig.mode === "custom" ? "直连" : "配置"}</span>
+        </button>
         <button
           type="button"
           className={"ai-icon-btn" + (historyOpen ? " active" : "")}
@@ -944,7 +1005,7 @@ export function AiAssistantPanel({
                     value={renameDraft}
                     maxLength={36}
                     autoFocus
-                    placeholder="输入对话名称"
+                    placeholder="对话名称"
                     onChange={(e) => setRenameDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") { e.preventDefault(); commitRenameSession(s.id); }
@@ -980,7 +1041,6 @@ export function AiAssistantPanel({
           {messages.length === 0 && !showLiveHere ? (
             <div className="ai-welcome">
               <h3>有什么可以帮你查？</h3>
-              <p>已接入你的课表与校园 Agent 工具，直接用自然语言提问即可。</p>
               <div className="ai-chips">
                 {QUICK_PROMPTS.map((q) => (
                   <button key={q.label} type="button" className="ai-chip" onClick={() => sendMessage(q.text)}>
@@ -1009,6 +1069,7 @@ export function AiAssistantPanel({
                   onRegenerate={regenerateFromAssistant}
                   onDelete={deleteMessage}
                   onNavigate={onNavigate}
+                  onOpenCompare={onOpenCompare}
                   onOpenUrl={onOpenUrl}
                   onCopyCode={handleCopyCode}
                 />
@@ -1053,7 +1114,7 @@ export function AiAssistantPanel({
             rows={1}
             value={input}
             disabled={sending}
-            placeholder="问问课表、天气或导航…"
+            placeholder="提问…"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
           />
@@ -1068,6 +1129,14 @@ export function AiAssistantPanel({
           )}
         </form>
       </>
+    )}
+    {configOpen && (
+      <AiConfigDialog
+        config={aiConfig}
+        onSave={setAiConfig}
+        onNotify={onNotify}
+        close={() => setConfigOpen(false)}
+      />
     )}
   </div>;
 }

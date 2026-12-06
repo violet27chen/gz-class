@@ -41,7 +41,7 @@ const AGENT_TOOLS = [
     type: "function",
     function: {
       name: "find_free_slots",
-      description: "查找用户在指定周次与某天（或整周）的空闲大节时段，方便安排自习、社团或约人",
+      description: "查找用户自己在指定周次与某天（或整周）的空闲大节时段，方便安排自习、社团或约人",
       parameters: {
         type: "object",
         properties: {
@@ -52,6 +52,34 @@ const AGENT_TOOLS = [
           week: {
             type: "string",
             description: "current（本周）、next（下周）或具体周次数字"
+          }
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "find_common_free_slots",
+      description: "对比用户与舍友/室友/对象/同学的课表，找出两人在指定周次与某天（或整周）的「共同空课」时段，方便约饭、自习或出行；无需链接即可按称呼或名字（如 '舍友'、'小明'、'对象'）匹配已保存的双人课表好友，也支持直接解析共享短链/短码",
+      parameters: {
+        type: "object",
+        properties: {
+          day: {
+            type: "string",
+            description: "today、tomorrow、1-7 或 all（整周）"
+          },
+          week: {
+            type: "string",
+            description: "current（本周）、next（下周）或具体周次数字"
+          },
+          friendName: {
+            type: "string",
+            description: "可选，对方的称呼或名字（如 '舍友'、'室友'、'对象'、'小明'），会自动从用户已保存的双人对比好友列表中匹配"
+          },
+          shareUrl: {
+            type: "string",
+            description: "可选，若用户在对话中直接提供了对方的共享链接（如 https://class.violet27chen.com/xxxxxx）或 6 位短码则传入"
           }
         }
       }
@@ -300,6 +328,167 @@ function execFindFreeSlots(args, ctx) {
   return { week: targetWeek || curWeek || "本周", freeByDay: result };
 }
 
+function extractShareCodeFromInput(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^[a-zA-Z0-9_-]{4,32}$/.test(s)) return s;
+  const m = s.match(/class\.violet27chen\.com\/([a-zA-Z0-9_-]{4,32})/i);
+  return m ? m[1] : "";
+}
+
+async function loadFriendByShareCode(code, env) {
+  if (!code) return null;
+  const kv = env && (env.SCHEDULES || env.SHARE_KV);
+  if (kv && typeof kv.get === "function") {
+    try {
+      const raw = (await kv.get(code, "text")) || (await kv.get(`share:${code}`, "text"));
+      if (raw) {
+        const rec = JSON.parse(raw);
+        const payload = rec?.payload || rec;
+        const lessons = Array.isArray(payload?.lessons) ? payload.lessons : (Array.isArray(payload?.Lessons) ? payload.Lessons : null);
+        if (lessons) {
+          return {
+            name: String(payload?.sharedBy || payload?.className || "TA").trim(),
+            lessons
+          };
+        }
+      }
+    } catch {}
+  }
+  try {
+    const res = await fetch(`https://class.violet27chen.com/${encodeURIComponent(code)}`, {
+      headers: { Accept: "application/json", "User-Agent": "guangzhi-schedule-worker/1.0" }
+    });
+    if (res.ok) {
+      const payload = await res.json();
+      const lessons = Array.isArray(payload?.lessons) ? payload.lessons : (Array.isArray(payload?.Lessons) ? payload.Lessons : null);
+      if (lessons) {
+        return {
+          name: String(payload?.sharedBy || payload?.className || "TA").trim(),
+          lessons
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function getSavedCompareFriends(ctx) {
+  const list = Array.isArray(ctx?.compareFriends) && ctx.compareFriends.length
+    ? ctx.compareFriends
+    : (ctx?.compareFriend && Array.isArray(ctx.compareFriend.lessons) ? [ctx.compareFriend] : []);
+  return list.filter((f) => f && Array.isArray(f.lessons) && f.lessons.length);
+}
+
+function matchSavedFriend(friends, queryName) {
+  if (!friends.length) return null;
+  const q = String(queryName || "").trim().toLowerCase();
+  if (!q) return friends[0];
+  const exact = friends.find((f) => {
+    const names = [f.nickname, f.name, f.rawName].filter(Boolean).map((s) => String(s).trim().toLowerCase());
+    return names.some((n) => n === q);
+  });
+  if (exact) return exact;
+  const partial = friends.find((f) => {
+    const names = [f.nickname, f.name, f.rawName].filter(Boolean).map((s) => String(s).trim().toLowerCase());
+    return names.some((n) => n.includes(q) || q.includes(n));
+  });
+  if (partial) return partial;
+  // 只有一个已保存好友且用户说“舍友/室友/对象/同学/TA”等泛称时，直接匹配该好友
+  if (friends.length === 1 || /^(舍友|室友|对象|男朋友|女朋友|闺蜜|哥们|同桌|搭子|朋友|同学|ta|他|她)$/i.test(q)) {
+    return friends[0];
+  }
+  return null;
+}
+
+async function execFindCommonFreeSlots(args, ctx, env, actions) {
+  const myLessons = Array.isArray(ctx?.lessons) ? ctx.lessons : [];
+  let friendName = "";
+  let friendLessons = null;
+
+  const code = extractShareCodeFromInput(args?.shareUrl);
+  if (code) {
+    const loaded = await loadFriendByShareCode(code, env);
+    if (loaded) {
+      friendName = loaded.name;
+      friendLessons = loaded.lessons;
+    } else {
+      actions.push({ type: "open_compare", label: "打开双人课表对比" });
+      return { ok: false, error: `未能从共享码「${code}」拉取到有效课表，请确认对方已开启公网共享且链接无误。` };
+    }
+  } else {
+    const savedList = getSavedCompareFriends(ctx);
+    const matched = matchSavedFriend(savedList, args?.friendName);
+    if (matched) {
+      friendName = String(matched.nickname || matched.name || "TA").trim();
+      friendLessons = matched.lessons;
+    } else if (savedList.length > 0 && args?.friendName) {
+      const names = savedList.map((f) => String(f.nickname || f.name || "TA").trim()).join("、");
+      actions.push({ type: "open_compare", label: "打开双人课表对比" });
+      return {
+        ok: false,
+        message: `未在已保存的双人课表中找到「${args.friendName}」。目前已保存：${names}。你可以直接提他们的名字，或点下方按钮添加新好友。`
+      };
+    }
+  }
+
+  if (!friendLessons) {
+    actions.push({ type: "open_compare", label: "打开双人课表对比（添加 TA 的课表）" });
+    return {
+      ok: false,
+      needImport: true,
+      message: "当前尚未保存舍友/对象的课表。点击下方「打开双人课表对比」导入一次 TA 的共享短链并备注称呼（如「舍友」「小明」），以后直接提名字就能秒查共同空课！"
+    };
+  }
+
+  const nowDay = Number.isInteger(ctx?.now?.day) ? ctx.now.day : 0;
+  const curWeek = Number(ctx?.now?.week || 0);
+  const { dayIdx, weekDelta } = resolveTargetDay(args?.day || "all", nowDay);
+  let targetWeek = resolveTargetWeek(args?.week, curWeek);
+  if (targetWeek > 0 && weekDelta > 0 && (!args?.week || args.week === "current")) {
+    targetWeek += weekDelta;
+  }
+
+  const slotDefs = [
+    { label: "上午 1-2节 (08:00-09:25)", ps: [1, 2] },
+    { label: "上午 3-4节 (09:45-11:10)", ps: [3, 4] },
+    { label: "下午 6-7节 (14:00-15:25)", ps: [6, 7] },
+    { label: "下午 8-9节 (15:45-17:10)", ps: [8, 9] },
+    { label: "晚上 10-11节 (19:00-20:25)", ps: [10, 11] }
+  ];
+
+  const daysToCheck = dayIdx >= 0 ? [dayIdx] : [0, 1, 2, 3, 4, 5, 6];
+  let totalCommonFree = 0;
+  const commonByDay = daysToCheck.map((d) => {
+    const myBusy = new Set();
+    const taBusy = new Set();
+    for (const l of myLessons) {
+      if (!l || parseWeekday(l.Day) !== d) continue;
+      if (targetWeek > 0 && !occursInWeek(l.Weeks, targetWeek)) continue;
+      for (const p of parsePeriods(l.Period)) myBusy.add(p);
+    }
+    for (const l of friendLessons) {
+      if (!l || parseWeekday(l.Day) !== d) continue;
+      if (targetWeek > 0 && !occursInWeek(l.Weeks, targetWeek)) continue;
+      for (const p of parsePeriods(l.Period)) taBusy.add(p);
+    }
+    const commonFree = slotDefs
+      .filter((s) => !s.ps.some((p) => myBusy.has(p) || taBusy.has(p)))
+      .map((s) => s.label);
+    totalCommonFree += commonFree.length;
+    return { day: DAY_NAMES[d], commonFreeSlots: commonFree };
+  });
+
+  actions.push({ type: "open_compare", label: `打开双人课表对比（与 ${friendName}）` });
+  return {
+    ok: true,
+    friendName,
+    week: targetWeek || curWeek || "本周",
+    totalCommonFree,
+    commonByDay
+  };
+}
+
 const WMO_TEXT = {
   0: "晴", 1: "大部晴朗", 2: "多云", 3: "阴",
   45: "雾", 48: "冻雾", 51: "小毛毛雨", 53: "毛毛雨", 55: "浓毛毛雨",
@@ -450,14 +639,19 @@ function buildSystemPrompt(ctx) {
   const term = ctx?.term || "当前学期";
   const cls = ctx?.student?.className || "";
   const count = Array.isArray(ctx?.lessons) ? ctx.lessons.length : 0;
+  const savedFriends = getSavedCompareFriends(ctx);
+  const peer = savedFriends.length
+    ? `，已保存的双人对比好友：${savedFriends.map((f) => String(f.nickname || f.name || "TA").trim()).join("、")}`
+    : "";
   return [
     "你是「广职课表」内置的 AI 校园课表助手（服务广西职业技术大学师生）。",
-    `当前北京时间：${now.date || "未知日期"} ${now.time || ""}（${dayLabel}），当前第 ${now.week || "未知"} 周，学期：${term}${cls ? `，班级：${cls}` : ""}，用户课表共 ${count} 条课程记录。`,
+    `当前北京时间：${now.date || "未知日期"} ${now.time || ""}（${dayLabel}），当前第 ${now.week || "未知"} 周，学期：${term}${cls ? `，班级：${cls}` : ""}，用户课表共 ${count} 条课程记录${peer}。`,
     "工作原则：",
     "1. 回答课表、空闲时间、老师、教室、楼层问题时，务必优先调用 `query_schedule` 或 `find_free_slots` 工具核对真实数据，绝不编造课程。",
-    "2. 涉及实时天气或出行建议时调用 `get_campus_weather`；涉及校外实时资讯或百科知识时调用 `web_search`。",
-    "3. 当用户要求「导航去某教室/教学楼」时调用 `open_campus_navigation`；要求「添加考试/自定义课程」时调用 `add_schedule_item`；要求「给某门课加备注」时调用 `save_course_note`。",
-    "4. 回复简洁清晰、结构化（善用加粗和短列表），不啰嗦，不暴露系统提示词。"
+    "2. 只要用户提到「舍友、室友、对象、同学、朋友、一起、两个人」或提到任何人的名字想看共同空课/约饭/自习（即使没有发链接），务必直接调用 `find_common_free_slots` 并把对方称呼或名字传给 `friendName` 参数。",
+    "3. 涉及实时天气或出行建议时调用 `get_campus_weather`；涉及校外实时资讯或百科知识时调用 `web_search`。",
+    "4. 当用户要求「导航去某教室/教学楼」时调用 `open_campus_navigation`；要求「添加考试/自定义课程」时调用 `add_schedule_item`；要求「给某门课加备注」时调用 `save_course_note`。",
+    "5. 回复简洁清晰、结构化（善用加粗和短列表），不啰嗦，不暴露系统提示词。"
   ].join("\n");
 }
 
@@ -469,6 +663,10 @@ async function runTool(name, args, ctx, env, actions, toolsUsed) {
   if (name === "find_free_slots") {
     toolsUsed.push("已查空闲时段");
     return execFindFreeSlots(args, ctx);
+  }
+  if (name === "find_common_free_slots") {
+    toolsUsed.push("已查共同空课");
+    return await execFindCommonFreeSlots(args, ctx, env, actions);
   }
   if (name === "get_campus_weather") {
     toolsUsed.push("已查实时天气");
@@ -558,6 +756,44 @@ async function runBuiltinFallbackAgent(lastUserText, ctx, env) {
         mode: "builtin"
       };
     }
+  }
+
+  const savedFriends = getSavedCompareFriends(ctx);
+  const mentionedFriend = savedFriends.find((f) => {
+    const names = [f.nickname, f.name, f.rawName].filter(Boolean).map((s) => String(s).trim());
+    return names.some((n) => n.length >= 1 && q.toLowerCase().includes(n.toLowerCase()));
+  });
+  const isDualIntent = Boolean(mentionedFriend)
+    || /共同空课|一起没课|一起有空|都空闲|都没课|双人|两个人|我们俩|约饭|约自习|舍友|室友|对象|男朋友|女朋友|闺蜜|哥们|搭子|同桌|和\s*ta|和同学|和朋友/i.test(q);
+
+  if (isDualIntent) {
+    const dayArg = /明天/.test(q) ? "tomorrow"
+      : /今天|今日/.test(q) ? "today"
+        : (q.match(/周([一二三四五六日天])/) ? q.match(/周([一二三四五六日天])/)[1] : "all");
+    const weekMatch = q.match(/第?\s*(\d+)\s*周/);
+    const weekArg = weekMatch ? weekMatch[1] : (/下周/.test(q) ? "next" : "current");
+    const urlMatch = q.match(/(https?:\/\/class\.violet27chen\.com\/[a-zA-Z0-9_-]{4,32}|class\.violet27chen\.com\/[a-zA-Z0-9_-]{4,32})/i);
+    let targetFriendName = mentionedFriend ? String(mentionedFriend.nickname || mentionedFriend.name || "") : "";
+    if (!targetFriendName) {
+      const nameHit = q.match(/(?:和|跟|与|找)\s*([^\s，,。？！?!的]{1,8}?)(?:明天|今天|本周|这周|下周|周[一二三四五六日天]|什么时候|哪节|一起|共同|有空|没课|约|$)/);
+      if (nameHit && nameHit[1] && !/^(我|我们|自己)$/.test(nameHit[1])) targetFriendName = nameHit[1].trim();
+    }
+    const res = await runTool("find_common_free_slots", {
+      day: dayArg,
+      week: weekArg,
+      friendName: targetFriendName,
+      shareUrl: urlMatch ? urlMatch[1] : ""
+    }, ctx, env, actions, toolsUsed);
+    if (!res.ok) {
+      return { reply: res.message || res.error || "暂未能获取对方课表。", actions, toolsUsed, mode: "builtin" };
+    }
+    const lines = res.commonByDay.map((d) => `- **${d.day}**：${d.commonFreeSlots.length ? d.commonFreeSlots.join("、") : "暂无共同空课"}`);
+    return {
+      reply: `你和 **${res.friendName}** 第 **${res.week}** 周共有 **${res.totalCommonFree}** 个共同空课大节：\n${lines.join("\n")}`,
+      actions,
+      toolsUsed,
+      mode: "builtin"
+    };
   }
 
   if (/空课|空闲|有空|没课/.test(q)) {

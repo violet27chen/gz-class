@@ -1,9 +1,16 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   courseToneIndex, lessonColorKey, lessonEndTime, lessonStartTime,
   level, occurs, periods, weekDates, weekday, weekNumber
 } from "../clock.mjs";
-import { days, fullDays, shortDays } from "../utils/platform.mjs";
+import { compressImageFile, days, fullDays, sha256HexSync, shortDays } from "../utils/platform.mjs";
+import { deleteVideoMedia, isIdbMediaRef, isVideoFile, saveVideoMedia, useResolvedMedia } from "../utils/mediaStore.mjs";
+
+function CardBgVideo({src}) {
+  const media=useResolvedMedia(src);
+  if(!media.isVideo || !media.url) return null;
+  return <video className="card-bg-video" src={media.url} autoPlay loop muted playsInline aria-hidden="true"/>;
+}
 import { Icon } from "./Primitives.jsx";
 
 // macOS Calendar 风格迷你月历（显示当前查看周所在月份，支持直接点选跳转周与天）
@@ -71,14 +78,52 @@ export function LessonInspectorBody({
   lesson,colorIdx,calendar,roomInfo,noteText,
   noteDraft,setNoteDraft,saveNote,
   floorEditOpen,setFloorEditOpen,floorDraft,setFloorDraft,saveFloor,
+  courseOverride,onUpdateOverride,activeViewWeek,onNotify,
   onOpenMap,onDelete,onClose,isSheet=false
 }) {
+  const [customOpen,setCustomOpen]=useState(false);
+  const [aliasDraft,setAliasDraft]=useState("");
+  const bgInputRef=useRef(null);
   if(!lesson) return null;
   const start=lessonStartTime(lesson,calendar);
   const end=lessonEndTime(lesson,calendar);
   const timeText=[lesson.Day,lesson.Period,start?`${start}–${end||""}`:""].filter(Boolean).join(" · ");
+  const displayName=(courseOverride?.alias||"").trim() || lesson.Name;
+  const isHiddenThisWeek=Boolean(activeViewWeek>0 && Array.isArray(courseOverride?.hiddenWeeks) && courseOverride.hiddenWeeks.includes(activeViewWeek));
+  const swatches=["#007AFF","#FF2D55","#FF9500","#AF52DE","#30B0C7","#5856D6","#34C759","#FF3B30","#32ADE6","#A2845E","#00C7BE","#D97706","#E11D48","#636366"];
+
+  async function handlePickCourseBg(e) {
+    const file=e.target?.files?.[0];
+    if(e.target) e.target.value="";
+    if(!file) return;
+    try {
+      const courseKey="course:"+sha256HexSync(String(lesson?.Name||"").trim() || "item").slice(0,16);
+      if(isVideoFile(file)) {
+        const ref=await saveVideoMedia(courseKey,file,{maxBytes:16*1024*1024});
+        onUpdateOverride?.(lesson,{bgImage:ref});
+        onNotify?.("ok",`已为「${displayName}」设置专属动态视频背景！`);
+      } else {
+        if(isIdbMediaRef(courseOverride?.bgImage)) await deleteVideoMedia(courseOverride.bgImage);
+        const dataUrl=await compressImageFile(file,{maxSide:480,maxBytes:120000,quality:0.76});
+        onUpdateOverride?.(lesson,{bgImage:dataUrl});
+        onNotify?.("ok",`已为「${displayName}」设置专属卡片背景！`);
+      }
+    } catch(ex) {
+      onNotify?.("error",ex?.message||"设置卡片背景失败。");
+    }
+  }
+
+  function toggleHideWeek() {
+    if(!activeViewWeek || activeViewWeek<=0) return;
+    const prev=Array.isArray(courseOverride?.hiddenWeeks) ? courseOverride.hiddenWeeks : [];
+    const next=isHiddenThisWeek ? prev.filter(w=>w!==activeViewWeek) : [...prev,activeViewWeek];
+    onUpdateOverride?.(lesson,{hiddenWeeks:next});
+    onNotify?.("info",isHiddenThisWeek?`已恢复第 ${activeViewWeek} 周的「${displayName}」。`:`已将第 ${activeViewWeek} 周的「${displayName}」标记为停课隐藏。`);
+    if(!isHiddenThisWeek) onClose?.();
+  }
 
   return <div className={"inspector-inner"+(isSheet?" is-sheet":"")}>
+    <input ref={bgInputRef} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" style={{display:"none"}} onChange={handlePickCourseBg}/>
     {isSheet && <div className="sheet-grabber" aria-hidden="true"/>}
     <div className="inspector-head">
       <div className="inspector-title-wrap">
@@ -87,8 +132,9 @@ export function LessonInspectorBody({
           <div className="inspector-tags">
             {lesson.IsExam && <span className="exam-pill">考试</span>}
             {lesson.IsCustom && !lesson.IsExam && <span className="custom-pill">自定义</span>}
+            {courseOverride?.alias && <span className="custom-pill">已设简称</span>}
           </div>
-          <h3>{lesson.Name}</h3>
+          <h3>{displayName}</h3>
         </div>
       </div>
       <button type="button" className="icon-close" aria-label="关闭详情" onClick={onClose}><Icon name="close" size={16}/></button>
@@ -126,7 +172,7 @@ export function LessonInspectorBody({
             {["1楼","2楼","3楼","4楼","5楼","6楼"].map(f=><button key={f} type="button" className={"floor-qbtn"+(roomInfo.floor===f?" active":"")} onClick={()=>saveFloor(lesson.Room,f)}>{f}</button>)}
           </div>
           <div className="detail-note-row">
-            <input type="text" value={floorDraft} onChange={e=>setFloorDraft(e.target.value)} placeholder="如：2楼阶梯 / 负1楼"/>
+            <input type="text" value={floorDraft} onChange={e=>setFloorDraft(e.target.value)}/>
             <button type="button" className="btn-primary sm" onClick={()=>saveFloor(lesson.Room,floorDraft)}>保存</button>
             {roomInfo.source==="custom" && <button type="button" className="btn-ghost sm" onClick={()=>saveFloor(lesson.Room,"")}>默认</button>}
           </div>
@@ -152,11 +198,73 @@ export function LessonInspectorBody({
             value={noteDraft}
             onChange={e=>setNoteDraft(e.target.value)}
             onKeyDown={e=>{if(e.key==="Enter"&&noteDraft.trim()){saveNote(lesson,noteDraft);setNoteDraft("");}}}
-            placeholder="添加备注（如：带实验报告、闭卷考…）"
+            placeholder="备注"
           />
           <button type="button" className="btn-ghost sm" onClick={()=>{if(noteDraft.trim()){saveNote(lesson,noteDraft);setNoteDraft("");}}}>保存</button>
         </div>
       </div>
+
+      {onUpdateOverride && (
+        <div className="detail-note-box">
+          <div className="detail-note-label" style={{justifyContent:"space-between"}}>
+            <span style={{display:"inline-flex",alignItems:"center",gap:5}}><Icon name="palette" size={13}/><span>课程外观</span></span>
+            <button type="button" className="inline-link" onClick={()=>{setCustomOpen(v=>!v);setAliasDraft(courseOverride?.alias||"");}}>
+              {customOpen?"收起":"展开"}
+            </button>
+          </div>
+          {customOpen && (
+            <div className="course-custom-box">
+              <div className="cc-row">
+                <small>颜色</small>
+                <div className="cc-swatches">
+                  {swatches.map((hex,idx)=>(
+                    <button
+                      key={idx}
+                      type="button"
+                      className={"cc-swatch"+(courseOverride?.colorIdx===idx?" active":"")}
+                      style={{background:hex}}
+                      title={`色板 ${idx+1}`}
+                      onClick={()=>onUpdateOverride(lesson,{colorIdx:idx})}
+                    />
+                  ))}
+                  {courseOverride?.colorIdx!==undefined && (
+                    <button type="button" className="inline-link" onClick={()=>onUpdateOverride(lesson,{colorIdx:undefined})}>默认</button>
+                  )}
+                </div>
+              </div>
+              <div className="cc-row">
+                <small>简称</small>
+                <div className="detail-note-row">
+                  <input
+                    type="text"
+                    value={aliasDraft}
+                    onChange={e=>setAliasDraft(e.target.value)}
+                  />
+                  <button type="button" className="btn-ghost sm" onClick={()=>{onUpdateOverride(lesson,{alias:aliasDraft.trim()});onNotify?.("ok",aliasDraft.trim()?"已更新简称。":"已恢复原名。");}}>应用</button>
+                </div>
+              </div>
+              <div className="cc-row">
+                <small>专属背景（图 / 视频）</small>
+                <div className="cc-bg-acts">
+                  <button type="button" className="btn-ghost sm" onClick={()=>bgInputRef.current?.click()}>
+                    <Icon name="image" size={13}/><span>{courseOverride?.bgImage?"更换":"上传"}</span>
+                  </button>
+                  {courseOverride?.bgImage && (
+                    <button type="button" className="btn-ghost sm" onClick={()=>{deleteVideoMedia(courseOverride.bgImage);onUpdateOverride(lesson,{bgImage:""});onNotify?.("info","已清除背景。");}}>清除</button>
+                  )}
+                </div>
+              </div>
+              {activeViewWeek>0 && (
+                <div className="cc-row">
+                  <button type="button" className="btn-ghost sm full" onClick={toggleHideWeek}>
+                    {isHiddenThisWeek ? `恢复第 ${activeViewWeek} 周显示` : `隐藏第 ${activeViewWeek} 周`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
 
     <div className="inspector-foot">
@@ -210,7 +318,7 @@ export function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor
       </div>
       <div className="aw-search-wrap">
         <Icon name="search" size={14}/>
-        <input className="aw-search" type="search" value={query} placeholder="搜索课程、教室或教师" onChange={e=>setQuery(e.target.value)}/>
+        <input className="aw-search" type="search" value={query} placeholder="搜索" onChange={e=>setQuery(e.target.value)}/>
       </div>
     </div>
 
@@ -249,18 +357,22 @@ export function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor
   </div>;
 }
 
-export function EventBlock({lesson,tone,colorIdx,isSelected,onOpen,style,tall,noteText,floorBadge}) {
+export function EventBlock({lesson,displayName,cardBg,tone,colorIdx,isSelected,onOpen,style,tall,noteText,floorBadge}) {
   const palette=(tone==="live") ? "" : " p-"+colorIdx;
   const subText=[lesson.Teacher,lesson.Weeks].filter(Boolean).join(" · ");
+  const hasBg=Boolean(cardBg && tone!=="live");
+  const isVidBg=hasBg && isIdbMediaRef(cardBg);
+  const mergedStyle=(hasBg && !isVidBg) ? {...style,"--card-bg-img":`url(${cardBg})`} : style;
   return <button
     type="button"
-    className={"event-block "+tone+palette+(tall?" tall":"")+(isSelected?" selected":"")+(lesson.IsExam?" is-exam":"")}
+    className={"event-block "+tone+palette+(tall?" tall":"")+(isSelected?" selected":"")+(lesson.IsExam?" is-exam":"")+(hasBg?" has-card-bg":"")+(isVidBg?" has-card-video":"")}
     data-tone={tone}
-    style={style}
+    style={mergedStyle}
     onClick={()=>onOpen(lesson)}
   >
+    {isVidBg && <CardBgVideo src={cardBg}/>}
     <div className="ev-head">
-      <strong className="ev-title">{lesson.Name}</strong>
+      <strong className="ev-title">{displayName || lesson.Name}</strong>
       {tone==="live" && <span className="ev-live-dot" title="正在上课"/>}
       {lesson.IsExam && <span className="exam-pill">考</span>}
       {noteText && <span className="note-dot" title={"备注："+noteText}>注</span>}
@@ -275,7 +387,7 @@ export function EventBlock({lesson,tone,colorIdx,isSelected,onOpen,style,tall,no
 
 export function DayAgenda({
   filtered,dayIndex,onSelectDay,now,dates,activeViewWeek,week,breaks=[],
-  calendar,viewArg,nextInfo,colorFor,onOpen,getNote,roomInfoFor,selectedLesson,showStrip=true
+  calendar,viewArg,nextInfo,colorFor,displayNameFor,cardBgFor,onOpen,getNote,roomInfoFor,selectedLesson,showStrip=true,hideBreaks=false
 }) {
   const isToday=dayIndex===now.day && (activeViewWeek===null || activeViewWeek===week);
   const lunchBrk=breaks.find(b=>b.kind==="lunch") || {start:"11:10",end:"14:00"};
@@ -336,10 +448,10 @@ export function DayAgenda({
     ) : (
       <div className="agenda-list">
         {groups.map((g,gi)=><React.Fragment key={g.part+"-"+gi}>
-          {gi>0 && g.part==="下午" && <div className={"agenda-divider"+(lunchActive?" active":"")}>
+          {!hideBreaks && gi>0 && g.part==="下午" && <div className={"agenda-divider"+(lunchActive?" active":"")}>
             <span/><em>{lunchActive?"正在午休":"午休"} {lunchBrk.start}–{lunchBrk.end}</em><span/>
           </div>}
-          {gi>0 && g.part==="晚上" && <div className={"agenda-divider"+(dinnerActive?" active":"")}>
+          {!hideBreaks && gi>0 && g.part==="晚上" && <div className={"agenda-divider"+(dinnerActive?" active":"")}>
             <span/><em>{dinnerActive?"正在休息 · 晚餐":"晚餐休息"} {dinnerBrk.start}–{dinnerBrk.end}</em><span/>
           </div>}
           <div className="agenda-section-label">{g.part}</div>
@@ -348,14 +460,18 @@ export function DayAgenda({
             const isSel=selectedLesson && lessonColorKey(selectedLesson)===lessonColorKey(item.lesson);
             const note=getNote?.(item.lesson);
             const floorB=roomInfoFor?.(item.lesson)?.badge;
+            const dName=displayNameFor ? displayNameFor(item.lesson) : item.lesson.Name;
+            const cBg=item.tone==="live" ? "" : (cardBgFor?.(item.lesson) || "");
+            const isVidBg=Boolean(cBg && isIdbMediaRef(cBg));
             return <button key={idx} type="button" className={"agenda-row"+(isSel?" selected":"")} onClick={()=>onOpen(item.lesson)}>
               <div className="ar-time">
                 <b>{item.start||"--:--"}</b>
                 <span>{item.end||""}</span>
               </div>
-              <div className={"ar-card "+item.tone+palette}>
+              <div className={"ar-card "+item.tone+palette+(cBg?" has-card-bg":"")+(isVidBg?" has-card-video":"")} style={(cBg && !isVidBg)?{"--card-bg-img":`url(${cBg})`}:undefined}>
+                {isVidBg && <CardBgVideo src={cBg}/>}
                 <div className="ar-head">
-                  <strong>{item.lesson.Name}</strong>
+                  <strong>{dName}</strong>
                   <div className="ar-tags">
                     {item.tone==="live"&&<span className="ar-badge live">上课中</span>}
                     {item.tone==="next"&&<span className="ar-badge next">下节</span>}
@@ -379,7 +495,7 @@ export function DayAgenda({
 
 export function MobileWeekGrid({
   filtered,columns,rows,breaks,now,dates,activeViewWeek,week,
-  calendar,viewArg,nextInfo,colorFor,onOpen,onJumpDay,roomInfoFor,
+  calendar,viewArg,nextInfo,colorFor,displayNameFor,cardBgFor,onOpen,onJumpDay,roomInfoFor,
   visibleDayIndices,layout
 }) {
   const visibleDays=Array.isArray(visibleDayIndices) && visibleDayIndices.length ? visibleDayIndices : [0,1,2,3,4,5,6];
@@ -451,8 +567,13 @@ export function MobileWeekGrid({
             const tone=level(b.lesson,calendar,now,viewArg,nextInfo);
             const pal=tone==="live" ? "" : " p-"+colorFor(b.lesson);
             const isTall=b.relRowSpan>=3;
-            return <button key={i} type="button" className={"mw-tile "+tone+pal+(isTall?" tall":"")} style={{gridColumn:b.lane+1,gridRow:b.relRowStart+" / span "+b.relRowSpan}} onClick={()=>onOpen(b.lesson)}>
-              <strong>{b.lesson.Name}</strong>
+            const dName=displayNameFor ? displayNameFor(b.lesson) : b.lesson.Name;
+            const cBg=tone==="live" ? "" : (cardBgFor?.(b.lesson) || "");
+            const isVidBg=Boolean(cBg && isIdbMediaRef(cBg));
+            const tileStyle={gridColumn:b.lane+1,gridRow:b.relRowStart+" / span "+b.relRowSpan,...((cBg && !isVidBg)?{"--card-bg-img":`url(${cBg})`}:{})};
+            return <button key={i} type="button" className={"mw-tile "+tone+pal+(isTall?" tall":"")+(cBg?" has-card-bg":"")+(isVidBg?" has-card-video":"")} style={tileStyle} onClick={()=>onOpen(b.lesson)}>
+              {isVidBg && <CardBgVideo src={cBg}/>}
+              <strong>{dName}</strong>
               {b.lesson.Teacher&&<span className="mw-teacher">{b.lesson.Teacher}</span>}
               {b.lesson.Room&&<span className="mw-room">{b.lesson.Room}</span>}
             </button>;

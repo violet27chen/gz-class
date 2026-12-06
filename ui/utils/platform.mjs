@@ -18,7 +18,9 @@ export const DEFAULT_LAYOUT={
   gridLines:"solid",
   showTeacher:false,
   showTime:true,
-  hideBreaks:false
+  hideBreaks:false,
+  liquidGlass:false,
+  cardMotion:"none"
 };
 export const LAYOUT_PRESETS=[
   {id:"apple",name:"极简苹果",desc:"经典侧栏 + 均衡网格"},
@@ -62,6 +64,21 @@ export const GRID_LINES=[
   {id:"dashed",name:"手帐虚线"},
   {id:"none",name:"极简无框"}
 ];
+export const BG_MOTIONS=[
+  {id:"none",name:"静止"},
+  {id:"aurora",name:"极光流光"},
+  {id:"mesh",name:"液态流体"},
+  {id:"starfield",name:"微光星尘"},
+  {id:"waves",name:"潮汐波纹"},
+  {id:"kenburns",name:"壁纸呼吸"}
+];
+export const CARD_MOTIONS=[
+  {id:"none",name:"静止"},
+  {id:"shimmer",name:"流光扫掠"},
+  {id:"breathe",name:"柔光呼吸"},
+  {id:"float",name:"轻盈浮游"},
+  {id:"gradient",name:"色彩流动"}
+];
 export const THEME_PALETTES=[
   {id:"starry",group:"motif",name:"星空甜梦",desc:"弯月星轨",motif:"弯月星辰",swatch:"#4B5CE8",swatch2:"#FACC15",bg:"#0E1535",darkPreview:true},
   {id:"ocean",group:"motif",name:"深海鲸梦",desc:"浪花气泡",motif:"海浪气泡",swatch:"#0D8ABC",swatch2:"#2DD4BF",bg:"#E9F6FB"},
@@ -89,6 +106,19 @@ export const THEME_PALETTES=[
 export const CUSTOM_LESSONS_KEY="gz_custom_lessons_v1";
 export const COURSE_NOTES_KEY="gz_course_notes_v1";
 export const ROOM_FLOORS_KEY="gz_room_floors_v1";
+export const WALLPAPER_KEY="gz_wallpaper_v1";
+export const COURSE_OVERRIDES_KEY="gz_course_overrides_v1";
+export const COMPARE_FRIEND_KEY="gz_compare_friend_v1";
+export const COMPARE_FRIENDS_KEY="gz_compare_friends_v1";
+export const DEFAULT_WALLPAPER={
+  image:"",
+  blur:0,
+  dim:20,
+  cardOpacity:92,
+  cardBgImage:"",
+  cardBgDim:45,
+  bgMotion:"none"
+};
 export const USER_AVATAR_KEY="gz_user_avatar_v1";
 export const USER_AVATAR_ETAG_KEY="gz_user_avatar_etag_v1";
 export const AVATAR_API_BASE="https://class.violet27chen.com/api/avatar";
@@ -140,6 +170,74 @@ export function sha256HexSync(input) {
   return [h0,h1,h2,h3,h4,h5,h6,h7].map(v=>v.toString(16).padStart(8,"0")).join("");
 }
 
+export function compressImageFile(file,{maxSide=1280,maxBytes=420000,quality=0.82,maxGifBytes=2600000}={}) {
+  return new Promise((resolve,reject)=>{
+    if(!file || !/^image\//i.test(file.type||"")) {
+      reject(new Error("请选择有效的图片文件（PNG / JPG / WebP / GIF）。"));
+      return;
+    }
+    const isGif=/^image\/gif$/i.test(file.type||"") || /\.gif$/i.test(file.name||"");
+    if(isGif) {
+      if(file.size > maxGifBytes) {
+        reject(new Error("GIF 动态图体积超过 2.5MB，请压缩后再试。"));
+        return;
+      }
+      const reader=new FileReader();
+      reader.onerror=()=>reject(new Error("读取 GIF 动态图失败。"));
+      reader.onload=()=>resolve(String(reader.result||""));
+      reader.readAsDataURL(file);
+      return;
+    }
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error("读取图片文件失败。"));
+    reader.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error("无法解析该图片文件。"));
+      img.onload=()=>{
+        try {
+          const encode=(limit,q)=>{
+            const scale=Math.min(1,limit/Math.max(img.width||1,img.height||1));
+            const w=Math.max(1,Math.round((img.width||1)*scale));
+            const h=Math.max(1,Math.round((img.height||1)*scale));
+            const canvas=document.createElement("canvas");
+            canvas.width=w; canvas.height=h;
+            const ctx=canvas.getContext("2d");
+            ctx.drawImage(img,0,0,w,h);
+            let out=canvas.toDataURL("image/webp",q);
+            if(!out.startsWith("data:image/webp")) out=canvas.toDataURL("image/jpeg",q);
+            return out;
+          };
+          let out=encode(maxSide,quality);
+          if(out.length>maxBytes) out=encode(Math.round(maxSide*0.75),0.72);
+          if(out.length>maxBytes) out=encode(Math.round(maxSide*0.55),0.62);
+          if(out.length>maxBytes) out=encode(Math.round(maxSide*0.42),0.52);
+          resolve(out);
+        } catch {
+          reject(new Error("处理图片失败，请换一张图片重试。"));
+        }
+      };
+      img.src=String(reader.result||"");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function readSavedWallpaper() {
+  const o=readLocalJson(WALLPAPER_KEY,null);
+  if(!o || typeof o!=="object") return {...DEFAULT_WALLPAPER};
+  const clamp=(v,min,max,def)=>{const n=Number(v);return Number.isFinite(n)?Math.min(max,Math.max(min,n)):def;};
+  const validMedia=v=>typeof v==="string" && (v.startsWith("data:image/") || v.startsWith("idb:"));
+  return {
+    image:validMedia(o.image) ? o.image : "",
+    blur:clamp(o.blur,0,20,DEFAULT_WALLPAPER.blur),
+    dim:clamp(o.dim,0,80,DEFAULT_WALLPAPER.dim),
+    cardOpacity:clamp(o.cardOpacity,40,100,DEFAULT_WALLPAPER.cardOpacity),
+    cardBgImage:validMedia(o.cardBgImage) ? o.cardBgImage : "",
+    cardBgDim:clamp(o.cardBgDim,10,85,DEFAULT_WALLPAPER.cardBgDim),
+    bgMotion:BG_MOTIONS.some(x=>x.id===o.bgMotion) ? o.bgMotion : DEFAULT_WALLPAPER.bgMotion
+  };
+}
+
 export function cropAvatarFile(file) {
   return new Promise((resolve,reject)=>{
     if(!file || !/^image\//i.test(file.type||"")) {
@@ -189,8 +287,8 @@ export function safeApi() {
     login:noop, refreshCaptcha:noop, cancelLogin:noop, logout:noop, clearTimetable:noop,
     startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop,
     updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop,
-    clearCalendarNow:noop, saveIcsFile:null, checkUpdate:noop, installUpdate:noop, ignoreUpdate:noop,
-    openUpdateUrl:noop, copyText:null, clearToast:noop
+    clearCalendarNow:noop, saveIcsFile:null, savePngFile:null, checkUpdate:noop, installUpdate:noop, ignoreUpdate:noop,
+    openUpdateUrl:noop, copyText:null, speakNav:null, stopNavVoice:null, setKeepScreenOn:noop, clearToast:noop
   };
 }
 
@@ -276,7 +374,9 @@ export function readSavedLayout() {
       gridLines:GRID_LINES.some(x=>x.id===o.gridLines) ? o.gridLines : DEFAULT_LAYOUT.gridLines,
       showTeacher:Boolean(o.showTeacher),
       showTime:o.showTime!==false,
-      hideBreaks:Boolean(o.hideBreaks)
+      hideBreaks:Boolean(o.hideBreaks),
+      liquidGlass:Boolean(o.liquidGlass),
+      cardMotion:CARD_MOTIONS.some(x=>x.id===o.cardMotion) ? o.cardMotion : DEFAULT_LAYOUT.cardMotion
     };
   } catch { return {...DEFAULT_LAYOUT}; }
 }

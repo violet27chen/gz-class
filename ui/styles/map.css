@@ -210,15 +210,15 @@
 .map-zoom-pad button + button { border-top: 1px solid var(--hairline-soft); }
 .map-zoom-pad button:hover { background: var(--fill); color: var(--accent); }
 
-/* Apple Maps Style Navigation HUD (Solid System Blue / Arrival Green) */
+/* Apple Maps Style Navigation HUD (Theme-Synced Accent / Arrival Green) */
 .nav-hud {
   margin-bottom: 10px;
   border-radius: 12px;
   overflow: hidden;
-  background: #007AFF;
+  background: var(--accent);
   color: #FFFFFF;
 }
-.nav-hud.arrived { background: #28A745; }
+.nav-hud.arrived { background: var(--green); }
 .nav-hud-main {
   width: 100%;
   color: inherit;
@@ -268,10 +268,10 @@
   white-space: nowrap;
 }
 .nav-ctrl-btn:hover { background: rgba(255, 255, 255, 0.25); }
-.nav-ctrl-btn.active { background: #FFFFFF; color: #007AFF; }
+.nav-ctrl-btn.active { background: #FFFFFF; color: var(--accent); }
 .nav-ctrl-btn.muted { opacity: 0.7; }
 .nav-ctrl-btn.sim { background: rgba(255, 255, 255, 0.24); }
-.nav-ctrl-btn.stop { margin-left: auto; background: #FF3B30; color: #FFFFFF; }
+.nav-ctrl-btn.stop { margin-left: auto; background: var(--red); color: #FFFFFF; }
 .nav-voice-caption {
   margin-top: 8px;
   padding: 7px 12px;
@@ -284,7 +284,7 @@
   text-align: center;
 }
 
-/* Apple Maps Pin & User Dot */
+/* Apple Maps Pin & User Dot (Theme-Synced) */
 .amap-gz-pin {
   position: relative;
   display: inline-flex;
@@ -293,10 +293,10 @@
   gap: 1px;
   padding: 5px 10px;
   border-radius: 9px;
-  background: #007AFF;
+  background: var(--accent);
   color: #FFFFFF;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(0, 122, 255, 0.35);
+  box-shadow: 0 4px 14px var(--accent-ring);
 }
 .amap-gz-title { font-size: 12px; font-weight: 600; line-height: 1.25; }
 .amap-gz-sub { font-size: 10.5px; color: rgba(255, 255, 255, 0.88); line-height: 1.2; }
@@ -306,7 +306,7 @@
   bottom: -5px;
   width: 10px;
   height: 10px;
-  background: #007AFF;
+  background: var(--accent);
   transform: translateX(-50%) rotate(45deg);
 }
 .amap-me-dot {
@@ -314,7 +314,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: rgba(0, 122, 255, 0.22);
+  background: var(--accent-soft);
   display: grid;
   place-items: center;
 }
@@ -322,9 +322,9 @@
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: #007AFF;
+  background: var(--accent);
   border: 2px solid #FFFFFF;
-  box-shadow: 0 0 6px rgba(0, 122, 255, 0.6);
+  box-shadow: 0 0 6px var(--accent-ring);
 }
 .amap-me-cone {
   position: absolute;
@@ -336,7 +336,7 @@
   margin-top: -26px;
   border-left: 13px solid transparent;
   border-right: 13px solid transparent;
-  border-bottom: 24px solid rgba(0, 122, 255, 0.34);
+  border-bottom: 24px solid var(--accent-ring);
   transform-origin: 13px 26px;
   pointer-events: none;
 }
@@ -345,13 +345,13 @@
   height: 24px;
   border-radius: 50% 50% 50% 4px;
   transform: rotate(-45deg);
-  background: #007AFF;
+  background: var(--accent);
   border: 2px solid #FFFFFF;
   color: #FFFFFF;
   display: grid;
   place-items: center;
   font-size: 0;
-  box-shadow: 0 3px 10px rgba(0, 122, 255, 0.4);
+  box-shadow: 0 3px 10px var(--accent-ring);
 }
 .amap-start-pin::before { content: "起"; transform: rotate(45deg); font-size: 11px; font-weight: 600; }
 

@@ -286,13 +286,14 @@ public final class MainActivity extends Activity {
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
         ws.setSupportZoom(false);
         ws.setBuiltInZoomControls(false);
         ws.setTextZoom(100);
         ws.setUseWideViewPort(true);
-        ws.setLoadWithOverviewMode(true);
+        ws.setLoadWithOverviewMode(false);
         ws.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NORMAL);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
         ws.setGeolocationEnabled(true);
@@ -318,10 +319,27 @@ public final class MainActivity extends Activity {
                 }
                 pendingFileChooser = filePathCallback;
                 try {
+                    boolean allowVideo = false;
+                    if (fileChooserParams != null) {
+                        String[] accepts = fileChooserParams.getAcceptTypes();
+                        if (accepts != null) {
+                            for (String a : accepts) {
+                                if (a != null && (a.toLowerCase(Locale.ROOT).contains("video") || a.toLowerCase(Locale.ROOT).contains(".mp4") || a.toLowerCase(Locale.ROOT).contains(".webm") || a.toLowerCase(Locale.ROOT).contains(".mov"))) {
+                                    allowVideo = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("image/*");
-                    startActivityForResult(Intent.createChooser(intent, "选择个人头像"), REQ_FILE_CHOOSER);
+                    if (allowVideo) {
+                        intent.setType("*/*");
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                    } else {
+                        intent.setType("image/*");
+                    }
+                    startActivityForResult(Intent.createChooser(intent, allowVideo ? "选择图片或视频" : "选择图片"), REQ_FILE_CHOOSER);
                     return true;
                 } catch (Exception e) {
                     pendingFileChooser = null;
@@ -336,8 +354,41 @@ public final class MainActivity extends Activity {
             }
         });
         setContentView(webView);
+        webView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                notifyWebViewportChanged();
+            }
+        });
         webView.loadUrl("file:///android_asset/ui.html");
         mainHandler.postDelayed(() -> checkUpdateAsync(false), 6000L);
+    }
+
+    private final Runnable viewportSyncTask = () -> {
+        if (webView == null) return;
+        try {
+            webView.requestLayout();
+            webView.evaluateJavascript("if(window.__gzOnViewportChange){window.__gzOnViewportChange();}else{window.dispatchEvent(new Event('resize'));}", null);
+        } catch (Exception ignored) { }
+    };
+
+    private void notifyWebViewportChanged() {
+        mainHandler.removeCallbacks(viewportSyncTask);
+        mainHandler.postDelayed(viewportSyncTask, 60L);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (webView != null) {
+            try { webView.getSettings().setTextZoom(100); } catch (Exception ignored) { }
+        }
+        notifyWebViewportChanged();
+    }
+
+    @Override
+    public void onMultiWindowModeChanged(boolean isInMultiWindowMode, android.content.res.Configuration newConfig) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        notifyWebViewportChanged();
     }
 
     @Override
@@ -1970,6 +2021,45 @@ public final class MainActivity extends Activity {
                     emitToast("ok", "已导出日历文件至系统「下载」目录：" + name);
                 } catch (Exception e) {
                     emitToast("error", "导出 .ics 失败：" + (e.getMessage() == null ? "存储不可用" : e.getMessage()));
+                }
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void savePngFile(String filename, String dataUrl) {
+            io.execute(() -> {
+                String name = (filename == null || filename.trim().isEmpty()) ? "广职课表.png" : filename.trim();
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".png")) name = name + ".png";
+                try {
+                    String raw = dataUrl == null ? "" : dataUrl.trim();
+                    int comma = raw.indexOf(',');
+                    String b64 = comma >= 0 ? raw.substring(comma + 1) : raw;
+                    byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                    if (bytes == null || bytes.length < 100) throw new IOException("图片数据无效");
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        android.content.ContentValues cv = new android.content.ContentValues();
+                        cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+                        cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+                        cv.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/广职课表");
+                        Uri uri = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                        if (uri == null) throw new IOException("无法创建相册图片");
+                        try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                            if (os == null) throw new IOException("无法写入图片");
+                            os.write(bytes);
+                        }
+                    } else {
+                        File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
+                        if (dir == null) dir = getFilesDir();
+                        if (!dir.exists()) dir.mkdirs();
+                        File out = new File(dir, name);
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            fos.write(bytes);
+                        }
+                    }
+                    emitToast("ok", "已保存高清课表图片至相册（Pictures/广职课表）：" + name);
+                } catch (Exception e) {
+                    emitToast("error", "保存图片失败：" + (e.getMessage() == null ? "存储不可用" : e.getMessage()));
                 }
                 publish();
             });

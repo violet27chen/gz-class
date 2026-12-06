@@ -144,9 +144,28 @@ dialog::backdrop {
 }
 .pref-action + .pref-action { border-top: 1px solid var(--hairline-soft); }
 .pref-action:hover { background: var(--fill); }
-.pref-action > span { display: inline-flex; align-items: center; gap: 9px; }
-.pref-action > span svg { color: var(--accent); }
-.pref-action > em { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--label-2); }
+.pref-action > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pref-action > span svg { color: var(--accent); flex: none; }
+.pref-action > em {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--label-2);
+  min-width: 0;
+  max-width: 48%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .pref-action svg:last-child { color: var(--label-3); }
 .pref-action.danger { color: var(--red); }
 .pref-action.danger > span svg { color: var(--red); }
@@ -645,6 +664,9 @@ footer {
 /* ==================== THEME & PALETTE PICKER DIALOG ==================== */
 .theme-dialog { width: min(490px, calc(100vw - 24px)); }
 .theme-box { display: flex; flex-direction: column; gap: 15px; }
+.theme-box > *,
+.notify-box > *,
+.ios-settings > * { flex: none; }
 .theme-sec { display: flex; flex-direction: column; gap: 8px; }
 .theme-sec-head {
   display: flex;
@@ -1068,5 +1090,363 @@ footer {
 }
 @media (max-width: 460px) {
   .card-style-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px), (max-height: 540px) {
+  dialog {
+    width: calc(100vw - 14px);
+    max-height: 92%;
+    padding: 13px 14px;
+    border-radius: 12px;
+  }
+  .dialog-head { margin-bottom: 10px; }
+  .dialog-head h2 { font-size: 15px; }
+  .theme-dialog { width: calc(100vw - 14px); }
+  .theme-grid { grid-template-columns: 1fr; gap: 8px; }
+  .custom-grid-2 { grid-template-columns: 1fr; gap: 8px; }
+  .theme-mode-seg button { height: 30px; font-size: 11.5px; gap: 4px; }
+  .theme-top-tabs button { height: 31px; font-size: 12px; }
+  .pref-action { padding: 10px 11px; font-size: 13px; }
+}
+
+/* ==================== WALLPAPER, COURSE OVERRIDE, COMPARE, STATS, POSTER ==================== */
+.theme-top-tabs.three-cols { grid-template-columns: repeat(3, 1fr); }
+.wp-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 11px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+}
+.wp-thumb {
+  width: 96px;
+  height: 62px;
+  border-radius: 8px;
+  background-color: var(--fill);
+  background-size: cover;
+  background-position: center;
+  border: 1px solid var(--hairline);
+  flex: none;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 4px;
+}
+.wp-thumb.sm { width: 78px; height: 50px; }
+.wp-thumb span { font-size: 10px; color: var(--label-3); line-height: 1.3; }
+.wp-acts { display: flex; flex-wrap: wrap; gap: 7px; }
+.wp-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+}
+.wp-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--label-2);
+}
+.wp-slider-row span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.wp-slider-row b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.wp-slider-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+.wp-tip { font-size: 11.5px; color: var(--label-3); line-height: 1.5; }
+
+/* 单门课程个性化定制 */
+.course-custom-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+.cc-row { display: flex; flex-direction: column; gap: 5px; }
+.cc-row small { font-size: 11px; color: var(--label-3); }
+.cc-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cc-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  transition: transform 0.12s ease;
+}
+.cc-swatch:hover { transform: scale(1.12); }
+.cc-swatch.active { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--accent); }
+.cc-bg-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 通用功能弹窗 */
+.feature-dialog { width: min(540px, calc(100vw - 20px)); }
+
+/* 双人课表对比 */
+.cmp-import-form { margin-bottom: 10px; }
+.cmp-import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.cmp-import-row input { flex: 1 1 160px; min-width: 0; }
+.cmp-import-row .cmp-nick-input { flex: 0 1 130px; }
+.cmp-friend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.cmp-friend-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--fill);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.cmp-friend-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.cfc-pick {
+  padding: 4px 8px 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label);
+}
+.cmp-friend-chip.active .cfc-pick { color: var(--accent); font-weight: 600; }
+.cfc-del {
+  padding: 4px 7px 4px 2px;
+  color: var(--label-3);
+  display: grid;
+  place-items: center;
+}
+.cfc-del:hover { color: var(--red); }
+.cmp-empty {
+  padding: 26px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+.cmp-empty strong { font-size: 14px; color: var(--label); }
+.cmp-empty p { font-size: 12.5px; color: var(--label-2); line-height: 1.55; max-width: 360px; }
+.cmp-body { display: flex; flex-direction: column; gap: 10px; }
+.cmp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cmp-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cmp-peer-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label);
+  background: var(--fill);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.cmp-free-pill {
+  font-size: 12px;
+  color: var(--green);
+  background: var(--green-soft);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.cmp-controls { display: flex; align-items: center; gap: 6px; }
+.cmp-controls select {
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--sidebar);
+  color: var(--label);
+  padding: 0 8px;
+  font-size: 12px;
+}
+.cmp-controls .btn-ghost.is-on { background: var(--accent-soft); color: var(--accent); }
+.cmp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--label-2);
+}
+.cmp-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.cmp-legend i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+.lg-free i { background: var(--green); }
+.lg-me i { background: var(--accent); }
+.lg-ta i { background: #EC4899; }
+.lg-both i { background: var(--label-3); }
+
+.cmp-grid-wrap { overflow-x: auto; }
+.cmp-grid {
+  display: grid;
+  grid-template-columns: 54px repeat(7, minmax(34px, 1fr));
+  gap: 4px;
+  align-items: center;
+}
+.cg-corner, .cg-day, .cg-slot-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-2);
+  text-align: center;
+}
+.cg-cell {
+  height: 32px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: transform 0.1s ease, opacity 0.14s ease;
+}
+.cg-cell.st-free { background: var(--green-soft); color: var(--green); }
+.cg-cell.st-me { background: var(--accent-soft); color: var(--accent); }
+.cg-cell.st-ta { background: rgba(236, 72, 153, 0.15); color: #DB2777; }
+:root[data-theme="dark"] .cg-cell.st-ta { color: #F472B6; }
+.cg-cell.st-both { background: var(--fill); color: var(--label-3); }
+.cg-cell.dim { opacity: 0.22; }
+.cg-cell.sel { box-shadow: 0 0 0 2px var(--accent); transform: scale(1.04); }
+
+.cmp-detail-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cdc-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
+.cdc-head span { color: var(--green); font-weight: 600; }
+.cdc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cdc-cols small { display: block; font-size: 11px; color: var(--label-3); margin-bottom: 3px; }
+.cdc-cols p { font-size: 12px; color: var(--label); line-height: 1.4; }
+.cdc-free { color: var(--green) !important; font-weight: 500; }
+
+/* 学期进度与课时统计 */
+.stats-box { display: flex; flex-direction: column; gap: 14px; }
+.stats-progress-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.spc-head { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; }
+.spc-head span { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.spc-track, .sc-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.spc-fill, .sc-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.stats-progress-card small { font-size: 11.5px; color: var(--label-2); }
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.kpi-card {
+  padding: 10px 8px;
+  border-radius: 10px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+}
+.kpi-card b { font-size: 18px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.kpi-card b.kpi-sm { font-size: 12.5px; line-height: 22px; }
+.kpi-card span { font-size: 11px; color: var(--label-2); }
+.stats-sec { display: flex; flex-direction: column; gap: 8px; }
+.stats-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  padding: 12px 10px 8px;
+  border-radius: 11px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+}
+.sb-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.sb-col em { font-size: 10.5px; color: var(--label-2); height: 14px; font-variant-numeric: tabular-nums; }
+.sb-track {
+  width: 14px;
+  height: 64px;
+  border-radius: 999px;
+  background: var(--fill);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.sb-bar { width: 100%; border-radius: 999px; background: var(--accent); min-height: 2px; }
+.sb-col span { font-size: 11px; color: var(--label-2); }
+.stats-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+}
+.sc-row { display: flex; flex-direction: column; gap: 4px; }
+.sc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.sc-top strong { font-weight: 600; color: var(--label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-top span { flex: none; font-size: 11.5px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+.sc-top b { color: var(--accent); }
+.sc-track { height: 5px; }
+
+/* 课表导出高清图片 / 锁屏壁纸 */
+.poster-box { display: flex; flex-direction: column; gap: 12px; }
+.poster-preview {
+  width: 100%;
+  min-height: 200px;
+  max-height: 360px;
+  border-radius: 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--hairline);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 8px;
+}
+.poster-preview img {
+  max-width: 100%;
+  max-height: 340px;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  display: block;
+}
+.poster-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--label-2);
+}
+.poster-hint { font-size: 11.5px; color: var(--label-3); line-height: 1.5; }
+@media (max-width: 480px) {
+  .stats-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cdc-cols { grid-template-columns: 1fr; }
 }
 
