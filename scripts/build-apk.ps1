@@ -1,18 +1,52 @@
 ﻿param(
     [string]$SdkRoot = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }),
-    [string]$BuildToolsVersion = '36.0.0',
-    [string]$PlatformVersion = 'android-34',
-    [string]$OutputApk = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist\广职课表.apk')
+    [string]$BuildToolsVersion = '',
+    [string]$PlatformVersion = '',
+    [string]$OutputApk = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist\广职课表.apk'),
+    [string]$KeystorePath = $(if ($env:ANDROID_KEYSTORE_PATH) { $env:ANDROID_KEYSTORE_PATH } else { '' }),
+    [string]$KeyAlias = $(if ($env:ANDROID_KEY_ALIAS) { $env:ANDROID_KEY_ALIAS } else { 'gzschedule' }),
+    [string]$StorePass = $(if ($env:ANDROID_STORE_PASS) { $env:ANDROID_STORE_PASS } else { 'gzschedule2026' }),
+    [string]$KeyPass = $(if ($env:ANDROID_KEY_PASS) { $env:ANDROID_KEY_PASS } else { 'gzschedule2026' })
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+
+if (-not $PlatformVersion) {
+    $preferredPlatform = Join-Path $SdkRoot 'platforms\android-34\android.jar'
+    if (Test-Path -LiteralPath $preferredPlatform) {
+        $PlatformVersion = 'android-34'
+    } else {
+        $platDir = Get-ChildItem -Path (Join-Path $SdkRoot 'platforms') -Directory -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'android.jar') } |
+            Sort-Object { if ($_.Name -match 'android-(\d+)') { [int]$Matches[1] } else { 0 } } -Descending |
+            Select-Object -First 1
+        if ($platDir) { $PlatformVersion = $platDir.Name } else { $PlatformVersion = 'android-34' }
+    }
+}
+
+if (-not $BuildToolsVersion) {
+    $btRoot = Join-Path $SdkRoot 'build-tools'
+    $btCandidate = Get-ChildItem -Path $btRoot -Directory -ErrorAction SilentlyContinue |
+        Where-Object {
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'aapt2.exe')) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'd8.bat')) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'zipalign.exe')) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'apksigner.bat'))
+        } |
+        Sort-Object { try { [version]($_.Name -replace '-.*$', '') } catch { [version]'0.0.0' } } -Descending |
+        Select-Object -First 1
+    if ($btCandidate) { $BuildToolsVersion = $btCandidate.Name } else { $BuildToolsVersion = '36.0.0' }
+}
+
 $androidJar = Join-Path $SdkRoot "platforms\$PlatformVersion\android.jar"
 $btDir = Join-Path $SdkRoot "build-tools\$BuildToolsVersion"
 $aapt2 = Join-Path $btDir 'aapt2.exe'
 $d8 = Join-Path $btDir 'd8.bat'
 $zipalign = Join-Path $btDir 'zipalign.exe'
 $apksigner = Join-Path $btDir 'apksigner.bat'
+
+Write-Host "Using Android SDK: $SdkRoot ($PlatformVersion / build-tools $BuildToolsVersion)"
 
 foreach ($req in @($androidJar, $aapt2, $d8, $zipalign, $apksigner)) {
     if (-not (Test-Path -LiteralPath $req)) {
@@ -71,16 +105,22 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "[6/6] Signing & verifying APK..."
-    $keytool = (Get-Command keytool -ErrorAction SilentlyContinue).Source
-    if (-not $keytool) {
-        $keytool = Get-ChildItem 'C:\Program Files\Java\*\bin\keytool.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-    }
-    if (-not (Test-Path -LiteralPath 'android\gzschedule.jks')) {
-        & $keytool -genkeypair -keystore 'android\gzschedule.jks' -storepass gzschedule2026 -keypass gzschedule2026 -alias gzschedule -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=GuangzhiSchedule, OU=Campus, O=Guangzhi, L=Nanning, ST=Guangxi, C=CN"
+    $ksFile = if ($KeystorePath) { $KeystorePath } else { Join-Path $root 'android\gzschedule.jks' }
+    if (-not (Test-Path -LiteralPath $ksFile)) {
+        $keytool = (Get-Command keytool -ErrorAction SilentlyContinue).Source
+        if (-not $keytool) {
+            $keytool = Get-ChildItem 'C:\Program Files\Java\*\bin\keytool.exe', 'C:\Program Files\Eclipse Adoptium\*\bin\keytool.exe', 'C:\Program Files\Microsoft\jdk*\bin\keytool.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+        }
+        if (-not $keytool -and $env:JAVA_HOME) {
+            $candidate = Join-Path $env:JAVA_HOME 'bin\keytool.exe'
+            if (Test-Path -LiteralPath $candidate) { $keytool = $candidate }
+        }
+        if (-not $keytool) { throw 'keytool.exe not found in PATH or JAVA_HOME' }
+        & $keytool -genkeypair -keystore $ksFile -storepass $StorePass -keypass $KeyPass -alias $KeyAlias -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=GuangzhiSchedule, OU=Campus, O=Guangzhi, L=Nanning, ST=Guangxi, C=CN"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
-    & $apksigner sign --ks 'android\gzschedule.jks' --ks-pass pass:gzschedule2026 --key-pass pass:gzschedule2026 --ks-key-alias gzschedule --out 'android\build\signed.apk' 'android\build\aligned.apk'
+    & $apksigner sign --ks $ksFile --ks-pass "pass:$StorePass" --key-pass "pass:$KeyPass" --ks-key-alias $KeyAlias --out 'android\build\signed.apk' 'android\build\aligned.apk'
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     & $apksigner verify --verbose 'android\build\signed.apk'

@@ -11,6 +11,9 @@
 //   GET    /api/share/:code         同 GET /:code
 //   PUT    /api/share/:code         创建或更新共享课表（通过 X-Share-Token 校验所有者权限）
 //   DELETE /api/share/:code         停止共享并从 KV 彻底删除（通过 X-Share-Token 校验）
+//   GET    /api/update              自动更新源（读取最新 GitHub Release，边缘缓存、0 KV 消耗）
+//   GET/HEAD /api/download/android  国内加速转发最新 Android APK 安装包
+//   GET/HEAD /api/download/windows  国内加速转发最新 Windows EXE 安装包
 //   GET    /_AMapService/loader.js  代理加载高德 JS API 2.0（服务端注入 AMAP_KEY）
 //   GET    /_AMapService/*          高德官方安全密钥反向代理（服务端注入 AMAP_JSCODE）
 
@@ -23,7 +26,7 @@ const FORBIDDEN_KEYS = new Set(["password", "pwd", "mm", "cookies", "cookie", "j
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, PUT, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, X-Share-Token, If-None-Match",
   "Access-Control-Expose-Headers": "ETag"
 };
@@ -130,38 +133,43 @@ function renderShareWebPage(code, jsonText) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${safeTitle}</title>
 <style>
-:root{--bg:#f4f6fb;--card:#fff;--line:#e6ebf4;--ink:#0f172a;--ink2:#475569;--brand:#3b5bdb;--soft:#eef2ff}
-@media(prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--line:#233046;--ink:#f1f5f9;--ink2:#94a3b8;--brand:#6366f1;--soft:rgba(99,102,241,.22)}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
-.wrap{max-width:1020px;margin:0 auto;padding:14px 12px 32px}
-.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px;margin-bottom:12px}
-.brand{display:flex;align-items:center;gap:10px}.logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#fff;border:1.5px solid #cde0d6;color:#168048;font-size:20px;font-weight:800}
-.title b{display:block;font-size:15.5px}.title span{font-size:12px;color:var(--ink2)}
-.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:7px 12px;font-weight:600;font-size:13px;cursor:pointer}
-.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
-.spot{background:#0f172a;color:#f8fafc;border:1.5px solid #facc15;border-radius:14px;padding:10px 14px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.spot .tag{background:#facc15;color:#0f172a;font-weight:800;font-size:11.5px;padding:2px 8px;border-radius:99px}
+:root{--accent:#007AFF;--accent-soft:rgba(0,122,255,.11);--canvas:#FFFFFF;--sidebar:#F5F5F7;--line:rgba(60,60,67,.12);--line-soft:rgba(60,60,67,.06);--label:#1D1D1F;--label2:#6E6E73;--label3:#86868B;--fill:rgba(120,120,128,.09)}
+@media(prefers-color-scheme:dark){:root{--accent:#0A84FF;--accent-soft:rgba(10,132,255,.2);--canvas:#000000;--sidebar:#161618;--line:rgba(255,255,255,.12);--line-soft:rgba(255,255,255,.06);--label:#F5F5F7;--label2:#98989D;--label3:#636366;--fill:rgba(255,255,255,.09)}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif;-webkit-font-smoothing:antialiased;background:var(--canvas);color:var(--label)}
+.topbar{position:sticky;top:0;z-index:10;background:var(--canvas);border-bottom:1px solid var(--line)}
+.topbar-in{max-width:760px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}.logo{width:30px;height:30px;border-radius:8px;flex:none;display:grid;place-items:center;background:var(--accent);color:#fff;font-size:16px;font-weight:600}
+.title b{display:block;font-size:15px;font-weight:600;letter-spacing:-.02em}.title span{font-size:12px;color:var(--label2)}
+.acts{display:flex;gap:6px;align-items:center}
+.btn{border:0;background:var(--fill);color:var(--label);border-radius:8px;height:32px;padding:0 12px;font-weight:500;font-size:12.5px;cursor:pointer}
+.btn:hover{opacity:.85}.btn.pri{background:var(--accent);color:#fff}
+.wrap{max-width:760px;margin:0 auto;padding:12px 16px 36px}
+.spot{background:var(--sidebar);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
+.spot .tag{background:var(--accent-soft);color:var(--accent);font-weight:600;font-size:11px;padding:2px 7px;border-radius:5px}
 .bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
-.wctl{display:flex;align-items:center;gap:6px}.wctl select{height:34px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px;font-weight:600}
-.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:10px}
-.day-btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:7px 2px;font-weight:700;font-size:12.5px;cursor:pointer;text-align:center}
-.day-btn.on{background:var(--brand);border-color:var(--brand);color:#fff}
-.day-btn small{display:block;font-size:10.5px;opacity:.75;font-weight:500}
-.cards{display:flex;flex-direction:column;gap:9px}
-.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:12px;padding:11px 14px;display:flex;gap:12px;align-items:center}
-.card .tm{min-width:64px;text-align:center;font-variant-numeric:tabular-nums}.card .tm b{display:block;font-size:14px}.card .tm span{font-size:11.5px;color:var(--ink2)}
-.card .bd{min-width:0;flex:1}.card .bd strong{display:block;font-size:14.5px;margin-bottom:4px}.card .bd p{margin:0;font-size:12.5px;color:var(--ink2);display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.meta-it{display:inline-flex;align-items:center;gap:4px}.spot-loc{display:inline-flex;align-items:center;gap:4px;opacity:.92}.fl{display:inline-block;padding:0 5px;border-radius:5px;background:rgba(59,91,219,.12);color:var(--brand);font-size:10.5px;font-weight:700;margin-left:3px}.spot .fl{background:rgba(255,255,255,.16);color:#fef08a}
-.empty{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:34px 16px;text-align:center;color:var(--ink2)}
-.foot{margin-top:16px;text-align:center;font-size:12px;color:var(--ink2)}
-</style></head><body><div class="wrap">
-<div class="head">
+.wctl{display:flex;align-items:center;gap:6px}.wctl select{height:32px;border-radius:8px;border:1px solid var(--line);background:var(--canvas);color:var(--label);padding:0 10px;font-weight:600;font-size:13px}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;padding:6px 0 10px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.day-btn{border:0;background:transparent;color:var(--label);padding:4px 0;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px}
+.day-btn .wk{font-size:11px;color:var(--label2);font-weight:500}
+.day-btn .num{width:32px;height:32px;border-radius:999px;display:grid;place-items:center;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+.day-btn.on .num{background:var(--accent);color:#fff;font-weight:600}
+.day-btn small{font-size:10px;color:var(--label3)}
+.cards{display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:12px;align-items:stretch}
+.tm{width:48px;flex:none;text-align:right;display:flex;flex-direction:column;justify-content:center;font-variant-numeric:tabular-nums}.tm b{font-size:13px;font-weight:600}.tm span{font-size:11px;color:var(--label3)}
+.card{flex:1;min-width:0;border-left:3.5px solid var(--accent);border-radius:9px;padding:10px 13px;display:flex;flex-direction:column;gap:4px}
+.card strong{font-size:14.5px;font-weight:600;line-height:1.3}.card p{margin:0;font-size:12px;opacity:.85;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.meta-it{display:inline-flex;align-items:center;gap:4px}.spot-loc{display:inline-flex;align-items:center;gap:4px;color:var(--label2)}.fl{display:inline-block;padding:0 5px;border-radius:4px;background:rgba(0,0,0,.07);font-size:10px;font-weight:500;margin-left:3px}
+.empty{padding:48px 16px;text-align:center;color:var(--label2);font-size:14px}
+.foot{margin-top:24px;padding-top:14px;border-top:1px solid var(--line-soft);text-align:center;font-size:12px;color:var(--label3)}
+</style></head><body>
+<div class="topbar"><div class="topbar-in">
   <div class="brand"><div class="logo">广</div><div class="title"><b>${safeTitle}</b><span>${safeTerm} · 免装 App 网页直看</span></div></div>
   <div class="acts">
     <button class="btn" id="copyBtn">复制短码 ${safeCode}</button>
     <button class="btn pri" id="icsBtn">导出 .ics 日历</button>
   </div>
-</div>
+</div></div>
+<div class="wrap">
 <div id="spot"></div>
 <div class="bar">
   <div class="wctl">
@@ -170,11 +178,11 @@ function renderShareWebPage(code, jsonText) {
     <button class="btn" id="nextW">›</button>
     <button class="btn" id="nowW">本周</button>
   </div>
-  <span id="meta" style="font-size:12px;color:var(--ink2)"></span>
+  <span id="meta" style="font-size:12px;color:var(--label2)"></span>
 </div>
 <div class="days" id="dayBar"></div>
 <div class="cards" id="list"></div>
-<div class="foot">由「广职课表」公网共享服务提供 · 仅展示脱敏课程安排 · 也可在 App 内粘贴短码 <b>${safeCode}</b> 订阅自动提醒</div>
+<div class="foot">广职课表公网共享 · 仅展示脱敏课程安排 · 可在客户端粘贴短码 <b>${safeCode}</b> 订阅</div>
 </div>
 <script id="gz-data" type="application/json">${safeJson}</script>
 <script>
@@ -185,7 +193,13 @@ const DEF={1:{Start:"08:00",End:"08:40"},2:{Start:"08:45",End:"09:25"},3:{Start:
 const bells=(data.clock&&data.clock.Bells&&Object.keys(data.clock.Bells).length)?data.clock.Bells:DEF;
 const monday=(data.clock&&data.clock.Monday)||"2026-08-31";
 const DAY_NAMES=["周一","周二","周三","周四","周五","周六","周日"];
-const COLORS=["#3b82f6","#ec4899","#f59e0b","#8b5cf6","#06b6d4","#d946ef","#ea580c","#ef4444"];
+const SHORT_DAYS=["一","二","三","四","五","六","日"];
+const PALETTES=[
+  ["#007AFF","rgba(0,122,255,.11)","#004999"],["#FF2D55","rgba(255,45,85,.10)","#9E1432"],
+  ["#FF9500","rgba(255,149,0,.12)","#9A5500"],["#AF52DE","rgba(175,82,222,.11)","#6A2491"],
+  ["#30B0C7","rgba(48,176,199,.12)","#116475"],["#5856D6","rgba(88,86,214,.11)","#343299"],
+  ["#34C759","rgba(52,199,89,.12)","#166B2C"],["#A2845E","rgba(162,132,94,.13)","#5E482C"]
+];
 const PIN_SVG='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.2"/></svg>';
 const USER_SVG='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>';
 function wd(s){const d=String(s||"").trim().replace(/^(星期|礼拜|周)/,"").replace("天","日");if(/^[1-7]$/.test(d))return +d-1;return "一二三四五六日".indexOf(d);}
@@ -219,18 +233,21 @@ function render(){
   for(let d=0;d<7;d++){
     const cnt=wList.filter(l=>wd(l.Day)===d).length;
     const b=document.createElement("button"); b.className="day-btn"+(d===selDay?" on":"");
-    b.innerHTML=DAY_NAMES[d]+"<small>"+(cnt?cnt+"节":"无")+"</small>";
+    b.innerHTML='<span class="wk">'+SHORT_DAYS[d]+'</span><span class="num">'+(d+1)+'</span><small>'+(cnt?cnt+"节":"·")+"</small>";
     b.onclick=()=>{selDay=d;render();}; db.appendChild(b);
   }
   const dList=wList.filter(l=>wd(l.Day)===selDay).map(l=>({l,t:times(l)})).sort((a,b)=>a.t.p0-b.t.p0);
   const box=document.getElementById("list"); box.innerHTML="";
-  if(!dList.length){box.innerHTML='<div class="empty">'+DAY_NAMES[selDay]+'无课，好好休息一下～</div>';}
+  if(!dList.length){box.innerHTML='<div class="empty">'+DAY_NAMES[selDay]+'无课</div>';}
   else dList.forEach((it,idx)=>{
-    const c=document.createElement("div"); c.className="card"; c.style.borderLeftColor=COLORS[idx%COLORS.length];
+    const pal=PALETTES[idx%PALETTES.length];
+    const row=document.createElement("div"); row.className="row";
     const fb=floorTag(it.l);
-    c.innerHTML='<div class="tm"><b>'+(it.t.s||"--:--")+'</b><span>'+(it.t.e||"")+'<br>'+(it.l.Period||"")+'</span></div>'
-      +'<div class="bd"><strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p><span class="meta-it">'+PIN_SVG+(it.l.Room||"地点待定").replace(/</g,"&lt;")+(fb?'<span class="fl">'+fb+'</span>':"")+'</span>'+(it.l.Teacher?'<span class="meta-it">'+USER_SVG+it.l.Teacher.replace(/</g,"&lt;")+'</span>':"")+'<span class="meta-it">'+(it.l.Weeks||"")+'</span></p></div>';
-    box.appendChild(c);
+    const isDark=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches;
+    row.innerHTML='<div class="tm"><b>'+(it.t.s||"--:--")+'</b><span>'+(it.t.e||"")+'</span></div>'
+      +'<div class="card" style="border-left-color:'+pal[0]+';background:'+(isDark?"rgba(10,132,255,.18)":pal[1])+';color:'+(isDark?"#F5F5F7":pal[2])+'">'
+      +'<strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p><span class="meta-it">'+PIN_SVG+(it.l.Room||"地点待定").replace(/</g,"&lt;")+(fb?'<span class="fl">'+fb+'</span>':"")+'</span>'+(it.l.Teacher?'<span class="meta-it">'+USER_SVG+it.l.Teacher.replace(/</g,"&lt;")+'</span>':"")+'<span class="meta-it">'+(it.l.Period||"")+' · '+(it.l.Weeks||"")+'</span></p></div>';
+    box.appendChild(row);
   });
   const nextToday=lessons.filter(l=>occ(l.Weeks,curWeek)&&wd(l.Day)===todayDay).map(l=>({l,t:times(l)})).filter(x=>x.t.s&&x.t.s>nowHm).sort((a,b)=>a.t.s.localeCompare(b.t.s))[0];
   const nfb=nextToday?floorTag(nextToday.l):"";
@@ -519,10 +536,10 @@ async function fetchLatestViaWebFallback() {
   };
 }
 
-async function fetchLatestReleaseMeta(env) {
+async function fetchLatestReleaseMeta(env, forceRefresh = false) {
   const cache = getEdgeCache();
   const cacheKey = updateMetaCacheRequest();
-  if (cache) {
+  if (cache && !forceRefresh) {
     try {
       const hit = await cache.match(cacheKey);
       if (hit) return await hit.json();
@@ -549,6 +566,7 @@ async function fetchLatestReleaseMeta(env) {
       const assets = Array.isArray(rel?.assets) ? rel.assets : [];
       const apkAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk")) || null;
       const exeAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe")) || null;
+      const checksumAsset = assets.find(a => typeof a?.name === "string" && /^sha256sums/i.test(a.name)) || null;
       payload = {
         ok: true,
         version,
@@ -557,6 +575,7 @@ async function fetchLatestReleaseMeta(env) {
         publishedAt: String(rel?.published_at || ""),
         notes: String(rel?.body || "").slice(0, 4000),
         htmlUrl: String(rel?.html_url || `https://github.com/${GITHUB_REPO}/releases`),
+        checksumsUrl: checksumAsset ? String(checksumAsset.browser_download_url || "") : "",
         android: apkAsset ? {
           name: apkAsset.name,
           size: Number(apkAsset.size || 0),
@@ -589,12 +608,13 @@ async function fetchLatestReleaseMeta(env) {
   return payload;
 }
 
-async function handleUpdateCheck(env) {
-  const meta = await fetchLatestReleaseMeta(env);
-  return json(meta, 200, { "Cache-Control": "public, max-age=300" });
+async function handleUpdateCheck(url, env) {
+  const forceRefresh = url.searchParams.get("refresh") === "1";
+  const meta = await fetchLatestReleaseMeta(env, forceRefresh);
+  return json(meta, 200, { "Cache-Control": forceRefresh ? "no-store" : "public, max-age=300" });
 }
 
-async function handleReleaseDownload(platform, env) {
+async function handleReleaseDownload(platform, method, env) {
   const meta = await fetchLatestReleaseMeta(env);
   const asset = platform === "android" ? meta.android : meta.windows;
   if (!asset || !asset.directUrl) {
@@ -606,20 +626,27 @@ async function handleReleaseDownload(platform, env) {
     return json({ ok: false, error: "非法下载地址" }, 403);
   }
   const upstream = await fetch(asset.directUrl, {
+    method: method === "HEAD" ? "HEAD" : "GET",
     redirect: "follow",
     headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
   });
   if (!upstream.ok) {
     return json({ ok: false, error: `下载源暂不可用（HTTP ${upstream.status}）` }, 502);
   }
-  const fallbackName = platform === "android" ? `guangzhi-schedule-${meta.version || "latest"}.apk` : `guangzhi-schedule-${meta.version || "latest"}.exe`;
+  const verSuffix = meta.tag || (meta.version ? `v${meta.version}` : "latest");
+  const asciiName = platform === "android"
+    ? `guangzhi-schedule-${verSuffix}-android.apk`
+    : `guangzhi-schedule-${verSuffix}-win-x64.exe`;
+  const friendlyName = platform === "android"
+    ? `广职课表-${verSuffix}.apk`
+    : `广职课表-${verSuffix}-Electron.exe`;
   const headers = new Headers(CORS_HEADERS);
   headers.set("Content-Type", platform === "android" ? "application/vnd.android.package-archive" : "application/octet-stream");
-  headers.set("Content-Disposition", `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(asset.name || fallbackName)}`);
+  headers.set("Content-Disposition", `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(friendlyName)}`);
   headers.set("Cache-Control", "public, max-age=3600");
-  const len = upstream.headers.get("content-length");
+  const len = upstream.headers.get("content-length") || (asset.size > 0 ? String(asset.size) : "");
   if (len) headers.set("Content-Length", len);
-  return new Response(upstream.body, { status: 200, headers });
+  return new Response(method === "HEAD" ? null : upstream.body, { status: 200, headers });
 }
 
 async function handleAmapProxy(url, env) {
@@ -684,15 +711,20 @@ export default {
       }
 
       if (method === "GET" && (pathname === "/health" || pathname === "/api/health")) {
-        return json({ ok: true, service: "guangzhi-schedule-kv", amapConfigured: Boolean(env?.AMAP_KEY && env?.AMAP_JSCODE) });
+        return json({
+          ok: true,
+          service: "guangzhi-schedule-kv",
+          amapConfigured: Boolean(env?.AMAP_KEY && env?.AMAP_JSCODE),
+          updateSource: `https://github.com/${GITHUB_REPO}/releases/latest`
+        });
       }
 
       if (method === "GET" && pathname === "/api/update") {
-        return await handleUpdateCheck(env);
+        return await handleUpdateCheck(url, env);
       }
 
-      if (method === "GET" && (pathname === "/api/download/android" || pathname === "/api/download/windows")) {
-        return await handleReleaseDownload(pathname.endsWith("/android") ? "android" : "windows", env);
+      if ((method === "GET" || method === "HEAD") && (pathname === "/api/download/android" || pathname === "/api/download/windows")) {
+        return await handleReleaseDownload(pathname.endsWith("/android") ? "android" : "windows", method, env);
       }
 
       if (method === "GET" && (pathname === "/campus-map.jpg" || pathname === "/campus-overlay.jpg")) {

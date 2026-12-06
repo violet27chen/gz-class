@@ -1,14 +1,19 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { spawn } = require("node:child_process");
 const { app, BrowserWindow, clipboard, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables } = require("./notifier.cjs");
-const { shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate } = require("./updater.cjs");
+const {
+  shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate,
+  resolvePortableTarget, buildWindowsReplaceScript, downloadUpdateBinary
+} = require("./updater.cjs");
 
 app.setAppUserModelId("com.guangzhi.schedule");
 
@@ -42,6 +47,8 @@ let updateChecking = false;
 let manualUpdatePending = false;
 let updateDialogNonce = 0;
 let updateLastResult = null;
+let updateInstall = { state: "idle", progress: 0, downloaded: 0, total: 0, message: "" };
+let updateDownloading = false;
 
 let saved = null;
 let busy = false;
@@ -219,16 +226,126 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.0.1";
+  const cur = app.getVersion ? app.getVersion() : "0.0.2";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   return {
     ...ev,
+    platform: "windows",
     checking: updateChecking,
     dialogNonce: updateDialogNonce,
     lastResult: updateLastResult,
     downloadUrl: (ev.windows && (ev.windows.url || ev.windows.directUrl)) || ev.htmlUrl || "",
-    assetSize: ev.windows ? Number(ev.windows.size || 0) : 0
+    directDownloadUrl: (ev.windows && ev.windows.directUrl) || "",
+    assetSize: ev.windows ? Number(ev.windows.size || 0) : 0,
+    installState: updateInstall.state,
+    installProgress: updateInstall.progress,
+    downloadedBytes: updateInstall.downloaded,
+    totalBytes: updateInstall.total,
+    installMessage: updateInstall.message
   };
+}
+
+async function installUpdateNow() {
+  if (headlessTest || testDir) return;
+  if (updateDownloading) return;
+  const st = buildUpdateState();
+  if (!st.hasUpdate || !st.downloadUrl) {
+    updateInstall = { state: "error", progress: 0, downloaded: 0, total: 0, message: "未找到可用的 Windows 更新安装包。" };
+    publish();
+    return;
+  }
+  const targetExe = resolvePortableTarget(process.execPath, process.env);
+  if (!targetExe) {
+    updateInstall = {
+      state: "error",
+      progress: 0,
+      downloaded: 0,
+      total: 0,
+      message: "当前为开发预览模式，仅打包后的便携版 EXE 支持自动替换更新；可点下方「浏览器下载」。"
+    };
+    publish();
+    return;
+  }
+
+  updateDownloading = true;
+  const expectedTotal = Number(st.assetSize || 0);
+  updateInstall = { state: "downloading", progress: expectedTotal > 0 ? 0 : -1, downloaded: 0, total: expectedTotal, message: "正在连接高速更新源下载新版本…" };
+  publish();
+
+  const stageDir = path.join(os.tmpdir(), "guangzhi-schedule-update");
+  const stagedExe = path.join(stageDir, `guangzhi-schedule-${st.latestVersion || "latest"}.exe`);
+  let lastEmitAt = 0;
+
+  const tryDownload = async (url) => {
+    return downloadUpdateBinary(url, stagedExe, {
+      minBytes: 10 * 1024 * 1024,
+      expectedHeader: "MZ",
+      onProgress: ({ downloaded, total }) => {
+        const effTotal = total > 0 ? total : expectedTotal;
+        const pct = effTotal > 0 ? Math.min(99, Math.round((downloaded / effTotal) * 100)) : -1;
+        const nowMs = Date.now();
+        if (nowMs - lastEmitAt >= 180 || pct === 99) {
+          lastEmitAt = nowMs;
+          updateInstall = {
+            state: "downloading",
+            progress: pct,
+            downloaded,
+            total: effTotal,
+            message: pct >= 0 ? `正在下载新版本（${pct}%）…` : "正在下载新版本…"
+          };
+          publish();
+        }
+      }
+    });
+  };
+
+  try {
+    try {
+      await tryDownload(st.downloadUrl);
+    } catch (primaryErr) {
+      if (st.directDownloadUrl && st.directDownloadUrl !== st.downloadUrl) {
+        updateInstall = { state: "downloading", progress: -1, downloaded: 0, total: expectedTotal, message: "主加速通道波动，正在自动切换 GitHub 备用源…" };
+        publish();
+        await tryDownload(st.directDownloadUrl);
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    updateInstall = { state: "restarting", progress: 100, downloaded: expectedTotal, total: expectedTotal, message: "下载校验完成，即将自动退出、替换旧版本并重启…" };
+    publish();
+
+    const scriptPath = path.join(stageDir, `apply-update-${Date.now()}.ps1`);
+    const scriptBody = buildWindowsReplaceScript({ pid: process.pid, targetExe, stagedExe });
+    fs.writeFileSync(scriptPath, "\uFEFF" + scriptBody, "utf8");
+
+    const child = spawn("powershell.exe", [
+      "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath
+    ], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true
+    });
+    child.unref();
+
+    setTimeout(() => {
+      isQuitting = true;
+      if (timer) clearInterval(timer);
+      if (reminderTimer) clearInterval(reminderTimer);
+      if (tray) { try { tray.destroy(); } catch {} tray = null; }
+      app.quit();
+    }, 750);
+  } catch (err) {
+    updateDownloading = false;
+    updateInstall = {
+      state: "error",
+      progress: 0,
+      downloaded: 0,
+      total: expectedTotal,
+      message: err?.message || "下载更新失败，请重试或改用浏览器下载。"
+    };
+    publish();
+  }
 }
 
 async function runUpdateCheck(manual = false) {
@@ -960,6 +1077,7 @@ app.whenReady().then(() => {
   }));
   ipcMain.on("gz:testNotify", safeRun(() => sendTestNotification()));
   ipcMain.on("gz:checkUpdate", safeRun(() => runUpdateCheck(true)));
+  ipcMain.on("gz:installUpdate", safeRun(() => installUpdateNow()));
   ipcMain.on("gz:ignoreUpdate", safeRun((_, ver) => {
     const v = String(ver || "").trim().replace(/^[vV]/, "");
     if (v) {

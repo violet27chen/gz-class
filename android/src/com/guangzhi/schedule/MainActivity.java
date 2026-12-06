@@ -21,6 +21,7 @@ import android.speech.tts.Voice;
 import android.view.WindowManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -81,6 +82,8 @@ public final class MainActivity extends Activity {
     private volatile int lastCalendarHash = 0;
     private GeolocationPermissions.Callback pendingGeoCallback = null;
     private String pendingGeoOrigin = null;
+    private ValueCallback<Uri[]> pendingFileChooser = null;
+    private static final int REQ_FILE_CHOOSER = 1009;
 
     // Share state
     private volatile String shareMode = "account"; // "account" | "shared"
@@ -111,6 +114,13 @@ public final class MainActivity extends Activity {
     private volatile int updateDialogNonce = 0;
     private volatile String updateResultStatus = "";
     private volatile String updateResultMessage = "";
+    private volatile String updateInstallState = "idle";
+    private volatile int updateInstallProgress = 0;
+    private volatile long updateDownloadedBytes = 0L;
+    private volatile long updateTotalBytes = 0L;
+    private volatile String updateInstallMessage = "";
+    private volatile boolean updateDownloading = false;
+    private volatile boolean pendingInstallAfterPermission = false;
 
     // Native Navigation TTS (AMap-grade navigation audio channel + music ducking)
     private TextToSpeech navTts;
@@ -299,6 +309,25 @@ public final class MainActivity extends Activity {
                     callback.invoke(origin, true, false);
                 }
             }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (pendingFileChooser != null) {
+                    try { pendingFileChooser.onReceiveValue(null); } catch (Exception ignored) {}
+                    pendingFileChooser = null;
+                }
+                pendingFileChooser = filePathCallback;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                    startActivityForResult(Intent.createChooser(intent, "选择个人头像"), REQ_FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    pendingFileChooser = null;
+                    return false;
+                }
+            }
         });
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -311,12 +340,28 @@ public final class MainActivity extends Activity {
         mainHandler.postDelayed(() -> checkUpdateAsync(false), 6000L);
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE_CHOOSER) {
+            ValueCallback<Uri[]> cb = pendingFileChooser;
+            pendingFileChooser = null;
+            if (cb != null) {
+                Uri[] results = null;
+                if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                    results = new Uri[] { data.getData() };
+                }
+                cb.onReceiveValue(results);
+            }
+        }
+    }
+
     private String getAppVersionName() {
         try {
             String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return v == null ? "0.0.1" : v.trim().replaceFirst("^[vV]", "");
+            return v == null ? "0.0.2" : v.trim().replaceFirst("^[vV]", "");
         } catch (Exception e) {
-            return "0.0.1";
+            return "0.0.2";
         }
     }
 
@@ -361,6 +406,200 @@ public final class MainActivity extends Activity {
         ed.apply();
     }
 
+    private boolean canInstallUnknownApps() {
+        if (Build.VERSION.SDK_INT < 26) return true;
+        try {
+            return getPackageManager().canRequestPackageInstalls();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void openUnknownAppSourcesSetting() {
+        mainHandler.post(() -> {
+            try {
+                Intent i;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                } else {
+                    i = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+                }
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    Intent fb = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+                    fb.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(fb);
+                } catch (Exception ignored) { }
+            }
+        });
+    }
+
+    private void launchApkInstaller(File apkFile) {
+        mainHandler.post(() -> {
+            try {
+                Uri contentUri = UpdateFileProvider.getUpdateApkUri();
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(contentUri, UpdateFileProvider.APK_MIME);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(intent);
+                updateInstallState = "installing";
+                updateInstallProgress = 100;
+                updateInstallMessage = "已打开系统安装程序，请按提示确认安装新版本。";
+                emitToast("ok", "已打开安装程序，请确认覆盖安装新版本。");
+                publish();
+            } catch (Exception e) {
+                updateInstallState = "error";
+                updateInstallMessage = "无法拉起系统安装器：" + (e.getMessage() == null ? "请改用浏览器下载安装" : e.getMessage());
+                emitToast("error", updateInstallMessage);
+                publish();
+            }
+        });
+    }
+
+    private void downloadApkFromUrl(String urlStr, File destFile, long fallbackTotal) throws IOException {
+        String curUrl = urlStr;
+        java.net.HttpURLConnection conn = null;
+        for (int hop = 0; hop < 6; hop++) {
+            java.net.URL url = new java.net.URL(curUrl);
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("User-Agent", "guangzhi-schedule-android-updater/1.0");
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                conn = null;
+                if (loc == null || loc.isEmpty()) throw new IOException("下载重定向地址为空");
+                curUrl = new java.net.URL(url, loc).toString();
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                conn.disconnect();
+                throw new IOException("下载失败（HTTP " + code + "）");
+            }
+            break;
+        }
+        if (conn == null) throw new IOException("下载重定向次数过多");
+        File tmpFile = new File(destFile.getParentFile(), destFile.getName() + ".part");
+        try {
+            long cl = conn.getContentLengthLong();
+            long total = cl > 0L ? cl : fallbackTotal;
+            updateTotalBytes = total;
+            byte[] buf = new byte[16384];
+            long downloaded = 0L;
+            long lastEmit = 0L;
+            boolean headerChecked = false;
+            try (java.io.InputStream is = conn.getInputStream();
+                 FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                int n;
+                while ((n = is.read(buf)) >= 0) {
+                    if (n == 0) continue;
+                    if (!headerChecked && downloaded == 0L) {
+                        if (n < 2 || buf[0] != 0x50 || buf[1] != 0x4B) {
+                            throw new IOException("下载内容不是有效的 APK 安装包，请重试");
+                        }
+                        headerChecked = true;
+                    }
+                    fos.write(buf, 0, n);
+                    downloaded += n;
+                    long nowMs = System.currentTimeMillis();
+                    if (nowMs - lastEmit >= 180L) {
+                        lastEmit = nowMs;
+                        updateDownloadedBytes = downloaded;
+                        int pct = total > 0L ? (int) Math.min(99L, (downloaded * 100L) / total) : -1;
+                        updateInstallProgress = pct;
+                        updateInstallMessage = pct >= 0 ? ("正在下载安装包（" + pct + "%）…") : "正在下载安装包…";
+                        publish();
+                    }
+                }
+            }
+            if (downloaded < 50L * 1024L) {
+                throw new IOException("安装包文件不完整，请重试");
+            }
+            if (destFile.exists()) destFile.delete();
+            if (!tmpFile.renameTo(destFile)) {
+                throw new IOException("保存安装包失败");
+            }
+            updateDownloadedBytes = downloaded;
+            updateTotalBytes = total > 0L ? total : downloaded;
+            updateInstallProgress = 100;
+        } catch (IOException e) {
+            if (tmpFile.exists()) tmpFile.delete();
+            throw e;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private void installUpdateAsync() {
+        if (updateDownloading) return;
+        JSONObject rem = cachedUpdateRemote;
+        JSONObject androidAsset = rem != null ? rem.optJSONObject("android") : null;
+        String primaryUrl = androidAsset != null ? androidAsset.optString("url", "") : "";
+        String directUrl = androidAsset != null ? androidAsset.optString("directUrl", "") : "";
+        long expectedSize = androidAsset != null ? androidAsset.optLong("size", 0L) : 0L;
+        if (primaryUrl.isEmpty()) primaryUrl = directUrl;
+        if (primaryUrl.isEmpty() || (!primaryUrl.startsWith("https://class.violet27chen.com/") && !primaryUrl.startsWith("https://github.com/violet27chen/gz-class/"))) {
+            updateInstallState = "error";
+            updateInstallMessage = "未找到可用的 Android APK 更新包。";
+            publish();
+            return;
+        }
+
+        if (!canInstallUnknownApps()) {
+            pendingInstallAfterPermission = true;
+            updateInstallState = "need_permission";
+            updateInstallProgress = 0;
+            updateInstallMessage = "请先开启「允许安装未知应用」权限，授权后返回本软件将自动下载并打开安装程序。";
+            emitToast("warn", "请在系统设置中允许「广职课表」安装未知软件，开启后返回即可自动安装。");
+            publish();
+            openUnknownAppSourcesSetting();
+            return;
+        }
+
+        pendingInstallAfterPermission = false;
+        updateDownloading = true;
+        updateInstallState = "downloading";
+        updateInstallProgress = expectedSize > 0L ? 0 : -1;
+        updateDownloadedBytes = 0L;
+        updateTotalBytes = expectedSize;
+        updateInstallMessage = "正在连接高速更新源下载 APK…";
+        publish();
+
+        final String url1 = primaryUrl;
+        final String url2 = directUrl;
+        io.execute(() -> {
+            File apkFile = UpdateFileProvider.getUpdateApkFile(MainActivity.this);
+            try {
+                try {
+                    downloadApkFromUrl(url1, apkFile, expectedSize);
+                } catch (IOException primaryErr) {
+                    if (!url2.isEmpty() && !url2.equals(url1) && url2.startsWith("https://github.com/violet27chen/gz-class/")) {
+                        updateInstallMessage = "主加速通道波动，正在切换 GitHub 备用源…";
+                        publish();
+                        downloadApkFromUrl(url2, apkFile, expectedSize);
+                    } else {
+                        throw primaryErr;
+                    }
+                }
+                updateDownloading = false;
+                launchApkInstaller(apkFile);
+            } catch (Exception e) {
+                updateDownloading = false;
+                updateInstallState = "error";
+                updateInstallProgress = 0;
+                updateInstallMessage = e.getMessage() == null ? "下载安装包失败，请重试或改用浏览器下载。" : e.getMessage();
+                emitToast("error", updateInstallMessage);
+                publish();
+            }
+        });
+    }
+
     private JSONObject buildUpdateObj() {
         JSONObject u = new JSONObject();
         try {
@@ -397,6 +636,13 @@ public final class MainActivity extends Activity {
             u.put("htmlUrl", rem != null ? rem.optString("htmlUrl", "") : "");
             u.put("downloadUrl", dlUrl);
             u.put("assetSize", assetSize);
+            u.put("platform", "android");
+            u.put("canInstallUnknownApps", canInstallUnknownApps());
+            u.put("installState", updateInstallState == null ? "idle" : updateInstallState);
+            u.put("installProgress", updateInstallProgress);
+            u.put("downloadedBytes", updateDownloadedBytes);
+            u.put("totalBytes", updateTotalBytes);
+            u.put("installMessage", updateInstallMessage == null ? "" : updateInstallMessage);
         } catch (Exception ignored) { }
         return u;
     }
@@ -529,6 +775,10 @@ public final class MainActivity extends Activity {
         if (pageReady) {
             publish();
             if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync();
+        }
+        if (pendingInstallAfterPermission && canInstallUnknownApps()) {
+            pendingInstallAfterPermission = false;
+            mainHandler.postDelayed(this::installUpdateAsync, 300L);
         }
     }
 
@@ -1518,6 +1768,9 @@ public final class MainActivity extends Activity {
                     } else if ("alarm".equals(k) && Build.VERSION.SDK_INT >= 31) {
                         i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
                         i.setData(Uri.parse("package:" + getPackageName()));
+                    } else if ("installApk".equals(k)) {
+                        openUnknownAppSourcesSetting();
+                        return;
                     } else if ("notification".equals(k) && Build.VERSION.SDK_INT >= 26) {
                         i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                         i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
@@ -1574,6 +1827,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void checkUpdate() {
             checkUpdateAsync(true);
+        }
+
+        @JavascriptInterface
+        public void installUpdate() {
+            installUpdateAsync();
         }
 
         @JavascriptInterface

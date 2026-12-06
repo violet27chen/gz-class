@@ -1,6 +1,6 @@
 {
   "name": "guangzhi-schedule",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "广职课表桌面端（React + Electron）",
   "author": "violet27chen",
   "license": "GPL-3.0-only",

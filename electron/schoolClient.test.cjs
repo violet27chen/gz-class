@@ -10,7 +10,7 @@ const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, diffTimetables } = require("./notifier.cjs");
-const { compareSemver, shouldRunAutoCheck, evaluateUpdateState } = require("./updater.cjs");
+const { compareSemver, shouldRunAutoCheck, evaluateUpdateState, resolvePortableTarget, buildWindowsReplaceScript } = require("./updater.cjs");
 
 function createFakeSafeStorage() {
   const key = crypto.randomBytes(32);
@@ -608,6 +608,14 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.match(data.android.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/android/);
     assert.match(data.windows.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows/);
     assert.equal(kvTouches, 0, "/api/update 必须 0 次触碰 KV 存储");
+
+    // 5. Windows 便携版目标解析与自动替换脚本校验（绝不误覆盖开发态 electron.exe）
+    assert.equal(resolvePortableTarget("C:\\repo\\node_modules\\electron\\dist\\electron.exe", {}), null);
+    assert.equal(resolvePortableTarget("C:\\tmp\\app.exe", { PORTABLE_EXECUTABLE_FILE: "D:\\Tools\\广职课表.exe" }), "D:\\Tools\\广职课表.exe");
+    const ps1 = buildWindowsReplaceScript({ pid: 12345, targetExe: "D:\\Tools\\广职课表.exe", stagedExe: "C:\\Temp\\new.exe" });
+    assert.match(ps1, /\$targetPid = 12345/);
+    assert.match(ps1, /Move-Item -LiteralPath \$staged -Destination \$target -Force/);
+    assert.match(ps1, /Start-Process -FilePath \$target/);
   } finally {
     globalThis.fetch = origFetch;
   }

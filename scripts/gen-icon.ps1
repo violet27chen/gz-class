@@ -3,8 +3,7 @@ Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path $PSScriptRoot -Parent
 $assetsDir = Join-Path $root 'assets'
-$androidDrawable = Join-Path $root 'android\res\drawable'
-New-Item -ItemType Directory -Path $assetsDir, $androidDrawable -Force | Out-Null
+New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
 
 function Render-GuangBitmap([int]$size) {
     $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -57,15 +56,7 @@ $pngPath = Join-Path $assetsDir 'icon.png'
 $master.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
 $master.Dispose()
 
-# 2. Save Android 192x192 launcher PNG and remove old vector xml
-$androidBmp = Render-GuangBitmap 192
-$androidPng = Join-Path $androidDrawable 'ic_launcher.png'
-$androidBmp.Save($androidPng, [System.Drawing.Imaging.ImageFormat]::Png)
-$androidBmp.Dispose()
-$oldXml = Join-Path $androidDrawable 'ic_launcher.xml'
-if (Test-Path -LiteralPath $oldXml) { Remove-Item -LiteralPath $oldXml -Force }
-
-# 3. Build multi-resolution Windows ICO (PNG-compressed frames: 16, 32, 48, 64, 128, 256)
+# 2. Build multi-resolution Windows ICO (PNG-compressed frames: 16, 32, 48, 64, 128, 256)
 $sizes = @(16, 32, 48, 64, 128, 256)
 $frames = @()
 foreach ($s in $sizes) {
@@ -105,4 +96,4 @@ try {
     $bw.Dispose(); $fs.Dispose()
 }
 
-Write-Host "Generated unified icons: $pngPath, $icoPath, $androidPng"
+Write-Host "Generated unified icons: $pngPath, $icoPath"

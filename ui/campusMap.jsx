@@ -1,6 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from "react";
-import {CAMPUS_CENTER,CAMPUS_GATES,OFFICIAL_BUILDINGS,OFFICIAL_OVERLAY_BOUNDS,buildAmapVoicePrompt,distMeters,isInsideCampus,planCampusRoute,trackRouteProgress} from "./campusRouter.mjs";
-import OFFICIAL_OVERLAY_URL from "./campus-overlay.webp";
+import {CAMPUS_CENTER,CAMPUS_GATES,OFFICIAL_BUILDINGS,buildAmapVoicePrompt,distMeters,isInsideCampus,planCampusRoute,trackRouteProgress} from "./campusRouter.mjs";
 
 const AMAP_SERVICE_HOST="https://class.violet27chen.com/_AMapService";
 const AMAP_PLUGINS="AMap.PlaceSearch,AMap.Walking,AMap.Scale";
@@ -207,13 +206,104 @@ function escapeHtml(s) {
   return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
+function mapAmapAction(raw) {
+  const s=String(raw||"").trim();
+  if(/向左前|左前/.test(s)) return {action:"slight-left",label:"向左前方"};
+  if(/向右前|右前/.test(s)) return {action:"slight-right",label:"向右前方"};
+  if(/左转|向左/.test(s)) return {action:"left",label:"左转"};
+  if(/右转|向右/.test(s)) return {action:"right",label:"右转"};
+  if(/到达/.test(s)) return {action:"arrive",label:"到达"};
+  return {action:"straight",label:"直行"};
+}
+
+function readLngLat(p) {
+  if(!p) return null;
+  if(Array.isArray(p) && p.length>=2) {
+    const lng=Number(p[0]), lat=Number(p[1]);
+    return Number.isFinite(lng) && Number.isFinite(lat) ? [lng,lat] : null;
+  }
+  const lng=Number(typeof p.getLng==="function" ? p.getLng() : p.lng);
+  const lat=Number(typeof p.getLat==="function" ? p.getLat() : p.lat);
+  return Number.isFinite(lng) && Number.isFinite(lat) ? [lng,lat] : null;
+}
+
+function buildPlanFromAmapRoute(route, destName="目的地") {
+  if(!route || !Array.isArray(route.steps) || !route.steps.length) return null;
+  const path=[];
+  const steps=[];
+  const maneuvers=[];
+  let cumDist=0;
+
+  const pushPt=pt=>{
+    if(!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return;
+    const last=path[path.length-1];
+    if(!last || distMeters(last,pt)>=0.5) path.push(pt);
+  };
+
+  for(let i=0;i<route.steps.length;i++) {
+    const st=route.steps[i];
+    const instr=String(st.instruction||"").trim();
+    if(instr) steps.push(instr);
+    const pts=(st.path||[]).map(readLngLat).filter(Boolean);
+    const stepStart=pts[0] || path[path.length-1];
+    const stepDist=Math.max(0,Math.round(Number(st.distance)||0));
+    const road=String(st.road||"").trim();
+    const dir=String(st.orientation||"").trim();
+    const act=i===0 ? {action:"start",label:"出发"} : mapAmapAction(st.action||instr);
+
+    if(stepStart) {
+      maneuvers.push({
+        index:maneuvers.length,
+        point:stepStart,
+        distFromStart:Math.round(cumDist),
+        action:act.action,
+        label:act.label,
+        road,
+        dir,
+        segmentMeters:stepDist,
+        instruction:instr || (road ? `${act.label}进入${road}` : `${act.label}继续前行`)
+      });
+    }
+    for(const pt of pts) pushPt(pt);
+    cumDist+=stepDist;
+  }
+
+  if(path.length<2) return null;
+  const totalDist=Math.max(10,Math.round(Number(route.distance)||cumDist||0));
+  const mins=Math.max(1,Math.round((Number(route.time)||Math.max(60,totalDist/1.25))/60));
+  maneuvers.push({
+    index:maneuvers.length,
+    point:path[path.length-1],
+    distFromStart:totalDist,
+    action:"arrive",
+    label:"到达",
+    road:"",
+    dir:"",
+    segmentMeters:0,
+    instruction:`到达${destName}`
+  });
+
+  return {path,distance:totalDist,mins,steps,maneuvers,source:"amap"};
+}
+
+const OTHER_SCHOOL_RE=/师园|师范|演艺|理工|机电|经贸|工商|外语|商贸|工业/;
+function filterCampusPois(list) {
+  return (list||[]).filter(p=>{
+    const ll=readLngLat(p?.location);
+    if(!ll) return false;
+    const full=(p.name||"")+(p.address||"");
+    if(OTHER_SCHOOL_RE.test(full)) return false;
+    return distMeters(ll,CAMPUS_CENTER)<=1400;
+  });
+}
+
 export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,DialogComponent,IconComponent}) {
   const initialRoom=focusRoom || nextInfo?.lesson?.Room || "";
   const [selectedRoom,setSelectedRoom]=useState(initialRoom);
   const parsed=useMemo(()=>parseRoomQuery(selectedRoom),[selectedRoom]);
 
   const [customQuery,setCustomQuery]=useState("");
-  const [status,setStatus]=useState("正在加载校园彩图…");
+  const [status,setStatus]=useState("正在加载高德地图…");
   const [error,setError]=useState("");
   const [pois,setPois]=useState([]);
   const [activePoi,setActivePoi]=useState(null);
@@ -258,8 +348,11 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
   const spokenKeysRef=useRef(new Set());
   const lastNextIdxRef=useRef(-1);
   const lastRerouteAtRef=useRef(0);
+  const reroutingRef=useRef(false);
   const simCursorRef=useRef(0);
   const lastVoiceRef=useRef("");
+  const poiCacheRef=useRef(new Map());
+  const gateCacheRef=useRef({});
 
   useEffect(()=>{ pinningRef.current=pinning; },[pinning]);
   useEffect(()=>{ pickingStartRef.current=pickingStart; },[pickingStart]);
@@ -357,9 +450,9 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
       myCircleRef.current=new AMap.Circle({
         center:lnglat,
         radius:accuracy,
-        fillColor:"#2563eb",
+        fillColor:"#007AFF",
         fillOpacity:0.14,
-        strokeColor:"#2563eb",
+        strokeColor:"#007AFF",
         strokeOpacity:0.45,
         strokeWeight:1,
         zIndex:125
@@ -410,7 +503,7 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
       });
       const inner=new AMap.Polyline({
         path:remainingPath,
-        strokeColor:navActiveRef.current?"#10b981":"#2563eb",
+        strokeColor:"#007AFF",
         strokeWeight:6.5,
         strokeOpacity:1,
         showDir:true,
@@ -506,9 +599,48 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
     map.setZoomAndCenter(18,lnglat,false,300);
   }
 
-  function locateMeta(meta) {
+  function searchAmapCampusPoi(keyword, radius=950) {
+    return new Promise(resolve=>{
+      const ps=placeSearchRef.current;
+      const q=String(keyword||"").trim();
+      if(!ps || !q) { resolve([]); return; }
+      const cacheKey=`${q}@${radius}`;
+      if(poiCacheRef.current.has(cacheKey)) {
+        resolve(poiCacheRef.current.get(cacheKey));
+        return;
+      }
+      ps.searchNearBy(q,CAMPUS_CENTER,radius,(st,result)=>{
+        const hits=st==="complete" ? filterCampusPois(result?.poiList?.pois) : [];
+        if(hits.length) {
+          const out=hits.map(p=>({
+            id:p.id||p.name,
+            name:String(p.name||q),
+            sub:String(p.address||""),
+            location:readLngLat(p.location)
+          })).filter(x=>x.location);
+          poiCacheRef.current.set(cacheKey,out);
+          resolve(out);
+          return;
+        }
+        // 二次尝试带上学校名称精确检索
+        const fullQ=q.includes("广西职业") ? q : `广西职业技术大学 ${q}`;
+        ps.searchNearBy(fullQ,CAMPUS_CENTER,1200,(st2,res2)=>{
+          const hits2=st2==="complete" ? filterCampusPois(res2?.poiList?.pois) : [];
+          const out2=hits2.map(p=>({
+            id:p.id||p.name,
+            name:String(p.name||q),
+            sub:String(p.address||""),
+            location:readLngLat(p.location)
+          })).filter(x=>x.location);
+          if(out2.length) poiCacheRef.current.set(cacheKey,out2);
+          resolve(out2);
+        });
+      });
+    });
+  }
+
+  async function locateMeta(meta) {
     const map=mapRef.current;
-    const ps=placeSearchRef.current;
     if(!map) return;
     setPinning(false);
     clearRoute();
@@ -530,71 +662,75 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
       return;
     }
 
-    if(official) {
-      dropTargetMarker(official.name,official.lnglat,meta,official.sub,false,official.entryLngLat);
-      setStatus(`已定位：${official.name}`);
+    // 优先使用高德原生 POI 坐标，确保标注与高德平面图道路、建筑 100% 一致
+    setStatus(`正在高德地图定位「${meta.building}」…`);
+    const queries=[meta.buildingKey, official?.name, ...(official?.aliases||[]).slice(0,2)].filter((v,i,a)=>v && a.indexOf(v)===i);
+    let hits=[];
+    for(const q of queries) {
+      hits=await searchAmapCampusPoi(q, 1000);
+      if(hits.length) break;
+    }
+    if(hits.length) {
+      setPois(hits.slice(0,6));
+      dropTargetMarker(hits[0].name,hits[0].location,meta,hits[0].sub,false,null);
+      setStatus(`已定位：${hits[0].name}`);
       return;
     }
 
-    const fuzzyOfficial=searchOfficialBuildings(meta.buildingKey);
-    if(fuzzyOfficial.length) {
-      const first=fuzzyOfficial[0];
-      dropTargetMarker(first.name,first.lnglat,meta,first.sub,false,first.entryLngLat);
-      setStatus(`已定位：${first.name}`);
+    // 高德未收录该小楼栋时，回退本地参考坐标并允许微调
+    const fallback=official || searchOfficialBuildings(meta.buildingKey)[0];
+    if(fallback) {
+      dropTargetMarker(fallback.name,fallback.lnglat,meta,fallback.sub,false,null);
+      setStatus(`已定位：${fallback.name}（若略有偏移可点「微调位置」）`);
       return;
     }
 
-    if(!ps) return;
-    setStatus(`正在检索「${meta.building}」…`);
-    ps.searchNearBy(meta.building,CAMPUS_CENTER,650,(st,result)=>{
-      const hits=st==="complete" ? (result?.poiList?.pois||[]).filter(p=>{
-        const full=(p.name||"")+(p.address||"");
-        return !/师园|师范|演艺|理工|机电|经贸/.test(full) && (p.name||"").includes(meta.building);
-      }) : [];
-      if(hits.length) {
-        setPois(hits.slice(0,5));
-        dropTargetMarker(hits[0].name,[hits[0].location.lng,hits[0].location.lat],meta,"",false,null);
-        setStatus(`已定位：${hits[0].name}`);
-      } else {
-        clearTargetMarker();
-        setActivePoi(null);
-        map.setZoomAndCenter(17.1,CAMPUS_CENTER,false,300);
-        setStatus(`未找到「${meta.building}」，可点「微调位置」标记`);
-      }
-    });
+    clearTargetMarker();
+    setActivePoi(null);
+    map.setZoomAndCenter(17.1,CAMPUS_CENTER,false,300);
+    setStatus(`未找到「${meta.building}」，可点「微调位置」标记`);
   }
 
-  function freeSearch(keyword) {
+  async function freeSearch(keyword) {
     const map=mapRef.current;
     if(!map) return;
     setPinning(false);
     clearRoute();
 
+    setStatus(`正在高德地图搜索「${keyword}」…`);
+    const hits=await searchAmapCampusPoi(keyword, 1200);
+    if(hits.length) {
+      setPois(hits.slice(0,6));
+      dropTargetMarker(hits[0].name,hits[0].location,null,hits[0].sub,false,null);
+      setStatus(`找到 ${hits.length} 处：${hits[0].name}`);
+      return;
+    }
+
     const localHits=searchOfficialBuildings(keyword);
     if(localHits.length) {
-      setPois(localHits.map(b=>({id:b.key,name:b.name,sub:b.sub,location:b.lnglat,entryLngLat:b.entryLngLat})));
-      dropTargetMarker(localHits[0].name,localHits[0].lnglat,null,localHits[0].sub,false,localHits[0].entryLngLat);
+      setPois(localHits.map(b=>({id:b.key,name:b.name,sub:b.sub,location:b.lnglat})));
+      dropTargetMarker(localHits[0].name,localHits[0].lnglat,null,localHits[0].sub,false,null);
       setStatus(`已定位：${localHits[0].name}`);
       return;
     }
 
-    const ps=placeSearchRef.current;
-    if(!ps) return;
-    setStatus(`正在搜索「${keyword}」…`);
-    ps.searchNearBy(keyword,CAMPUS_CENTER,750,(st,result)=>{
-      const hits=st==="complete" ? (result?.poiList?.pois||[]).filter(p=>!/师园|师范|演艺/.test((p.name||"")+(p.address||""))) : [];
-      if(hits.length) {
-        setPois(hits.slice(0,6).map(p=>({id:p.id||p.name,name:p.name,location:[p.location.lng,p.location.lat]})));
-        dropTargetMarker(hits[0].name,[hits[0].location.lng,hits[0].location.lat],null,"",false,null);
-        setStatus(`找到 ${hits.length} 处：${hits[0].name}`);
-      } else {
-        setPois([]);
-        setActivePoi(null);
-        clearTargetMarker();
-        map.setZoomAndCenter(17.1,CAMPUS_CENTER,false,300);
-        setStatus(`校内未找到「${keyword}」`);
-      }
-    });
+    setPois([]);
+    setActivePoi(null);
+    clearTargetMarker();
+    map.setZoomAndCenter(17.1,CAMPUS_CENTER,false,300);
+    setStatus(`校内未找到「${keyword}」`);
+  }
+
+  async function runFromGate(gateKey, label) {
+    if(!activePoi?.location) return;
+    let pt=gateCacheRef.current[gateKey];
+    if(!pt) {
+      setStatus(`正在定位学校${label}…`);
+      const hits=await searchAmapCampusPoi(`广西职业技术大学${label}`, 1200);
+      pt=hits[0]?.location || CAMPUS_GATES[gateKey]?.lnglat;
+      if(pt) gateCacheRef.current[gateKey]=pt;
+    }
+    if(pt) runWalking(pt, label);
   }
 
   function runWalking(originLngLat,originLabel) {
@@ -603,51 +739,46 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
     if(!map || !AMap || !activePoi?.location) return;
     clearRoute();
 
-    // 优先使用 2026 版官网彩图专属校内路网规划（100% 沿灰线校道折线，绝不穿楼）
-    const campusPlan=planCampusRoute(originLngLat,activePoi.location,activePoi.entryLngLat);
-    if(campusPlan && campusPlan.path.length>=2) {
-      activePlanRef.current=campusPlan;
-      drawRoutePolylines(campusPlan.path,[],originLngLat,true);
-      setRouteInfo({
-        summary:`${originLabel} → ${activePoi.name} · ${campusPlan.distance} 米 · 约 ${campusPlan.mins} 分钟`,
-        steps:campusPlan.steps,
-        plan:campusPlan
-      });
-      setStatus(`步行 ${campusPlan.distance} 米 · 约 ${campusPlan.mins} 分钟`);
-      return;
-    }
-
-    // 若起点在校外，自动回退高德公网步行规划
+    const destName=activePoi.name || parsedRef.current?.building || "目的地";
     const walking=walkingRef.current;
-    if(!walking) return;
-    setStatus("正在规划步行导航路线…");
-    walking.search(originLngLat,activePoi.location,(st,res)=>{
-      if(st==="complete" && res?.routes?.length) {
-        const r=res.routes[0];
-        const mins=Math.max(1,Math.round((r.time||60)/60));
-        const steps=(r.steps||[]).map(s=>String(s.instruction||"").trim()).filter(Boolean);
-        const pathPts=[];
-        for(const s of (r.steps||[])) {
-          for(const p of (s.path||[])) pathPts.push([p.lng,p.lat]);
-        }
-        const extPlan=pathPts.length>=2 ? {
-          path:pathPts,
-          distance:Math.max(10,Math.round(r.distance||0)),
-          mins,
-          steps,
-          maneuvers:[{index:0,point:pathPts[pathPts.length-1],distFromStart:Math.round(r.distance||0),action:"arrive",label:"到达",road:"",dir:"",segmentMeters:0,instruction:"到达目的地"}]
-        } : null;
-        activePlanRef.current=extPlan;
+
+    const applyFallback=()=>{
+      const campusPlan=planCampusRoute(originLngLat,activePoi.location,activePoi.entryLngLat);
+      if(campusPlan && campusPlan.path.length>=2) {
+        activePlanRef.current=campusPlan;
+        drawRoutePolylines(campusPlan.path,[],originLngLat,true);
         setRouteInfo({
-          summary:`${originLabel} → ${activePoi.name} · ${r.distance} 米 · 约 ${mins} 分钟`,
-          steps,
-          plan:extPlan
+          summary:`${originLabel} → ${destName} · ${campusPlan.distance} 米 · 约 ${campusPlan.mins} 分钟`,
+          steps:campusPlan.steps,
+          plan:campusPlan
         });
-        setStatus(`步行 ${r.distance} 米 · 约 ${mins} 分钟`);
+        setStatus(`步行 ${campusPlan.distance} 米 · 约 ${campusPlan.mins} 分钟`);
       } else {
         setRouteInfo({summary:"未规划出步行路线，请确认起终点位置",steps:[],plan:null});
         setStatus("步行路线规划失败");
       }
+    };
+
+    if(!walking) { applyFallback(); return; }
+
+    // 优先使用高德原生步行路网规划，确保导航折线与高德平面图道路 100% 一致
+    setStatus("正在按高德真实道路规划步行路线…");
+    walking.search(originLngLat,activePoi.location,(st,res)=>{
+      if(st==="complete" && res?.routes?.length) {
+        const plan=buildPlanFromAmapRoute(res.routes[0], destName);
+        if(plan && plan.path.length>=2) {
+          activePlanRef.current=plan;
+          drawRoutePolylines(plan.path,[],originLngLat,true);
+          setRouteInfo({
+            summary:`${originLabel} → ${destName} · ${plan.distance} 米 · 约 ${plan.mins} 分钟`,
+            steps:plan.steps,
+            plan
+          });
+          setStatus(`步行 ${plan.distance} 米 · 约 ${plan.mins} 分钟`);
+          return;
+        }
+      }
+      applyFallback();
     });
   }
 
@@ -663,20 +794,33 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
     let prog=trackRouteProgress(posLngLat, plan);
     if(!prog) return;
 
-    // 偏航自动重算（至少间隔 12 秒，防 GPS 漂移抖动）
+    // 偏航自动重算（优先走高德原生路网，至少间隔 12 秒，防 GPS 漂移抖动）
     const nowMs=Date.now();
-    if(prog.offRoute && poi?.location && isInsideCampus(posLngLat) && nowMs-lastRerouteAtRef.current>=12000) {
-      const replan=planCampusRoute(posLngLat, poi.location, poi.entryLngLat);
-      if(replan && replan.path.length>=2) {
+    if(prog.offRoute && poi?.location && !reroutingRef.current && nowMs-lastRerouteAtRef.current>=12000) {
+      const walking=walkingRef.current;
+      if(walking) {
         lastRerouteAtRef.current=nowMs;
-        activePlanRef.current=replan;
-        plan=replan;
-        spokenKeysRef.current=new Set();
-        lastNextIdxRef.current=-1;
-        simCursorRef.current=0;
-        prog=trackRouteProgress(posLngLat, plan);
-        speakVoice(buildAmapVoicePrompt("reroute", {destName}), true);
-        setRouteInfo(prev=>prev?{...prev,summary:`已重算 → ${destName} · ${replan.distance} 米 · 约 ${replan.mins} 分钟`,steps:replan.steps,plan:replan}:prev);
+        reroutingRef.current=true;
+        walking.search(posLngLat, poi.location, (st, res)=>{
+          reroutingRef.current=false;
+          if(!navActiveRef.current) return;
+          if(st==="complete" && res?.routes?.length) {
+            const replan=buildPlanFromAmapRoute(res.routes[0], destName);
+            if(replan && replan.path.length>=2) {
+              activePlanRef.current=replan;
+              spokenKeysRef.current=new Set();
+              lastNextIdxRef.current=-1;
+              simCursorRef.current=0;
+              const newProg=trackRouteProgress(posLngLat, replan);
+              if(newProg) {
+                drawRoutePolylines(newProg.remainingPath, newProg.traveledPath, null, false);
+                setNavState({...newProg,destName,floor,accuracy:Math.round(accuracy||0)});
+              }
+              speakVoice(buildAmapVoicePrompt("reroute", {destName}), true);
+              setRouteInfo(prev=>prev?{...prev,summary:`已重算 → ${destName} · ${replan.distance} 米 · 约 ${replan.mins} 分钟`,steps:replan.steps,plan:replan}:prev);
+            }
+          }
+        });
       }
     }
 
@@ -853,24 +997,15 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
     let disposed=false;
     loadAmapSdk().then(AMap=>{
       if(disposed || !containerRef.current) return;
-      const planLayer=new AMap.ImageLayer({
-        url:OFFICIAL_OVERLAY_URL,
-        bounds:new AMap.Bounds(OFFICIAL_OVERLAY_BOUNDS[0],OFFICIAL_OVERLAY_BOUNDS[1]),
-        zooms:[14,20],
-        opacity:0.98,
-        zIndex:12
-      });
-
       const map=new AMap.Map(containerRef.current,{
         viewMode:"2D",
         zoom:17.2,
         center:CAMPUS_CENTER,
-        mapStyle:"amap://styles/fresh",
+        mapStyle:"amap://styles/normal",
         expandZoomRange:true,
         zooms:[15,20]
       });
       mapRef.current=map;
-      try { map.add(planLayer); } catch {}
       try { map.addControl(new AMap.Scale({position:{left:"10px",bottom:"28px"}})); } catch {}
 
       map.on("click",e=>{
@@ -908,7 +1043,7 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
       });
 
       placeSearchRef.current=new AMap.PlaceSearch({city:"南宁",citylimit:true,pageSize:8});
-      walkingRef.current=new AMap.Walking({map,hideMarkers:false,autoFitView:true});
+      walkingRef.current=new AMap.Walking({hideMarkers:true,autoFitView:false});
 
       setError("");
       if(initialRoom) locateMeta(parseRoomQuery(initialRoom));
@@ -1041,8 +1176,8 @@ export function CampusMapDialog({focusRoom,nextInfo,lessons=[],api=null,close,Di
           <div className="mib-actions">
             {activePoi?.location && <>
               <button type="button" className="mib-route-btn primary-nav" disabled={locating} onClick={navigateFromMe}>从当前位置导航</button>
-              <button type="button" className="mib-route-btn" onClick={()=>runWalking(CAMPUS_GATES.west.lnglat,"西门")}>西门</button>
-              <button type="button" className="mib-route-btn" onClick={()=>runWalking(CAMPUS_GATES.south.lnglat,"南门")}>南门</button>
+              <button type="button" className="mib-route-btn" onClick={()=>runFromGate("west","西门")}>西门</button>
+              <button type="button" className="mib-route-btn" onClick={()=>runFromGate("south","南门")}>南门</button>
               {routeInfo && <button type="button" className="mib-route-btn clear" onClick={clearRoute}>清路线</button>}
             </>}
             {parsed.buildingKey && (

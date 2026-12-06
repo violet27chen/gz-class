@@ -1,0 +1,230 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (例如 v0.0.2，留空则自动使用 v<package.json version>)'
+        required: false
+        default: ''
+      prerelease:
+        description: '标记为预发布版本 (Pre-release)'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Run Unit Tests
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve release version & tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            PKG_VER="$(node -p "require('./package.json').version")"
+            TAG="v${PKG_VER}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG} (version ${VERSION})"
+
+      - name: Build UI & Run Tests
+        run: |
+          npm run build:ui
+          npm test
+
+  build-windows:
+    name: Build Windows Portable EXE
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync version into package.json
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          if ($env:RELEASE_VERSION -and $pkg.version -ne $env:RELEASE_VERSION) {
+            $pkg.version = $env:RELEASE_VERSION
+            $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -Encoding UTF8
+          }
+
+      - name: Build Windows portable EXE
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/广职课表-Electron.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Sync version into AndroidManifest.xml
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          if ($env:RELEASE_VERSION -match '^(\d+)\.(\d+)\.(\d+)') {
+            $code = [int]$Matches[1] * 10000 + [int]$Matches[2] * 100 + [int]$Matches[3]
+            if ($code -lt 1) { $code = 1 }
+            $manifestPath = 'android\AndroidManifest.xml'
+            $xml = Get-Content $manifestPath -Raw -Encoding UTF8
+            $xml = $xml -replace 'android:versionCode="[^"]*"', "android:versionCode=`"$code`""
+            $xml = $xml -replace 'android:versionName="[^"]*"', "android:versionName=`"$($env:RELEASE_VERSION)`""
+            Set-Content -Path $manifestPath -Value $xml -Encoding UTF8 -NoNewline
+          }
+
+      - name: Ensure Android SDK platform & build-tools
+        shell: pwsh
+        run: |
+          $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { 'C:\Android\android-sdk' }
+          Write-Host "ANDROID_HOME = $sdk"
+          $hasPlat = Test-Path (Join-Path $sdk 'platforms\android-34\android.jar')
+          $hasBt = (Get-ChildItem (Join-Path $sdk 'build-tools') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'aapt2.exe') } | Measure-Object).Count -gt 0
+          if (-not $hasPlat -or -not $hasBt) {
+            $sdkmanager = Get-ChildItem $sdk -Recurse -Filter 'sdkmanager.bat' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $sdkmanager) { throw "sdkmanager.bat not found under $sdk" }
+            (1..20 | ForEach-Object { 'y' }) | & $sdkmanager --licenses | Out-Null
+            if (-not $hasPlat) { & $sdkmanager "platforms;android-34" }
+            if (-not $hasBt) { & $sdkmanager "build-tools;34.0.0" }
+          }
+
+      - name: Restore Android signing keystore (if configured in Secrets)
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if ($env:ANDROID_KEYSTORE_BASE64) {
+            $bytes = [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64.Trim())
+            [IO.File]::WriteAllBytes((Join-Path $PWD 'android\gzschedule.jks'), $bytes)
+            Write-Host "Restored persistent release keystore from GitHub Secrets."
+          } else {
+            Write-Host "No ANDROID_KEYSTORE_BASE64 secret found; build script will generate a signing keystore."
+          }
+
+      - name: Build & Sign Android APK
+        shell: pwsh
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: dist/广职课表.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [test, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Normalize release asset filenames & generate SHA256SUMS.txt
+        working-directory: release-assets
+        env:
+          TAG: ${{ needs.test.outputs.tag }}
+        run: |
+          mv "广职课表-Electron.exe" "guangzhi-schedule-${TAG}-win-x64-portable.exe"
+          mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
+          ls -lh
+          sha256sum "guangzhi-schedule-${TAG}-win-x64-portable.exe" "guangzhi-schedule-${TAG}-android.apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.test.outputs.tag }}
+          name: 广职课表 ${{ needs.test.outputs.tag }}
+          prerelease: ${{ inputs.prerelease == true }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64-portable.exe
+            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-android.apk
+            release-assets/SHA256SUMS.txt
+
+      - name: Warm up Worker auto-update cache
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://class.violet27chen.com/api/update?refresh=1" || true

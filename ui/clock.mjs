@@ -100,6 +100,66 @@ export function buildColorMap(lessons) {
   }
   return map;
 }
+
+// Apple Calendar style course-stable color allocator: same course name keeps a consistent color across the week.
+export function buildCourseColorMap(lessons) {
+  const map=new Map();
+  if(!Array.isArray(lessons) || !lessons.length) return map;
+  const byName=new Map();
+  for(const l of lessons) {
+    const name=String(l?.Name||"").trim();
+    if(!name) continue;
+    if(!byName.has(name)) byName.set(name,{name,days:new Set(),count:0});
+    const entry=byName.get(name);
+    const d=weekday(l.Day);
+    if(d>=0) entry.days.add(d);
+    entry.count++;
+  }
+  const courses=[...byName.values()].sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name));
+  const usedGlobal=Array(PALETTE_COUNT).fill(0);
+  const dayUsed=Array.from({length:7},()=>new Set());
+  const nameToColor=new Map();
+  for(const c of courses) {
+    const seed=courseToneIndex(c.name,-1);
+    let best=seed, bestScore=Infinity;
+    for(let off=0;off<PALETTE_COUNT;off++) {
+      const idx=(seed+off)%PALETTE_COUNT;
+      let score=usedGlobal[idx]*1000;
+      for(const d of c.days) {
+        if(dayUsed[d].has(idx)) score+=3000;
+      }
+      if(score<bestScore) { bestScore=score; best=idx; }
+    }
+    nameToColor.set(c.name,best);
+    usedGlobal[best]++;
+    for(const d of c.days) dayUsed[d].add(best);
+  }
+  for(const l of lessons) {
+    const name=String(l?.Name||"").trim();
+    if(nameToColor.has(name)) map.set(lessonColorKey(l),nameToColor.get(name));
+  }
+  return map;
+}
+
+export function nowRowPosition(nowTime, rows, breaks) {
+  const nowMin=toMinutes(nowTime);
+  if(nowMin===null || !Array.isArray(rows) || !rows.length) return null;
+  for(const r of rows) {
+    const s=toMinutes(r.startTime), e=toMinutes(r.endTime);
+    if(s!==null && e!==null && nowMin>=s && nowMin<=e) {
+      const ratio=e>s ? (nowMin-s)/(e-s) : 0;
+      return {gridRow:r.gridRow, span:r.span, ratio:Math.max(0,Math.min(1,ratio))};
+    }
+  }
+  for(const b of (breaks||[])) {
+    const s=toMinutes(b.start), e=toMinutes(b.end);
+    if(s!==null && e!==null && nowMin>=s && nowMin<=e) {
+      const ratio=e>s ? (nowMin-s)/(e-s) : 0.5;
+      return {gridRow:b.gridRow, span:1, ratio:Math.max(0.08,Math.min(0.92,ratio))};
+    }
+  }
+  return null;
+}
 function toMinutes(hhmm) {
   const m=String(hhmm||"").match(/^(\d{2}):(\d{2})$/);
   return m ? Number(m[1])*60+Number(m[2]) : null;
