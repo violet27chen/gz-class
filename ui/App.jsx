@@ -679,24 +679,44 @@ function App() {
     const target=Math.min(30,Math.max(1,base+delta));
     setView(target===week ? "current" : String(target));
   };
+  const stepDay=delta=>{
+    const nextDay=selectedDay+delta;
+    if(nextDay>=0 && nextDay<=6) {
+      setSelectedDay(nextDay);
+    } else if(nextDay<0) {
+      const base=activeViewWeek||week||1;
+      if(base>1) {
+        const target=base-1;
+        setView(target===week ? "current" : String(target));
+        setSelectedDay(6);
+      }
+    } else {
+      const base=activeViewWeek||week||1;
+      if(base<30) {
+        const target=base+1;
+        setView(target===week ? "current" : String(target));
+        setSelectedDay(0);
+      }
+    }
+  };
   const goToday=()=>{
     setView("current");
     setSelectedDay(now.day);
   };
 
-  // 桌面快捷键：Esc 关闭 Inspector，左右键切周，T 回本周今天
+  // 桌面快捷键：Esc 关闭 Inspector，左右键按视图切天/切周，T 回本周今天
   useEffect(()=>{
     const onKey=e=>{
       const tag=(e.target?.tagName||"").toLowerCase();
       if(tag==="input" || tag==="textarea" || tag==="select" || document.querySelector("dialog[open]")) return;
       if(e.key==="Escape" && detail) { setDetail(null); return; }
-      if(e.key==="ArrowLeft" && view!=="all") { e.preventDefault(); stepWeek(-1); }
-      if(e.key==="ArrowRight" && view!=="all") { e.preventDefault(); stepWeek(1); }
+      if(e.key==="ArrowLeft" && view!=="all") { e.preventDefault(); if(desktopMode==="day") stepDay(-1); else stepWeek(-1); }
+      if(e.key==="ArrowRight" && view!=="all") { e.preventDefault(); if(desktopMode==="day") stepDay(1); else stepWeek(1); }
       if((e.key==="t" || e.key==="T") && !e.ctrlKey && !e.metaKey && !e.altKey) { goToday(); }
     };
     window.addEventListener("keydown",onKey);
     return ()=>window.removeEventListener("keydown",onKey);
-  },[detail,view,activeViewWeek,week,now.day]);
+  },[detail,view,desktopMode,activeViewWeek,week,selectedDay,now.day]);
 
   const activeSegment=view==="all" ? "all" : desktopMode;
   const setSegment=seg=>{
@@ -932,9 +952,9 @@ function App() {
 
           <div className="tb-right">
             {view!=="all" && <div className="step-group">
-              <button type="button" aria-label="上一周" onClick={()=>stepWeek(-1)}><Icon name="left" size={14}/></button>
-              <button type="button" className="step-today" onClick={goToday}>今天</button>
-              <button type="button" aria-label="下一周" onClick={()=>stepWeek(1)}><Icon name="right" size={14}/></button>
+              <button type="button" aria-label={desktopMode==="day"?"前一天":"上一周"} onClick={()=>desktopMode==="day"?stepDay(-1):stepWeek(-1)}><Icon name="left" size={14}/></button>
+              <button type="button" className="step-today" onClick={goToday}>{desktopMode==="day"?"今天":"本周"}</button>
+              <button type="button" aria-label={desktopMode==="day"?"后一天":"下一周"} onClick={()=>desktopMode==="day"?stepDay(1):stepWeek(1)}><Icon name="right" size={14}/></button>
             </div>}
             <button type="button" className={"tb-icon-btn"+(aiOpen?" ai-active":"")} title="AI 课表助手" onClick={toggleAiDesktop}>
               <Icon name="sparkle" size={16}/>
