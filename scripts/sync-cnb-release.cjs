@@ -178,7 +178,7 @@ async function main() {
     .filter((p) => fs.statSync(p).isFile())
     .sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
 
-  const concurrency = Math.max(1, Math.min(6, Number(process.env.CNB_UPLOAD_CONCURRENCY) || 4));
+  const concurrency = Math.max(1, Math.min(10, Number(process.env.CNB_UPLOAD_CONCURRENCY) || 8));
   const tStart = Date.now();
   await runPool(files, concurrency, (f) => uploadAsset(releaseId, f));
   const totalSec = ((Date.now() - tStart) / 1000).toFixed(1);
