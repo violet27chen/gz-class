@@ -349,7 +349,11 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
             <strong>课前 30 分钟提醒</strong>
             <span>开课前通过系统通知提醒教室与时间</span>
           </div>
-          <input type="checkbox" className="ios-switch" checked={n.enabled!==false} onChange={e=>update({enabled:e.target.checked})}/>
+          <input type="checkbox" className="ios-switch" checked={n.enabled!==false} onChange={e=>{
+            const on=e.target.checked;
+            update({enabled:on});
+            if(isAndroid && on && n.notifPermOk===false) api.openSystemSetting?.("notifPerm");
+          }}/>
         </label>
         {isAndroid ? <>
           <label className="pref-row">
@@ -357,7 +361,11 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
               <strong>顶部灵动岛胶囊</strong>
               <span>课前 30 分钟在顶部挖孔处显示实时倒计时</span>
             </div>
-            <input type="checkbox" className="ios-switch" checked={n.liveIsland!==false} disabled={n.enabled===false} onChange={e=>update({liveIsland:e.target.checked})}/>
+            <input type="checkbox" className="ios-switch" checked={n.liveIsland!==false} disabled={n.enabled===false} onChange={e=>{
+              const on=e.target.checked;
+              update({liveIsland:on});
+              if(on && n.overlayOk===false) api.openSystemSetting?.("overlay");
+            }}/>
           </label>
           <label className="pref-row">
             <div className="pref-copy">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AI_CHAT_API_URL, copyText } from "../utils/platform.mjs";
 import { Icon, Spinner } from "./Primitives.jsx";
 
@@ -68,7 +68,6 @@ function loadSessions(storageKey) {
     }
   } catch {}
 
-  // 兼容迁移旧版单会话 sessionStorage 记录
   try {
     const legacy = sessionStorage.getItem(LEGACY_HISTORY_KEY);
     if (legacy) {
@@ -170,7 +169,7 @@ function isTableSeparator(line) {
   return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(t);
 }
 
-function AiMarkdown({ text, onOpenUrl, onCopyCode, streaming = false }) {
+const AiMarkdown = memo(function AiMarkdown({ text, onOpenUrl, onCopyCode, streaming = false }) {
   const raw = String(text || "");
   const lines = raw.split(/\r?\n/);
   const blocks = [];
@@ -301,7 +300,123 @@ function AiMarkdown({ text, onOpenUrl, onCopyCode, streaming = false }) {
     {blocks}
     {streaming && <span className="ai-cursor" aria-hidden="true"/>}
   </div>;
-}
+});
+
+// 独立记忆化历史消息节点：流式输出期间零重渲染历史气泡，保障 60fps 丝滑
+const MessageBubble = memo(function MessageBubble({
+  m,
+  isEditing,
+  editDraft,
+  copied,
+  sending,
+  onEditDraftChange,
+  onCancelEdit,
+  onSaveEditOnly,
+  onSaveEditAndResend,
+  onCopy,
+  onStartEdit,
+  onRegenerate,
+  onDelete,
+  onNavigate,
+  onOpenUrl,
+  onCopyCode
+}) {
+  return <div className={"ai-msg " + m.role + (m.isError ? " is-err" : "")}>
+    {m.role === "assistant" && m.toolsUsed?.length > 0 && (
+      <div className="ai-tool-row">
+        {m.toolsUsed.map((t, idx) => <span key={idx} className="ai-tool-pill">{t}</span>)}
+      </div>
+    )}
+
+    {isEditing ? (
+      <div className="ai-edit-box">
+        <textarea
+          rows={3}
+          value={editDraft}
+          autoFocus
+          onChange={(e) => onEditDraftChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") onCancelEdit();
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              if (m.role === "user") onSaveEditAndResend(m);
+              else onSaveEditOnly(m);
+            }
+          }}
+        />
+        <div className="ai-edit-acts">
+          <button type="button" className="ai-mini-btn" onClick={onCancelEdit}>取消</button>
+          {m.role === "user" ? (
+            <>
+              <button type="button" className="ai-mini-btn" disabled={!editDraft.trim()} onClick={() => onSaveEditOnly(m)}>仅保存</button>
+              <button type="button" className="ai-mini-btn primary" disabled={!editDraft.trim()} onClick={() => onSaveEditAndResend(m)}>保存并重发</button>
+            </>
+          ) : (
+            <button type="button" className="ai-mini-btn primary" disabled={!editDraft.trim()} onClick={() => onSaveEditOnly(m)}>保存修改</button>
+          )}
+        </div>
+      </div>
+    ) : (
+      <div className="ai-bubble">
+        {m.role === "user" ? (
+          <span className="ai-user-text">{m.content}</span>
+        ) : (
+          <AiMarkdown text={m.content} onOpenUrl={onOpenUrl} onCopyCode={onCopyCode}/>
+        )}
+      </div>
+    )}
+
+    {m.role === "assistant" && m.actions?.length > 0 && (
+      <div className="ai-action-list">
+        {m.actions.map((act, idx) => {
+          if (act.type === "navigate") {
+            return <button key={idx} type="button" className="ai-action-btn nav" onClick={() => onNavigate?.(act.room)}>
+              <Icon name="nav" size={14}/>
+              <span>{act.label || `导航去 ${act.room}`}</span>
+              <Icon name="right" size={13}/>
+            </button>;
+          }
+          if (act.type === "add_custom") {
+            return <div key={idx} className="ai-action-card done">
+              <Icon name="check" size={14}/>
+              <span>已添加到课表：{act.item?.Name}（{act.item?.Day} {act.item?.Period}）</span>
+            </div>;
+          }
+          if (act.type === "save_note") {
+            return <div key={idx} className="ai-action-card done">
+              <Icon name={act.done ? "check" : "alert"} size={14}/>
+              <span>{act.done ? `已为「${act.courseName}」保存备注` : `未在课表中找到「${act.courseName}」`}</span>
+            </div>;
+          }
+          return null;
+        })}
+      </div>
+    )}
+
+    {!isEditing && (
+      <div className="ai-msg-bar">
+        <button type="button" className="ai-msg-act" title="复制内容" onClick={() => onCopy(m)}>
+          <Icon name={copied ? "check" : "copy"} size={12}/>
+          <span>{copied ? "已复制" : "复制"}</span>
+        </button>
+        <button type="button" className="ai-msg-act" title="编辑对话" disabled={sending} onClick={() => onStartEdit(m)}>
+          <Icon name="edit" size={12}/>
+          <span>编辑</span>
+        </button>
+        {m.role === "assistant" && (
+          <button type="button" className="ai-msg-act" title="重新生成" disabled={sending} onClick={() => onRegenerate(m)}>
+            <Icon name="sync" size={12}/>
+            <span>重试</span>
+          </button>
+        )}
+        <button type="button" className="ai-msg-act danger" title="删除此条" disabled={sending} onClick={() => onDelete(m.id)}>
+          <Icon name="trash" size={12}/>
+          <span>删除</span>
+        </button>
+      </div>
+    )}
+  </div>;
+});
 
 export function AiAssistantPanel({
   inline = false,
@@ -323,8 +438,10 @@ export function AiAssistantPanel({
   const [renameDraft, setRenameDraft] = useState("");
 
   const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
-  const [streamStatus, setStreamStatus] = useState("");
+  // 独立的流式输出态（RAF 节流渲染 + 期间零 localStorage 写入，彻底杜绝卡顿）
+  const [liveStream, setLiveStream] = useState(null);
+  const sending = Boolean(liveStream);
+
   const [editingId, setEditingId] = useState(null);
   const [editDraft, setEditDraft] = useState("");
   const [copiedId, setCopiedId] = useState("");
@@ -333,10 +450,10 @@ export function AiAssistantPanel({
   const listRef = useRef(null);
   const composerRef = useRef(null);
   const abortRef = useRef(null);
+  const rafRef = useRef(0);
   const stickToBottomRef = useRef(true);
   const prevStorageKeyRef = useRef(storageKey);
 
-  // 切换账号时自动切换对应的本地历史会话集合
   useEffect(() => {
     if (prevStorageKeyRef.current === storageKey) return;
     prevStorageKeyRef.current = storageKey;
@@ -344,6 +461,7 @@ export function AiAssistantPanel({
     const loaded = loadSessions(storageKey);
     setSessions(loaded);
     setActiveId(loaded[0]?.id || "");
+    setLiveStream(null);
     setHistoryOpen(false);
     setEditingId(null);
     setRenamingId(null);
@@ -361,9 +479,11 @@ export function AiAssistantPanel({
     }
   }, [sessions, activeId]);
 
+  // 仅在非流式状态下持久化到 localStorage，避免流式输出逐字写磁盘造成主线程卡顿
   useEffect(() => {
+    if (sending) return;
     saveSessions(storageKey, sessions);
-  }, [storageKey, sessions]);
+  }, [storageKey, sessions, sending]);
 
   useEffect(() => {
     const el = composerRef.current;
@@ -379,10 +499,11 @@ export function AiAssistantPanel({
     const el = listRef.current;
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages, sending, streamStatus, activeSession.id]);
+  }, [messages.length, liveStream, activeSession.id]);
 
   useEffect(() => () => {
     try { abortRef.current?.abort(); } catch {}
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
   }, []);
 
   const onListScroll = () => {
@@ -392,7 +513,7 @@ export function AiAssistantPanel({
     stickToBottomRef.current = dist <= 72;
   };
 
-  const updateSessionMessages = (sessionId, updater, opts = {}) => {
+  const updateSessionMessages = useCallback((sessionId, updater, opts = {}) => {
     setSessions((prev) => {
       const next = prev.map((s) => {
         if (s.id !== sessionId) return s;
@@ -412,9 +533,9 @@ export function AiAssistantPanel({
       });
       return opts.touch ? [...next].sort((a, b) => b.updatedAt - a.updatedAt) : next;
     });
-  };
+  }, []);
 
-  const applyActions = (actions) => {
+  const applyActions = useCallback((actions) => {
     if (!Array.isArray(actions) || !actions.length) return [];
     const applied = [];
     for (const act of actions) {
@@ -434,34 +555,47 @@ export function AiAssistantPanel({
       }
     }
     return applied;
-  };
+  }, [onAddCustom, onSaveNote]);
 
   const runAgentStream = async (sessionId, baseHistory) => {
     if (sending) return;
     const assistantId = "a-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5);
-    const placeholder = {
-      id: assistantId,
-      role: "assistant",
-      content: "",
-      toolsUsed: [],
-      actions: [],
-      streaming: true
-    };
     stickToBottomRef.current = true;
-    updateSessionMessages(sessionId, [...baseHistory, placeholder], { touch: true });
-    setSending(true);
-    setStreamStatus("正在连接 AI 课表助手…");
+    // 先把用户消息写入会话，流式回复只在 liveStream 中用 RAF 批量渲染，结束时一次性落库
+    updateSessionMessages(sessionId, baseHistory, { touch: true });
+
+    let accText = "";
+    let accTools = [];
+    let curStatus = "正在连接 AI 课表助手…";
+    let finalActions = [];
+    let finalMode = "llm";
+
+    setLiveStream({ sessionId, id: assistantId, content: "", toolsUsed: [], status: curStatus });
+
+    const scheduleFlush = () => {
+      if (rafRef.current) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = 0;
+        setLiveStream({
+          sessionId,
+          id: assistantId,
+          content: accText,
+          toolsUsed: accTools,
+          status: curStatus
+        });
+      });
+    };
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    let accText = "";
-    let accTools = [];
-    let finalActions = [];
-    let finalMode = "llm";
-
-    const patchAssistant = (patch) => {
-      updateSessionMessages(sessionId, (prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
+    const commitFinal = (finalMsg) => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      setLiveStream(null);
+      updateSessionMessages(sessionId, [...baseHistory, finalMsg], { touch: true });
     };
 
     try {
@@ -489,12 +623,13 @@ export function AiAssistantPanel({
           throw new Error(data?.error || `AI 服务响应异常（HTTP ${res.status}）`);
         }
         const processed = applyActions(data.actions || []);
-        patchAssistant({
+        commitFinal({
+          id: assistantId,
+          role: "assistant",
           content: String(data.reply || "已处理完成。"),
           toolsUsed: Array.isArray(data.toolsUsed) ? data.toolsUsed : [],
           actions: processed,
-          mode: data.mode || "llm",
-          streaming: false
+          mode: data.mode || "llm"
         });
         return;
       }
@@ -516,16 +651,17 @@ export function AiAssistantPanel({
         try { ev = JSON.parse(rawPayload); } catch { return; }
 
         if (ev.type === "status" && ev.text) {
-          setStreamStatus(String(ev.text));
+          curStatus = String(ev.text);
+          scheduleFlush();
         } else if (ev.type === "tool" && ev.label) {
           if (!accTools.includes(ev.label)) {
             accTools = [...accTools, ev.label];
-            patchAssistant({ toolsUsed: accTools });
+            scheduleFlush();
           }
         } else if (ev.type === "delta" && typeof ev.text === "string") {
           accText += ev.text;
-          setStreamStatus("");
-          patchAssistant({ content: accText });
+          curStatus = "";
+          scheduleFlush();
         } else if (ev.type === "done") {
           if (Array.isArray(ev.toolsUsed) && ev.toolsUsed.length) {
             accTools = [...new Set([...accTools, ...ev.toolsUsed])];
@@ -550,34 +686,37 @@ export function AiAssistantPanel({
       buf += decoder.decode();
       if (buf.trim()) handleEventLine(buf);
 
-      patchAssistant({
+      commitFinal({
+        id: assistantId,
+        role: "assistant",
         content: accText.trim() || "已处理完成。",
         toolsUsed: accTools,
         actions: finalActions,
-        mode: finalMode,
-        streaming: false
+        mode: finalMode
       });
     } catch (err) {
       if (err?.name === "AbortError") {
-        patchAssistant({
+        commitFinal({
+          id: assistantId,
+          role: "assistant",
           content: accText.trim() ? accText + "\n\n*（已停止生成）*" : "已停止本次生成。",
           toolsUsed: accTools,
-          streaming: false
+          actions: []
         });
       } else {
-        patchAssistant({
+        commitFinal({
+          id: assistantId,
+          role: "assistant",
           content: accText.trim()
             ? accText + `\n\n*（流式输出中断：${err?.message || "网络异常"}）*`
             : (err?.message || "连接 AI 助手失败，请检查网络连接后重试。"),
           toolsUsed: accTools,
-          isError: !accText.trim(),
-          streaming: false
+          actions: [],
+          isError: !accText.trim()
         });
       }
     } finally {
       abortRef.current = null;
-      setSending(false);
-      setStreamStatus("");
     }
   };
 
@@ -599,7 +738,6 @@ export function AiAssistantPanel({
     if (sending) stopGenerating();
     setEditingId(null);
     setRenamingId(null);
-    // 如果当前已是空白新对话，直接关闭历史面板即可
     if (!messages.length) {
       setHistoryOpen(false);
       return;
@@ -651,7 +789,9 @@ export function AiAssistantPanel({
     });
   };
 
-  const handleCopyMessage = async (m) => {
+  const handleCopyCode = useCallback((code) => copyText(code, api), [api]);
+
+  const handleCopyMessage = useCallback(async (m) => {
     const ok = await copyText(m.content || "", api);
     if (ok) {
       setCopiedId(m.id);
@@ -659,7 +799,7 @@ export function AiAssistantPanel({
     } else {
       onNotify?.("warn", "复制失败，请手动选中复制。");
     }
-  };
+  }, [api, onNotify]);
 
   const handleCopyConversation = async () => {
     if (!messages.length) return;
@@ -674,24 +814,24 @@ export function AiAssistantPanel({
     }
   };
 
-  const startEdit = (m) => {
+  const startEdit = useCallback((m) => {
     if (sending) return;
     setEditingId(m.id);
     setEditDraft(m.content || "");
-  };
+  }, [sending]);
 
-  const cancelEdit = () => {
+  const cancelEdit = useCallback(() => {
     setEditingId(null);
     setEditDraft("");
-  };
+  }, []);
 
-  const saveEditOnly = (m) => {
+  const saveEditOnly = useCallback((m) => {
     const val = editDraft.trim();
     if (!val) return;
     updateSessionMessages(activeSession.id, (prev) => prev.map((x) => (x.id === m.id ? { ...x, content: val } : x)));
     setEditingId(null);
     setEditDraft("");
-  };
+  }, [activeSession.id, editDraft, updateSessionMessages]);
 
   const saveEditAndResend = async (m) => {
     const val = editDraft.trim();
@@ -715,11 +855,11 @@ export function AiAssistantPanel({
     await runAgentStream(activeSession.id, truncated);
   };
 
-  const deleteMessage = (id) => {
+  const deleteMessage = useCallback((id) => {
     if (sending) return;
-    if (editingId === id) cancelEdit();
+    setEditingId((cur) => (cur === id ? null : cur));
     updateSessionMessages(activeSession.id, (prev) => prev.filter((x) => x.id !== id));
-  };
+  }, [activeSession.id, sending, updateSessionMessages]);
 
   const onKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -729,6 +869,7 @@ export function AiAssistantPanel({
   };
 
   const nonEmptyCount = sessions.filter((s) => s.messages?.length > 0).length;
+  const showLiveHere = Boolean(liveStream && liveStream.sessionId === activeSession.id);
 
   return <div className={"ai-panel" + (inline ? " is-inline" : " is-drawer")}>
     <div className="ai-head">
@@ -836,7 +977,7 @@ export function AiAssistantPanel({
     ) : (
       <>
         <div className="ai-messages" ref={listRef} onScroll={onListScroll}>
-          {messages.length === 0 ? (
+          {messages.length === 0 && !showLiveHere ? (
             <div className="ai-welcome">
               <h3>有什么可以帮你查？</h3>
               <p>已接入你的课表与校园 Agent 工具，直接用自然语言提问即可。</p>
@@ -850,120 +991,59 @@ export function AiAssistantPanel({
               </div>
             </div>
           ) : (
-            messages.map((m) => {
-              const isEditing = editingId === m.id;
-              return <div key={m.id} className={"ai-msg " + m.role + (m.isError ? " is-err" : "")}>
-                {m.role === "assistant" && m.toolsUsed?.length > 0 && (
-                  <div className="ai-tool-row">
-                    {m.toolsUsed.map((t, idx) => <span key={idx} className="ai-tool-pill">{t}</span>)}
-                  </div>
-                )}
+            <>
+              {messages.map((m) => (
+                <MessageBubble
+                  key={m.id}
+                  m={m}
+                  isEditing={editingId === m.id}
+                  editDraft={editingId === m.id ? editDraft : ""}
+                  copied={copiedId === m.id}
+                  sending={sending}
+                  onEditDraftChange={setEditDraft}
+                  onCancelEdit={cancelEdit}
+                  onSaveEditOnly={saveEditOnly}
+                  onSaveEditAndResend={saveEditAndResend}
+                  onCopy={handleCopyMessage}
+                  onStartEdit={startEdit}
+                  onRegenerate={regenerateFromAssistant}
+                  onDelete={deleteMessage}
+                  onNavigate={onNavigate}
+                  onOpenUrl={onOpenUrl}
+                  onCopyCode={handleCopyCode}
+                />
+              ))}
 
-                {isEditing ? (
-                  <div className="ai-edit-box">
-                    <textarea
-                      rows={3}
-                      value={editDraft}
-                      autoFocus
-                      onChange={(e) => setEditDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") cancelEdit();
-                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                          e.preventDefault();
-                          if (m.role === "user") saveEditAndResend(m);
-                          else saveEditOnly(m);
-                        }
-                      }}
-                    />
-                    <div className="ai-edit-acts">
-                      <button type="button" className="ai-mini-btn" onClick={cancelEdit}>取消</button>
-                      {m.role === "user" ? (
-                        <>
-                          <button type="button" className="ai-mini-btn" disabled={!editDraft.trim()} onClick={() => saveEditOnly(m)}>仅保存</button>
-                          <button type="button" className="ai-mini-btn primary" disabled={!editDraft.trim()} onClick={() => saveEditAndResend(m)}>保存并重发</button>
-                        </>
-                      ) : (
-                        <button type="button" className="ai-mini-btn primary" disabled={!editDraft.trim()} onClick={() => saveEditOnly(m)}>保存修改</button>
-                      )}
+              {showLiveHere && (
+                <div className="ai-msg assistant">
+                  {liveStream.toolsUsed?.length > 0 && (
+                    <div className="ai-tool-row">
+                      {liveStream.toolsUsed.map((t, idx) => <span key={idx} className="ai-tool-pill">{t}</span>)}
                     </div>
-                  </div>
-                ) : (
-                  <div className={"ai-bubble" + (m.streaming && !m.content ? " thinking" : "")}>
-                    {m.role === "user" ? (
-                      <span className="ai-user-text">{m.content}</span>
-                    ) : m.streaming && !m.content ? (
+                  )}
+                  <div className={"ai-bubble" + (!liveStream.content ? " thinking" : "")}>
+                    {!liveStream.content ? (
                       <>
                         <Spinner size={14}/>
-                        <span>{streamStatus || "正在调用 Agent 工具查询…"}</span>
+                        <span>{liveStream.status || "正在调用 Agent 工具查询…"}</span>
                       </>
                     ) : (
                       <AiMarkdown
-                        text={m.content}
-                        streaming={Boolean(m.streaming)}
+                        text={liveStream.content}
+                        streaming={true}
                         onOpenUrl={onOpenUrl}
-                        onCopyCode={(code) => copyText(code, api)}
+                        onCopyCode={handleCopyCode}
                       />
                     )}
                   </div>
-                )}
-
-                {m.role === "assistant" && m.streaming && m.content && streamStatus && (
-                  <div className="ai-stream-note">
-                    <Spinner size={11}/><span>{streamStatus}</span>
-                  </div>
-                )}
-
-                {m.role === "assistant" && m.actions?.length > 0 && (
-                  <div className="ai-action-list">
-                    {m.actions.map((act, idx) => {
-                      if (act.type === "navigate") {
-                        return <button key={idx} type="button" className="ai-action-btn nav" onClick={() => onNavigate?.(act.room)}>
-                          <Icon name="nav" size={14}/>
-                          <span>{act.label || `导航去 ${act.room}`}</span>
-                          <Icon name="right" size={13}/>
-                        </button>;
-                      }
-                      if (act.type === "add_custom") {
-                        return <div key={idx} className="ai-action-card done">
-                          <Icon name="check" size={14}/>
-                          <span>已添加到课表：{act.item?.Name}（{act.item?.Day} {act.item?.Period}）</span>
-                        </div>;
-                      }
-                      if (act.type === "save_note") {
-                        return <div key={idx} className="ai-action-card done">
-                          <Icon name={act.done ? "check" : "alert"} size={14}/>
-                          <span>{act.done ? `已为「${act.courseName}」保存备注` : `未在课表中找到「${act.courseName}」`}</span>
-                        </div>;
-                      }
-                      return null;
-                    })}
-                  </div>
-                )}
-
-                {!isEditing && !m.streaming && (
-                  <div className="ai-msg-bar">
-                    <button type="button" className="ai-msg-act" title="复制内容" onClick={() => handleCopyMessage(m)}>
-                      <Icon name={copiedId === m.id ? "check" : "copy"} size={12}/>
-                      <span>{copiedId === m.id ? "已复制" : "复制"}</span>
-                    </button>
-                    <button type="button" className="ai-msg-act" title="编辑对话" disabled={sending} onClick={() => startEdit(m)}>
-                      <Icon name="edit" size={12}/>
-                      <span>编辑</span>
-                    </button>
-                    {m.role === "assistant" && (
-                      <button type="button" className="ai-msg-act" title="重新生成" disabled={sending} onClick={() => regenerateFromAssistant(m)}>
-                        <Icon name="sync" size={12}/>
-                        <span>重试</span>
-                      </button>
-                    )}
-                    <button type="button" className="ai-msg-act danger" title="删除此条" disabled={sending} onClick={() => deleteMessage(m.id)}>
-                      <Icon name="trash" size={12}/>
-                      <span>删除</span>
-                    </button>
-                  </div>
-                )}
-              </div>;
-            })
+                  {liveStream.content && liveStream.status && (
+                    <div className="ai-stream-note">
+                      <Spinner size={11}/><span>{liveStream.status}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
 

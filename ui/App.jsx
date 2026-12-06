@@ -17,7 +17,7 @@ import {
 import { ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
 import {
   AboutDialog, AddCustomDialog, ConfirmDialog, LegalDialog, LoginDialog,
-  PermissionGuideDialog, ReminderDialog, ShareDialog, UpdateDialog
+  ReminderDialog, ShareDialog, UpdateDialog
 } from "./components/Dialogs.jsx";
 import {
   AllWeeksView, DayAgenda, EventBlock, LessonInspectorBody,
@@ -70,10 +70,8 @@ function App() {
   const [legalOpen,setLegalOpen]=useState(false);
   const [aboutOpen,setAboutOpen]=useState(false);
   const [notifyOpen,setNotifyOpen]=useState(false);
-  const [permGuideOpen,setPermGuideOpen]=useState(false);
   const [mapState,setMapState]=useState(null);
   const [confirmAction,setConfirmAction]=useState(null);
-  const permCheckedRef=useRef(false);
   const lastUpdateNonceRef=useRef(0);
   const moreRef=useRef(null);
   const api=useMemo(()=>safeApi(),[]);
@@ -192,21 +190,6 @@ function App() {
     setFloorEditOpen(false);
     setFloorDraft("");
   },[detail]);
-
-  useEffect(()=>{
-    const n=model.notify;
-    if(permCheckedRef.current || !n || n.platform!=="android") return;
-    permCheckedRef.current=true;
-    let skipped=false;
-    try { skipped=localStorage.getItem(PERM_GUIDE_KEY)==="1"; } catch {}
-    const missing=!(n.overlayOk && n.notifPermOk && n.batteryOk && n.exactAlarmOk);
-    if(!skipped && missing) setPermGuideOpen(true);
-  },[model.notify?.platform,model.notify?.overlayOk,model.notify?.notifPermOk,model.notify?.batteryOk,model.notify?.exactAlarmOk]);
-
-  const dismissPermGuide=()=>{
-    try { localStorage.setItem(PERM_GUIDE_KEY,"1"); } catch {}
-    setPermGuideOpen(false);
-  };
 
   useEffect(()=>{
     const unsub=api.onState(next=>{
@@ -1115,7 +1098,6 @@ function App() {
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
     {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} platform={model.notify?.platform||"desktop"} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
-    {permGuideOpen&&!notifyOpen&&!loginOpen&&<PermissionGuideDialog model={model} api={api} onSkip={dismissPermGuide}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} api={api} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}
     {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
     {aboutOpen&&<AboutDialog api={api} close={()=>setAboutOpen(false)} openLegal={()=>{setAboutOpen(false);setLegalOpen(true);}} onNotify={notifyUi}/>}
