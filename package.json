@@ -12,7 +12,9 @@
     "start": "node ui/build.cjs && electron .",
     "test": "node --test ui/clock.test.mjs electron/schoolClient.test.cjs",
     "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
-    "build": "node ui/build.cjs && electron-builder --win portable"
+    "build": "node ui/build.cjs && electron-builder --win nsis portable",
+    "build:portable": "node ui/build.cjs && electron-builder --win portable",
+    "build:setup": "node ui/build.cjs && electron-builder --win nsis"
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -47,11 +49,24 @@
       "icon": "assets/icon.ico",
       "target": [
         {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
           "target": "portable",
           "arch": ["x64"]
         }
       ],
       "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "广职课表",
+      "artifactName": "广职课表-Setup.exe"
     },
     "portable": {
       "artifactName": "广职课表-Electron.exe"

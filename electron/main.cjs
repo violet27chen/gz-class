@@ -12,7 +12,7 @@ const { createShareKey, createShareToken, buildSharedPayload, publishShared, del
 const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables } = require("./notifier.cjs");
 const {
   shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate,
-  resolvePortableTarget, buildWindowsReplaceScript, downloadUpdateBinary
+  detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript, downloadUpdateBinary
 } = require("./updater.cjs");
 
 app.setAppUserModelId("com.guangzhi.schedule");
@@ -228,15 +228,18 @@ function persistUpdateConfig() {
 function buildUpdateState() {
   const cur = app.getVersion ? app.getVersion() : "0.0.2";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
+  const installMode = detectWindowsInstallMode(process.execPath, process.env);
+  const winAsset = (installMode === "nsis" && ev.windowsSetup) ? ev.windowsSetup : ev.windows;
   return {
     ...ev,
     platform: "windows",
+    installMode,
     checking: updateChecking,
     dialogNonce: updateDialogNonce,
     lastResult: updateLastResult,
-    downloadUrl: (ev.windows && (ev.windows.url || ev.windows.directUrl)) || ev.htmlUrl || "",
-    directDownloadUrl: (ev.windows && ev.windows.directUrl) || "",
-    assetSize: ev.windows ? Number(ev.windows.size || 0) : 0,
+    downloadUrl: (winAsset && (winAsset.url || winAsset.directUrl)) || ev.htmlUrl || "",
+    directDownloadUrl: (winAsset && winAsset.directUrl) || "",
+    assetSize: winAsset ? Number(winAsset.size || 0) : 0,
     installState: updateInstall.state,
     installProgress: updateInstall.progress,
     downloadedBytes: updateInstall.downloaded,
@@ -254,14 +257,16 @@ async function installUpdateNow() {
     publish();
     return;
   }
+  const installMode = st.installMode || detectWindowsInstallMode(process.execPath, process.env);
+  const useSetupInstaller = Boolean(installMode === "nsis" && st.windowsSetup);
   const targetExe = resolvePortableTarget(process.execPath, process.env);
-  if (!targetExe) {
+  if (installMode === "dev" || (!useSetupInstaller && !targetExe)) {
     updateInstall = {
       state: "error",
       progress: 0,
       downloaded: 0,
       total: 0,
-      message: "当前为开发预览模式，仅打包后的便携版 EXE 支持自动替换更新；可点下方「浏览器下载」。"
+      message: "当前为开发预览模式，仅正式安装版或便携版支持应用内自动更新；可点下方「浏览器下载」。"
     };
     publish();
     return;
@@ -269,11 +274,16 @@ async function installUpdateNow() {
 
   updateDownloading = true;
   const expectedTotal = Number(st.assetSize || 0);
-  updateInstall = { state: "downloading", progress: expectedTotal > 0 ? 0 : -1, downloaded: 0, total: expectedTotal, message: "正在连接高速更新源下载新版本…" };
+  updateInstall = { state: "downloading", progress: expectedTotal > 0 ? 0 : -1, downloaded: 0, total: expectedTotal, message: "正在连接更新源下载新版本…" };
   publish();
 
   const stageDir = path.join(os.tmpdir(), "guangzhi-schedule-update");
-  const stagedExe = path.join(stageDir, `guangzhi-schedule-${st.latestVersion || "latest"}.exe`);
+  const stagedExe = path.join(
+    stageDir,
+    useSetupInstaller
+      ? `guangzhi-schedule-${st.latestVersion || "latest"}-setup.exe`
+      : `guangzhi-schedule-${st.latestVersion || "latest"}-portable.exe`
+  );
   let lastEmitAt = 0;
 
   const tryDownload = async (url) => {
@@ -312,21 +322,32 @@ async function installUpdateNow() {
       }
     }
 
-    updateInstall = { state: "restarting", progress: 100, downloaded: expectedTotal, total: expectedTotal, message: "下载校验完成，即将自动退出、替换旧版本并重启…" };
-    publish();
+    if (useSetupInstaller) {
+      updateInstall = { state: "restarting", progress: 100, downloaded: expectedTotal, total: expectedTotal, message: "安装程序校验完成，即将自动退出并启动新版安装向导…" };
+      publish();
 
-    const scriptPath = path.join(stageDir, `apply-update-${Date.now()}.ps1`);
-    const scriptBody = buildWindowsReplaceScript({ pid: process.pid, targetExe, stagedExe });
-    fs.writeFileSync(scriptPath, "\uFEFF" + scriptBody, "utf8");
+      const child = spawn(stagedExe, [], {
+        detached: true,
+        stdio: "ignore"
+      });
+      child.unref();
+    } else {
+      updateInstall = { state: "restarting", progress: 100, downloaded: expectedTotal, total: expectedTotal, message: "下载校验完成，即将自动退出、替换旧版本并重启…" };
+      publish();
 
-    const child = spawn("powershell.exe", [
-      "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath
-    ], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true
-    });
-    child.unref();
+      const scriptPath = path.join(stageDir, `apply-update-${Date.now()}.ps1`);
+      const scriptBody = buildWindowsReplaceScript({ pid: process.pid, targetExe, stagedExe });
+      fs.writeFileSync(scriptPath, "\uFEFF" + scriptBody, "utf8");
+
+      const child = spawn("powershell.exe", [
+        "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath
+      ], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true
+      });
+      child.unref();
+    }
 
     setTimeout(() => {
       isQuitting = true;

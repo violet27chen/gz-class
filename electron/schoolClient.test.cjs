@@ -10,7 +10,7 @@ const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, diffTimetables } = require("./notifier.cjs");
-const { compareSemver, shouldRunAutoCheck, evaluateUpdateState, resolvePortableTarget, buildWindowsReplaceScript } = require("./updater.cjs");
+const { compareSemver, shouldRunAutoCheck, evaluateUpdateState, detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript } = require("./updater.cjs");
 
 function createFakeSafeStorage() {
   const key = crypto.randomBytes(32);
@@ -622,8 +622,9 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
       body: "功能更新",
       html_url: "https://github.com/violet27chen/gz-class/releases/tag/v0.0.2",
       assets: [
-        { name: "广职课表.apk", size: 512000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/app.apk" },
-        { name: "广职课表-Electron.exe", size: 110000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/app.exe" }
+        { name: "guangzhi-schedule-v0.0.2-android.apk", size: 512000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/app.apk" },
+        { name: "guangzhi-schedule-v0.0.2-win-x64-setup.exe", size: 112000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/setup.exe" },
+        { name: "guangzhi-schedule-v0.0.2-win-x64-portable.exe", size: 110000000, browser_download_url: "https://github.com/violet27chen/gz-class/releases/download/v0.0.2/portable.exe" }
       ]
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -634,10 +635,16 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.equal(data.ok, true);
     assert.equal(data.version, "0.0.2");
     assert.match(data.android.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/android/);
-    assert.match(data.windows.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows/);
+    assert.match(data.windows.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows\?v=/);
+    assert.match(data.windows.directUrl, /portable\.exe$/);
+    assert.match(data.windowsSetup.url, /^https:\/\/class\.violet27chen\.com\/api\/download\/windows-setup\?v=/);
+    assert.match(data.windowsSetup.directUrl, /setup\.exe$/);
     assert.equal(kvTouches, 0, "/api/update 必须 0 次触碰 KV 存储");
 
-    // 5. Windows 便携版目标解析与自动替换脚本校验（绝不误覆盖开发态 electron.exe）
+    // 5. Windows 安装模式判定、便携版目标解析与自动替换脚本校验（绝不误覆盖开发态 electron.exe）
+    assert.equal(detectWindowsInstallMode("C:\\repo\\node_modules\\electron\\dist\\electron.exe", {}), "dev");
+    assert.equal(detectWindowsInstallMode("C:\\tmp\\app.exe", { PORTABLE_EXECUTABLE_FILE: "D:\\Tools\\广职课表.exe" }), "portable");
+    assert.equal(detectWindowsInstallMode("C:\\Users\\demo\\AppData\\Local\\Programs\\guangzhi-schedule\\广职课表.exe", {}), "nsis");
     assert.equal(resolvePortableTarget("C:\\repo\\node_modules\\electron\\dist\\electron.exe", {}), null);
     assert.equal(resolvePortableTarget("C:\\tmp\\app.exe", { PORTABLE_EXECUTABLE_FILE: "D:\\Tools\\广职课表.exe" }), "D:\\Tools\\广职课表.exe");
     const ps1 = buildWindowsReplaceScript({ pid: 12345, targetExe: "D:\\Tools\\广职课表.exe", stagedExe: "C:\\Temp\\new.exe" });

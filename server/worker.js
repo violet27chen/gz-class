@@ -11,9 +11,10 @@
 //   GET    /api/share/:code         同 GET /:code
 //   PUT    /api/share/:code         创建或更新共享课表（通过 X-Share-Token 校验所有者权限）
 //   DELETE /api/share/:code         停止共享并从 KV 彻底删除（通过 X-Share-Token 校验）
-//   GET    /api/update              自动更新源（读取最新 GitHub Release，边缘缓存、0 KV 消耗）
-//   GET/HEAD /api/download/android  国内加速转发最新 Android APK 安装包
-//   GET/HEAD /api/download/windows  国内加速转发最新 Windows EXE 安装包
+//   GET    /api/update                   自动更新源（读取最新 GitHub Release，边缘缓存、0 KV 消耗）
+//   GET/HEAD /api/download/android       国内加速转发最新 Android APK 安装包
+//   GET/HEAD /api/download/windows       国内加速转发最新 Windows 便携版 EXE
+//   GET/HEAD /api/download/windows-setup 国内加速转发最新 Windows Setup 安装程序
 //   GET    /_AMapService/loader.js  代理加载高德 JS API 2.0（服务端注入 AMAP_KEY）
 //   GET    /_AMapService/*          高德官方安全密钥反向代理（服务端注入 AMAP_JSCODE）
 
@@ -489,16 +490,25 @@ async function fetchLatestViaWebFallback() {
     })
   ]);
 
-  let apkUrl = "", exeUrl = "";
+  let apkUrl = "", exePortableUrl = "", exeSetupUrl = "", exeAnyUrl = "";
   if (assetsRes.ok) {
     const html = await assetsRes.text();
     const re = new RegExp(`href="(\\/${GITHUB_REPO.replace("/", "\\/")}\\/releases\\/download\\/[^"]+)"`, "g");
     for (const m of html.matchAll(re)) {
       const full = `https://github.com${m[1]}`;
-      if (!apkUrl && full.toLowerCase().endsWith(".apk")) apkUrl = full;
-      if (!exeUrl && full.toLowerCase().endsWith(".exe")) exeUrl = full;
+      const low = full.toLowerCase();
+      if (!apkUrl && low.endsWith(".apk")) apkUrl = full;
+      if (low.endsWith(".exe")) {
+        if (!exeAnyUrl) exeAnyUrl = full;
+        if (/setup|installer/i.test(low)) {
+          if (!exeSetupUrl) exeSetupUrl = full;
+        } else if (/portable/i.test(low) || !exePortableUrl) {
+          if (!exePortableUrl || /portable/i.test(low)) exePortableUrl = full;
+        }
+      }
     }
   }
+  const exeUrl = exePortableUrl || exeAnyUrl;
 
   let notes = "", publishedAt = "";
   if (atomRes.ok) {
@@ -532,6 +542,12 @@ async function fetchLatestViaWebFallback() {
       size: 0,
       url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
       directUrl: exeUrl
+    } : null,
+    windowsSetup: exeSetupUrl ? {
+      name: `广职课表-${tag}-Setup.exe`,
+      size: 0,
+      url: `${DOMAIN}/api/download/windows-setup?v=${encodeURIComponent(version)}`,
+      directUrl: exeSetupUrl
     } : null
   };
 }
@@ -565,7 +581,12 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
       const version = tag.replace(/^[vV]/, "");
       const assets = Array.isArray(rel?.assets) ? rel.assets : [];
       const apkAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk")) || null;
-      const exeAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe")) || null;
+      const exeAssets = assets.filter(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".exe"));
+      const exeSetupAsset = exeAssets.find(a => /setup|installer/i.test(a.name)) || null;
+      const exeAsset = exeAssets.find(a => /portable/i.test(a.name))
+        || exeAssets.find(a => !/setup|installer/i.test(a.name))
+        || exeAssets[0]
+        || null;
       const checksumAsset = assets.find(a => typeof a?.name === "string" && /^sha256sums/i.test(a.name)) || null;
       payload = {
         ok: true,
@@ -587,6 +608,12 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
           size: Number(exeAsset.size || 0),
           url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
           directUrl: String(exeAsset.browser_download_url || "")
+        } : null,
+        windowsSetup: exeSetupAsset ? {
+          name: exeSetupAsset.name,
+          size: Number(exeSetupAsset.size || 0),
+          url: `${DOMAIN}/api/download/windows-setup?v=${encodeURIComponent(version)}`,
+          directUrl: String(exeSetupAsset.browser_download_url || "")
         } : null
       };
     }
@@ -616,7 +643,9 @@ async function handleUpdateCheck(url, env) {
 
 async function handleReleaseDownload(platform, method, env) {
   const meta = await fetchLatestReleaseMeta(env);
-  const asset = platform === "android" ? meta.android : meta.windows;
+  const asset = platform === "android"
+    ? meta.android
+    : (platform === "windows-setup" ? (meta.windowsSetup || meta.windows) : meta.windows);
   if (!asset || !asset.directUrl) {
     return json({ ok: false, error: "暂未找到对应平台的安装包" }, 404);
   }
@@ -636,10 +665,10 @@ async function handleReleaseDownload(platform, method, env) {
   const verSuffix = meta.tag || (meta.version ? `v${meta.version}` : "latest");
   const asciiName = platform === "android"
     ? `guangzhi-schedule-${verSuffix}-android.apk`
-    : `guangzhi-schedule-${verSuffix}-win-x64.exe`;
+    : (platform === "windows-setup" ? `guangzhi-schedule-${verSuffix}-win-x64-setup.exe` : `guangzhi-schedule-${verSuffix}-win-x64-portable.exe`);
   const friendlyName = platform === "android"
     ? `广职课表-${verSuffix}.apk`
-    : `广职课表-${verSuffix}-Electron.exe`;
+    : (platform === "windows-setup" ? `广职课表-${verSuffix}-Setup.exe` : `广职课表-${verSuffix}-Portable.exe`);
   const headers = new Headers(CORS_HEADERS);
   headers.set("Content-Type", platform === "android" ? "application/vnd.android.package-archive" : "application/octet-stream");
   headers.set("Content-Disposition", `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(friendlyName)}`);
@@ -723,8 +752,9 @@ export default {
         return await handleUpdateCheck(url, env);
       }
 
-      if ((method === "GET" || method === "HEAD") && (pathname === "/api/download/android" || pathname === "/api/download/windows")) {
-        return await handleReleaseDownload(pathname.endsWith("/android") ? "android" : "windows", method, env);
+      if ((method === "GET" || method === "HEAD") && (pathname === "/api/download/android" || pathname === "/api/download/windows" || pathname === "/api/download/windows-setup")) {
+        const plat = pathname.endsWith("/android") ? "android" : (pathname.endsWith("/windows-setup") ? "windows-setup" : "windows");
+        return await handleReleaseDownload(plat, method, env);
       }
 
       if (method === "GET" && (pathname === "/campus-map.jpg" || pathname === "/campus-overlay.jpg")) {

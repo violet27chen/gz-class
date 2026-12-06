@@ -51,6 +51,7 @@ function evaluateUpdateState(currentVersion, remote, ignoredVersion = "") {
     publishedAt: String(remote?.publishedAt || ""),
     htmlUrl: String(remote?.htmlUrl || ""),
     windows: remote?.windows || null,
+    windowsSetup: remote?.windowsSetup || null,
     android: remote?.android || null
   };
 }
@@ -85,6 +86,16 @@ async function fetchLatestUpdate(transport = null) {
 function isAllowedUpdateAssetUrl(url) {
   const u = String(url || "").trim();
   return u.startsWith("https://class.violet27chen.com/") || u.startsWith("https://github.com/violet27chen/gz-class/");
+}
+
+function detectWindowsInstallMode(execPath = process.execPath, env = process.env) {
+  const portable = String(env?.PORTABLE_EXECUTABLE_FILE || "").trim();
+  if (portable && /\.exe$/i.test(portable)) return "portable";
+  const cur = String(execPath || "").trim();
+  if (!cur || !/\.exe$/i.test(cur)) return "dev";
+  const base = path.win32.basename(cur).toLowerCase();
+  if (base === "electron.exe" || base === "node.exe") return "dev";
+  return "nsis";
 }
 
 function resolvePortableTarget(execPath = process.execPath, env = process.env) {
@@ -217,6 +228,7 @@ module.exports = {
   evaluateUpdateState,
   fetchLatestUpdate,
   isAllowedUpdateAssetUrl,
+  detectWindowsInstallMode,
   resolvePortableTarget,
   buildWindowsReplaceScript,
   downloadUpdateBinary
