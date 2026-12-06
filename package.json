@@ -83,6 +83,7 @@
       "createStartMenuShortcut": true,
       "shortcutName": "广职课表",
       "warningsAsErrors": false,
+      "additionalLightArgs": ["-cultures:zh-cn"],
       "artifactName": "广职课表-Setup.msi"
     },
     "portable": {

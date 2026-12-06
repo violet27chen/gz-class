@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  academicCalendar, buildCourseColorMap, campusTime, findNextLesson,
+  academicCalendar, buildCourseColorMap, campusTime, courseToneIndex, findNextLesson,
   formatCountdown, lessonColorKey, lessonEndTime, lessonStartTime, lessonsForView,
   level, parseRoomInfo, weekDates, weekNumber
 } from "./clock.mjs";
@@ -14,7 +14,7 @@ import {
   cropAvatarFile, days, readLocalJson, readOfflineSnapshot, readSavedTheme,
   safeApi, sha256HexSync
 } from "./utils/platform.mjs";
-import { ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
+import { Dialog, ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
 import {
   AboutDialog, AddCustomDialog, ConfirmDialog, LegalDialog, LoginDialog,
   ReminderDialog, ShareDialog, UpdateDialog

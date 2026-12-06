@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { copyText, days, formatBytes, fullDays } from "../utils/platform.mjs";
 import { Dialog, Icon, Spinner } from "./Primitives.jsx";
 
