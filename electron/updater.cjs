@@ -52,6 +52,10 @@ function evaluateUpdateState(currentVersion, remote, ignoredVersion = "") {
     htmlUrl: String(remote?.htmlUrl || ""),
     windows: remote?.windows || null,
     windowsSetup: remote?.windowsSetup || null,
+    macArm64: remote?.macArm64 || null,
+    macX64: remote?.macX64 || null,
+    linuxDeb: remote?.linuxDeb || null,
+    linuxRpm: remote?.linuxRpm || null,
     android: remote?.android || null
   };
 }

@@ -30,10 +30,19 @@
 - **自动化发布流水线**：新增 GitHub Actions 自动构建与发布流程，自动运行单元测试、编译双端安装包并生成 `SHA256SUMS.txt` 校验文件。
 
 ### 📦 安装包说明
-- `guangzhi-schedule-v0.0.2-win-x64-setup.exe`：Windows 64 位标准安装程序（推荐首次安装使用）
-- `guangzhi-schedule-v0.0.2-win-x64-portable.exe`：Windows 64 位便携绿色版（免安装，解压/双击即用）
-- `guangzhi-schedule-v0.0.2-android.apk`：Android 安装包（Android 7.0+，支持桌面小组件与实时步行导航）
-- `SHA256SUMS.txt`：安装包 SHA-256 完整性校验文件
+- **Windows**：
+  - `guangzhi-schedule-v0.0.2-win-x64-setup.exe`：Windows 64 位标准安装程序（推荐首次安装使用）
+  - `guangzhi-schedule-v0.0.2-win-x64-portable.exe`：Windows 64 位便携绿色版（免安装，双击即用）
+- **macOS**（未公证签名，首次打开如提示“无法验证开发者”，右键打开或在终端执行 `xattr -cr /Applications/广职课表.app` 即可）：
+  - `guangzhi-schedule-v0.0.2-mac-arm64.dmg`：macOS Apple Silicon（M1 / M2 / M3 / M4）
+  - `guangzhi-schedule-v0.0.2-mac-x64.dmg`：macOS Intel 芯片
+- **Linux**：
+  - `guangzhi-schedule-v0.0.2-linux-x64.deb`：Ubuntu / Debian / Deepin / 统信 UOS（x86_64）
+  - `guangzhi-schedule-v0.0.2-linux-x64.rpm`：CentOS / RHEL / Rocky / AlmaLinux / Fedora（x86_64）
+- **Android**：
+  - `guangzhi-schedule-v0.0.2-android.apk`：Android 安装包（Android 7.0+，支持桌面小组件与实时步行导航）
+- **校验文件**：
+  - `SHA256SUMS.txt`：全部安装包 SHA-256 完整性校验文件
 
 ## v0.0.1
 

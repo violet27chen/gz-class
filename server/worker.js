@@ -12,9 +12,13 @@
 //   PUT    /api/share/:code         创建或更新共享课表（通过 X-Share-Token 校验所有者权限）
 //   DELETE /api/share/:code         停止共享并从 KV 彻底删除（通过 X-Share-Token 校验）
 //   GET    /api/update                   自动更新源（读取最新 GitHub Release，边缘缓存、0 KV 消耗）
-//   GET/HEAD /api/download/android       国内加速转发最新 Android APK 安装包
-//   GET/HEAD /api/download/windows       国内加速转发最新 Windows 便携版 EXE
-//   GET/HEAD /api/download/windows-setup 国内加速转发最新 Windows Setup 安装程序
+//   GET/HEAD /api/download/android       转发最新 Android APK 安装包
+//   GET/HEAD /api/download/windows       转发最新 Windows 便携版 EXE
+//   GET/HEAD /api/download/windows-setup 转发最新 Windows Setup 安装程序
+//   GET/HEAD /api/download/mac-arm64     转发最新 macOS Apple Silicon DMG
+//   GET/HEAD /api/download/mac-x64       转发最新 macOS Intel DMG
+//   GET/HEAD /api/download/linux-deb     转发最新 Ubuntu/Debian DEB
+//   GET/HEAD /api/download/linux-rpm     转发最新 CentOS/RHEL/Fedora RPM
 //   GET    /_AMapService/loader.js  代理加载高德 JS API 2.0（服务端注入 AMAP_KEY）
 //   GET    /_AMapService/*          高德官方安全密钥反向代理（服务端注入 AMAP_JSCODE）
 
@@ -491,6 +495,7 @@ async function fetchLatestViaWebFallback() {
   ]);
 
   let apkUrl = "", exePortableUrl = "", exeSetupUrl = "", exeAnyUrl = "";
+  let macArm64Url = "", macX64Url = "", linuxDebUrl = "", linuxRpmUrl = "";
   if (assetsRes.ok) {
     const html = await assetsRes.text();
     const re = new RegExp(`href="(\\/${GITHUB_REPO.replace("/", "\\/")}\\/releases\\/download\\/[^"]+)"`, "g");
@@ -506,6 +511,13 @@ async function fetchLatestViaWebFallback() {
           if (!exePortableUrl || /portable/i.test(low)) exePortableUrl = full;
         }
       }
+      if (low.endsWith(".dmg")) {
+        if (/arm64|aarch64/i.test(low) && !macArm64Url) macArm64Url = full;
+        else if (/x64|x86_64|intel/i.test(low) && !macX64Url) macX64Url = full;
+        else if (!macArm64Url) macArm64Url = full;
+      }
+      if (!linuxDebUrl && low.endsWith(".deb")) linuxDebUrl = full;
+      if (!linuxRpmUrl && low.endsWith(".rpm")) linuxRpmUrl = full;
     }
   }
   const exeUrl = exePortableUrl || exeAnyUrl;
@@ -548,6 +560,30 @@ async function fetchLatestViaWebFallback() {
       size: 0,
       url: `${DOMAIN}/api/download/windows-setup?v=${encodeURIComponent(version)}`,
       directUrl: exeSetupUrl
+    } : null,
+    macArm64: macArm64Url ? {
+      name: `guangzhi-schedule-${tag}-mac-arm64.dmg`,
+      size: 0,
+      url: `${DOMAIN}/api/download/mac-arm64?v=${encodeURIComponent(version)}`,
+      directUrl: macArm64Url
+    } : null,
+    macX64: macX64Url ? {
+      name: `guangzhi-schedule-${tag}-mac-x64.dmg`,
+      size: 0,
+      url: `${DOMAIN}/api/download/mac-x64?v=${encodeURIComponent(version)}`,
+      directUrl: macX64Url
+    } : null,
+    linuxDeb: linuxDebUrl ? {
+      name: `guangzhi-schedule-${tag}-linux-x64.deb`,
+      size: 0,
+      url: `${DOMAIN}/api/download/linux-deb?v=${encodeURIComponent(version)}`,
+      directUrl: linuxDebUrl
+    } : null,
+    linuxRpm: linuxRpmUrl ? {
+      name: `guangzhi-schedule-${tag}-linux-x64.rpm`,
+      size: 0,
+      url: `${DOMAIN}/api/download/linux-rpm?v=${encodeURIComponent(version)}`,
+      directUrl: linuxRpmUrl
     } : null
   };
 }
@@ -587,7 +623,18 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
         || exeAssets.find(a => !/setup|installer/i.test(a.name))
         || exeAssets[0]
         || null;
+      const dmgAssets = assets.filter(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".dmg"));
+      const macArm64Asset = dmgAssets.find(a => /arm64|aarch64/i.test(a.name)) || dmgAssets[0] || null;
+      const macX64Asset = dmgAssets.find(a => /x64|x86_64|intel/i.test(a.name)) || null;
+      const linuxDebAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".deb")) || null;
+      const linuxRpmAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".rpm")) || null;
       const checksumAsset = assets.find(a => typeof a?.name === "string" && /^sha256sums/i.test(a.name)) || null;
+      const wrapAsset = (a, slug) => a ? {
+        name: a.name,
+        size: Number(a.size || 0),
+        url: `${DOMAIN}/api/download/${slug}?v=${encodeURIComponent(version)}`,
+        directUrl: String(a.browser_download_url || "")
+      } : null;
       payload = {
         ok: true,
         version,
@@ -597,24 +644,13 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
         notes: String(rel?.body || "").slice(0, 4000),
         htmlUrl: String(rel?.html_url || `https://github.com/${GITHUB_REPO}/releases`),
         checksumsUrl: checksumAsset ? String(checksumAsset.browser_download_url || "") : "",
-        android: apkAsset ? {
-          name: apkAsset.name,
-          size: Number(apkAsset.size || 0),
-          url: `${DOMAIN}/api/download/android?v=${encodeURIComponent(version)}`,
-          directUrl: String(apkAsset.browser_download_url || "")
-        } : null,
-        windows: exeAsset ? {
-          name: exeAsset.name,
-          size: Number(exeAsset.size || 0),
-          url: `${DOMAIN}/api/download/windows?v=${encodeURIComponent(version)}`,
-          directUrl: String(exeAsset.browser_download_url || "")
-        } : null,
-        windowsSetup: exeSetupAsset ? {
-          name: exeSetupAsset.name,
-          size: Number(exeSetupAsset.size || 0),
-          url: `${DOMAIN}/api/download/windows-setup?v=${encodeURIComponent(version)}`,
-          directUrl: String(exeSetupAsset.browser_download_url || "")
-        } : null
+        android: wrapAsset(apkAsset, "android"),
+        windows: wrapAsset(exeAsset, "windows"),
+        windowsSetup: wrapAsset(exeSetupAsset, "windows-setup"),
+        macArm64: wrapAsset(macArm64Asset, "mac-arm64"),
+        macX64: wrapAsset(macX64Asset, "mac-x64"),
+        linuxDeb: wrapAsset(linuxDebAsset, "linux-deb"),
+        linuxRpm: wrapAsset(linuxRpmAsset, "linux-rpm")
       };
     }
   } catch {}
@@ -641,11 +677,21 @@ async function handleUpdateCheck(url, env) {
   return json(meta, 200, { "Cache-Control": forceRefresh ? "no-store" : "public, max-age=300" });
 }
 
+const DOWNLOAD_PLATFORMS = {
+  "android": { field: "android", mime: "application/vnd.android.package-archive", ext: "android.apk", friendly: (v) => `广职课表-${v}.apk` },
+  "windows": { field: "windows", mime: "application/octet-stream", ext: "win-x64-portable.exe", friendly: (v) => `广职课表-${v}-Portable.exe` },
+  "windows-setup": { field: "windowsSetup", fallback: "windows", mime: "application/octet-stream", ext: "win-x64-setup.exe", friendly: (v) => `广职课表-${v}-Setup.exe` },
+  "mac-arm64": { field: "macArm64", mime: "application/x-apple-diskimage", ext: "mac-arm64.dmg", friendly: (v) => `广职课表-${v}-mac-arm64.dmg` },
+  "mac-x64": { field: "macX64", mime: "application/x-apple-diskimage", ext: "mac-x64.dmg", friendly: (v) => `广职课表-${v}-mac-x64.dmg` },
+  "linux-deb": { field: "linuxDeb", mime: "application/vnd.debian.binary-package", ext: "linux-x64.deb", friendly: (v) => `guangzhi-schedule-${v}-linux-x64.deb` },
+  "linux-rpm": { field: "linuxRpm", mime: "application/x-rpm", ext: "linux-x64.rpm", friendly: (v) => `guangzhi-schedule-${v}-linux-x64.rpm` }
+};
+
 async function handleReleaseDownload(platform, method, env) {
+  const spec = DOWNLOAD_PLATFORMS[platform];
+  if (!spec) return json({ ok: false, error: "不支持的平台" }, 404);
   const meta = await fetchLatestReleaseMeta(env);
-  const asset = platform === "android"
-    ? meta.android
-    : (platform === "windows-setup" ? (meta.windowsSetup || meta.windows) : meta.windows);
+  const asset = meta[spec.field] || (spec.fallback ? meta[spec.fallback] : null);
   if (!asset || !asset.directUrl) {
     return json({ ok: false, error: "暂未找到对应平台的安装包" }, 404);
   }
@@ -663,14 +709,10 @@ async function handleReleaseDownload(platform, method, env) {
     return json({ ok: false, error: `下载源暂不可用（HTTP ${upstream.status}）` }, 502);
   }
   const verSuffix = meta.tag || (meta.version ? `v${meta.version}` : "latest");
-  const asciiName = platform === "android"
-    ? `guangzhi-schedule-${verSuffix}-android.apk`
-    : (platform === "windows-setup" ? `guangzhi-schedule-${verSuffix}-win-x64-setup.exe` : `guangzhi-schedule-${verSuffix}-win-x64-portable.exe`);
-  const friendlyName = platform === "android"
-    ? `广职课表-${verSuffix}.apk`
-    : (platform === "windows-setup" ? `广职课表-${verSuffix}-Setup.exe` : `广职课表-${verSuffix}-Portable.exe`);
+  const asciiName = `guangzhi-schedule-${verSuffix}-${spec.ext}`;
+  const friendlyName = spec.friendly(verSuffix);
   const headers = new Headers(CORS_HEADERS);
-  headers.set("Content-Type", platform === "android" ? "application/vnd.android.package-archive" : "application/octet-stream");
+  headers.set("Content-Type", spec.mime);
   headers.set("Content-Disposition", `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(friendlyName)}`);
   headers.set("Cache-Control", "public, max-age=3600");
   const len = upstream.headers.get("content-length") || (asset.size > 0 ? String(asset.size) : "");
@@ -752,9 +794,11 @@ export default {
         return await handleUpdateCheck(url, env);
       }
 
-      if ((method === "GET" || method === "HEAD") && (pathname === "/api/download/android" || pathname === "/api/download/windows" || pathname === "/api/download/windows-setup")) {
-        const plat = pathname.endsWith("/android") ? "android" : (pathname.endsWith("/windows-setup") ? "windows-setup" : "windows");
-        return await handleReleaseDownload(plat, method, env);
+      if ((method === "GET" || method === "HEAD") && pathname.startsWith("/api/download/")) {
+        const plat = pathname.slice("/api/download/".length);
+        if (Object.prototype.hasOwnProperty.call(DOWNLOAD_PLATFORMS, plat)) {
+          return await handleReleaseDownload(plat, method, env);
+        }
       }
 
       if (method === "GET" && (pathname === "/campus-map.jpg" || pathname === "/campus-overlay.jpg")) {

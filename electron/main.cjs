@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { app, BrowserWindow, clipboard, ipcMain, Menu, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
@@ -228,18 +228,26 @@ function persistUpdateConfig() {
 function buildUpdateState() {
   const cur = app.getVersion ? app.getVersion() : "0.0.2";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
-  const installMode = detectWindowsInstallMode(process.execPath, process.env);
-  const winAsset = (installMode === "nsis" && ev.windowsSetup) ? ev.windowsSetup : ev.windows;
+  const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
+  const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
+  let pkgAsset = null;
+  if (plat === "windows") {
+    pkgAsset = (installMode === "nsis" && ev.windowsSetup) ? ev.windowsSetup : ev.windows;
+  } else if (plat === "macos") {
+    pkgAsset = process.arch === "arm64" ? (ev.macArm64 || ev.macX64) : (ev.macX64 || ev.macArm64);
+  } else if (plat === "linux") {
+    pkgAsset = ev.linuxDeb || ev.linuxRpm || null;
+  }
   return {
     ...ev,
-    platform: "windows",
+    platform: plat,
     installMode,
     checking: updateChecking,
     dialogNonce: updateDialogNonce,
     lastResult: updateLastResult,
-    downloadUrl: (winAsset && (winAsset.url || winAsset.directUrl)) || ev.htmlUrl || "",
-    directDownloadUrl: (winAsset && winAsset.directUrl) || "",
-    assetSize: winAsset ? Number(winAsset.size || 0) : 0,
+    downloadUrl: (pkgAsset && (pkgAsset.url || pkgAsset.directUrl)) || ev.htmlUrl || "",
+    directDownloadUrl: (pkgAsset && pkgAsset.directUrl) || "",
+    assetSize: pkgAsset ? Number(pkgAsset.size || 0) : 0,
     installState: updateInstall.state,
     installProgress: updateInstall.progress,
     downloadedBytes: updateInstall.downloaded,
@@ -253,8 +261,17 @@ async function installUpdateNow() {
   if (updateDownloading) return;
   const st = buildUpdateState();
   if (!st.hasUpdate || !st.downloadUrl) {
-    updateInstall = { state: "error", progress: 0, downloaded: 0, total: 0, message: "未找到可用的 Windows 更新安装包。" };
+    updateInstall = { state: "error", progress: 0, downloaded: 0, total: 0, message: "未找到可用的更新安装包。" };
     publish();
+    return;
+  }
+  if (process.platform !== "win32") {
+    const targetUrl = st.downloadUrl || st.htmlUrl;
+    if (targetUrl && isAllowedUpdateUrl(targetUrl)) {
+      shell.openExternal(String(targetUrl));
+      emitToast("info", "已打开新版本安装包下载链接，下载完成后安装覆盖即可。");
+      publish();
+    }
     return;
   }
   const installMode = st.installMode || detectWindowsInstallMode(process.execPath, process.env);
@@ -468,10 +485,15 @@ function checkReminders() {
 
 function setupTray() {
   if (headlessTest || tray) return;
-  const iconPath = path.join(__dirname, "..", "assets", "icon.ico");
+  const iconFile = process.platform === "win32" ? "icon.ico" : "icon.png";
+  const iconPath = path.join(__dirname, "..", "assets", iconFile);
   if (!fs.existsSync(iconPath)) return;
   try {
-    tray = new Tray(iconPath);
+    let trayImg = iconPath;
+    if (process.platform === "darwin") {
+      trayImg = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
+    }
+    tray = new Tray(trayImg);
     tray.setToolTip("广职课表");
     const menu = Menu.buildFromTemplate([
       { label: "打开广职课表", click: () => showMainWindow() },
@@ -989,8 +1011,44 @@ process.on("unhandledRejection", err => {
 });
 
 function createWindow() {
-  Menu.setApplicationMenu(null);
-  const iconPath = path.join(__dirname, "..", "assets", "icon.ico");
+  if (process.platform === "darwin") {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: "广职课表",
+        submenu: [
+          { role: "about", label: "关于广职课表" },
+          { type: "separator" },
+          { role: "hide", label: "隐藏" },
+          { role: "hideOthers", label: "隐藏其他" },
+          { role: "unhide", label: "显示全部" },
+          { type: "separator" },
+          { role: "quit", label: "退出广职课表" }
+        ]
+      },
+      {
+        label: "编辑",
+        submenu: [
+          { role: "undo", label: "撤销" },
+          { role: "redo", label: "重做" },
+          { type: "separator" },
+          { role: "cut", label: "剪切" },
+          { role: "copy", label: "复制" },
+          { role: "paste", label: "粘贴" },
+          { role: "selectAll", label: "全选" }
+        ]
+      },
+      {
+        label: "窗口",
+        submenu: [
+          { role: "minimize", label: "最小化" },
+          { role: "close", label: "关闭窗口" }
+        ]
+      }
+    ]));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+  const iconPath = path.join(__dirname, "..", "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
   win = new BrowserWindow({
     width: 1060,
     height: 740,
@@ -1038,6 +1096,11 @@ app.on("before-quit", () => {
 
 app.on("second-instance", () => {
   showMainWindow();
+});
+
+app.on("activate", () => {
+  if (!win || win.isDestroyed()) createWindow();
+  else showMainWindow();
 });
 
 app.whenReady().then(() => {

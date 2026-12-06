@@ -2,6 +2,7 @@
   "name": "guangzhi-schedule",
   "version": "0.0.2",
   "description": "广职课表桌面端（React + Electron）",
+  "homepage": "https://github.com/violet27chen/gz-class",
   "author": "violet27chen",
   "license": "GPL-3.0-only",
   "private": true,
@@ -12,9 +13,11 @@
     "start": "node ui/build.cjs && electron .",
     "test": "node --test ui/clock.test.mjs electron/schoolClient.test.cjs",
     "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
-    "build": "node ui/build.cjs && electron-builder --win nsis portable",
-    "build:portable": "node ui/build.cjs && electron-builder --win portable",
-    "build:setup": "node ui/build.cjs && electron-builder --win nsis"
+    "build": "node ui/build.cjs && electron-builder --win nsis portable --publish never",
+    "build:portable": "node ui/build.cjs && electron-builder --win portable --publish never",
+    "build:setup": "node ui/build.cjs && electron-builder --win nsis --publish never",
+    "build:linux": "node ui/build.cjs && electron-builder --linux deb rpm --x64 --publish never",
+    "build:mac": "node ui/build.cjs && electron-builder --mac dmg --arm64 --x64 --publish never"
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -70,6 +73,49 @@
     },
     "portable": {
       "artifactName": "广职课表-Electron.exe"
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "executableName": "guangzhi-schedule",
+      "category": "Education",
+      "maintainer": "violet27chen <violet27chen@users.noreply.github.com>",
+      "desktop": {
+        "entry": {
+          "Name": "广职课表",
+          "Comment": "广西职业技术大学校园课表与导航助手",
+          "StartupWMClass": "guangzhi-schedule"
+        }
+      },
+      "target": [
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        },
+        {
+          "target": "rpm",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "deb": {
+      "artifactName": "guangzhi-schedule-linux-x64.deb"
+    },
+    "rpm": {
+      "artifactName": "guangzhi-schedule-linux-x64.rpm"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "category": "public.app-category.education",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ]
+    },
+    "dmg": {
+      "artifactName": "guangzhi-schedule-mac-${arch}.dmg"
     }
   }
 }
