@@ -26,7 +26,7 @@
   background: var(--accent);
   color: #FFFFFF;
   border: 3px solid var(--canvas);
-  box-shadow: 0 6px 18px rgba(0, 122, 255, 0.34);
+  box-shadow: 0 6px 18px var(--accent-ring);
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
 }
 .ios-tabbar .tab-ai-center:active .tab-ai-orb {
@@ -34,7 +34,7 @@
 }
 .ios-tabbar .tab-ai-center.active .tab-ai-orb {
   transform: translateY(-2px) scale(1.04);
-  box-shadow: 0 8px 22px rgba(0, 122, 255, 0.44);
+  box-shadow: 0 8px 22px var(--accent-ring);
 }
 .ios-tabbar .tab-ai-center span {
   font-size: 10px;
@@ -43,7 +43,7 @@
 }
 :root[data-theme="dark"] .tab-ai-orb {
   border-color: var(--sidebar);
-  box-shadow: 0 6px 18px rgba(10, 132, 255, 0.38);
+  box-shadow: 0 6px 18px var(--accent-ring);
 }
 
 /* Desktop Sidebar & Toolbar AI Entry */

@@ -4,6 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const UPDATE_API_URL = "https://class.violet27chen.com/api/update";
+const CNB_REPO = "comfyui27/gz-class";
+const GITHUB_REPO = "violet27chen/gz-class";
+const CNB_LATEST_URL = `https://cnb.cool/${CNB_REPO}/-/releases/latest`;
 const AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000; // 自动静默检查最短间隔：12 小时
 
 function parseSemver(raw) {
@@ -60,9 +63,159 @@ function evaluateUpdateState(currentVersion, remote, ignoredVersion = "") {
   };
 }
 
-async function fetchLatestUpdate(transport = null) {
-  if (typeof transport === "function") {
-    const r = await transport(UPDATE_API_URL, { method: "GET", headers: { Accept: "application/json" } });
+function extractChangelogForTag(markdown, tag) {
+  const text = String(markdown || "").replace(/\r\n/g, "\n");
+  const ver = String(tag || "").trim().replace(/^[vV]/, "");
+  if (!text || !ver) return "";
+  const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const headRe = new RegExp(`^##\\s+v?${escaped}(?:\\b|\\s|$)`, "i");
+  const lines = text.split("\n");
+  let collecting = false;
+  const out = [];
+  for (const line of lines) {
+    if (!collecting) {
+      if (headRe.test(line)) collecting = true;
+    } else {
+      if (/^##\s+/.test(line)) break;
+      out.push(line);
+    }
+  }
+  return out.join("\n").trim().slice(0, 4000);
+}
+
+function parseSha256SumsAssetNames(text) {
+  const names = [];
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = line.match(/^[0-9a-fA-F]{32,128}\s+\*?(.+)$/);
+    if (m && m[1]) names.push(m[1].trim());
+  }
+  return names;
+}
+
+function buildCnbReleasePayload(tag, assetNames = [], notes = "") {
+  const cleanTag = String(tag || "").trim();
+  const version = cleanTag.replace(/^[vV]/, "");
+  const names = Array.isArray(assetNames) && assetNames.length ? assetNames : [
+    `guangzhi-schedule-${cleanTag}-android.apk`,
+    `guangzhi-schedule-${cleanTag}-win-x64-portable.exe`,
+    `guangzhi-schedule-${cleanTag}-win-x64-setup.exe`,
+    `guangzhi-schedule-${cleanTag}-win-x64.msi`,
+    `guangzhi-schedule-${cleanTag}-mac-arm64.dmg`,
+    `guangzhi-schedule-${cleanTag}-mac-x64.dmg`,
+    `guangzhi-schedule-${cleanTag}-linux-x64.deb`,
+    `guangzhi-schedule-${cleanTag}-linux-x64.rpm`
+  ];
+  const find = (fn) => names.find((n) => typeof n === "string" && fn(n.toLowerCase())) || "";
+  const apk = find((l) => l.endsWith(".apk"));
+  const msi = find((l) => l.endsWith(".msi"));
+  const exeSetup = find((l) => l.endsWith(".exe") && /setup|installer/.test(l));
+  const exePortable = find((l) => l.endsWith(".exe") && /portable/.test(l))
+    || find((l) => l.endsWith(".exe") && !/setup|installer/.test(l))
+    || find((l) => l.endsWith(".exe"));
+  const macArm64 = find((l) => l.endsWith(".dmg") && /arm64|aarch64/.test(l)) || find((l) => l.endsWith(".dmg"));
+  const macX64 = find((l) => l.endsWith(".dmg") && /x64|x86_64|intel/.test(l));
+  const linuxDeb = find((l) => l.endsWith(".deb"));
+  const linuxRpm = find((l) => l.endsWith(".rpm"));
+
+  const wrap = (fileName) => fileName ? {
+    name: fileName,
+    size: 0,
+    url: `https://cnb.cool/${CNB_REPO}/-/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(fileName)}`,
+    cnbUrl: `https://cnb.cool/${CNB_REPO}/-/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(fileName)}`,
+    directUrl: `https://github.com/${GITHUB_REPO}/releases/download/${encodeURIComponent(cleanTag)}/${encodeURIComponent(fileName)}`
+  } : null;
+
+  return {
+    ok: true,
+    source: "cnb",
+    version,
+    tag: cleanTag,
+    name: `广职课表 ${cleanTag}`,
+    publishedAt: "",
+    notes: String(notes || ""),
+    htmlUrl: `https://cnb.cool/${CNB_REPO}/-/releases/tag/${encodeURIComponent(cleanTag)}`,
+    android: wrap(apk),
+    windows: wrap(exePortable),
+    windowsSetup: wrap(exeSetup),
+    windowsMsi: wrap(msi),
+    macArm64: wrap(macArm64),
+    macX64: wrap(macX64),
+    linuxDeb: wrap(linuxDeb),
+    linuxRpm: wrap(linuxRpm)
+  };
+}
+
+async function fetchTextWithTimeout(fetchImpl, url, ms = 4500, parentSignal = null) {
+  const ctrl = new AbortController();
+  const onParentAbort = () => ctrl.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) ctrl.abort();
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      redirect: "follow",
+      headers: { "User-Agent": "guangzhi-schedule-updater/1.0" },
+      signal: ctrl.signal
+    });
+    if (!res.ok) return "";
+    return await res.text();
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+    if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
+  }
+}
+
+async function fetchLatestUpdateFromCnb(fetchImpl = fetch, signal = null) {
+  const latestRes = await fetchImpl(CNB_LATEST_URL, {
+    method: "GET",
+    redirect: "manual",
+    headers: { "User-Agent": "guangzhi-schedule-updater/1.0" },
+    signal
+  });
+  let tag = "";
+  const loc = latestRes.headers?.get?.("location") || "";
+  const locMatch = loc.match(/\/releases\/tag\/([^/?#]+)/);
+  if (locMatch) {
+    tag = decodeURIComponent(locMatch[1]);
+  } else if (latestRes.url) {
+    const urlMatch = String(latestRes.url).match(/\/releases\/tag\/([^/?#]+)/);
+    if (urlMatch) tag = decodeURIComponent(urlMatch[1]);
+  }
+  if (!tag) {
+    throw new Error(`国内 CNB 源暂未返回版本标签（HTTP ${latestRes.status || 0}）`);
+  }
+  const encTag = encodeURIComponent(tag);
+  const [sumsText, changelogText] = await Promise.all([
+    fetchTextWithTimeout(fetchImpl, `https://cnb.cool/${CNB_REPO}/-/releases/download/${encTag}/SHA256SUMS.txt`, 4500, signal),
+    fetchTextWithTimeout(fetchImpl, `https://cnb.cool/${CNB_REPO}/-/git/raw/${encTag}/CHANGELOG.md`, 4500, signal)
+  ]);
+  const assetNames = parseSha256SumsAssetNames(sumsText);
+  const notes = extractChangelogForTag(changelogText, tag);
+  return buildCnbReleasePayload(tag, assetNames, notes);
+}
+
+async function fetchLatestUpdateFromWorker(fetchImpl = fetch, signal = null) {
+  const res = await fetchImpl(UPDATE_API_URL, {
+    method: "GET",
+    headers: { Accept: "application/json", "User-Agent": "guangzhi-schedule-updater/1.0" },
+    signal
+  });
+  if (!res.ok) throw new Error(`检查更新服务返回 HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data || !data.ok) throw new Error(data?.error || "暂未获取到发布版本信息");
+  return data;
+}
+
+async function fetchLatestUpdate(transportOrOpts = null) {
+  if (typeof transportOrOpts === "function") {
+    const r = await transportOrOpts(UPDATE_API_URL, { method: "GET", headers: { Accept: "application/json" } });
     if (!r || r.status < 200 || r.status >= 300) {
       throw new Error(`检查更新失败（HTTP ${r ? r.status : 0}）`);
     }
@@ -70,18 +223,37 @@ async function fetchLatestUpdate(transport = null) {
     if (!data || !data.ok) throw new Error(data?.error || "暂未获取到发布版本信息");
     return data;
   }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
+
+  const opts = (transportOrOpts && typeof transportOrOpts === "object") ? transportOrOpts : {};
+  const fetchImpl = typeof opts.fetchImpl === "function" ? opts.fetchImpl : fetch;
+  const timeoutMs = Math.max(3000, Number(opts.timeoutMs) || 12000);
+
+  // 双源竞速：腾讯云 CNB 国内源与 Cloudflare Worker 并行请求，谁先返回有效版本直接采纳并取消慢通道
+  const ctrlCnb = new AbortController();
+  const ctrlWorker = new AbortController();
+  const timer = setTimeout(() => {
+    ctrlCnb.abort();
+    ctrlWorker.abort();
+  }, timeoutMs);
+
+  const raceCnb = fetchLatestUpdateFromCnb(fetchImpl, ctrlCnb.signal).then((d) => {
+    ctrlWorker.abort();
+    return d;
+  });
+  const raceWorker = fetchLatestUpdateFromWorker(fetchImpl, ctrlWorker.signal).then((d) => {
+    ctrlCnb.abort();
+    return d;
+  });
+
   try {
-    const res = await fetch(UPDATE_API_URL, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: ctrl.signal
-    });
-    if (!res.ok) throw new Error(`检查更新服务返回 HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !data.ok) throw new Error(data?.error || "暂未获取到发布版本信息");
-    return data;
+    return await Promise.any([raceCnb, raceWorker]);
+  } catch (aggErr) {
+    const errs = Array.isArray(aggErr?.errors) ? aggErr.errors : [aggErr];
+    const allAborted = errs.every((e) => e?.name === "AbortError" || /abort|timeout/i.test(String(e?.message || "")));
+    if (allAborted) {
+      throw new Error("检查更新超时，请确认网络连接正常后重试");
+    }
+    throw new Error("无法连接更新服务（国内 CNB 与主通道均不可达），请检查网络后重试");
   } finally {
     clearTimeout(timer);
   }
@@ -159,14 +331,14 @@ function buildWindowsReplaceScript({ pid, targetExe, stagedExe }) {
   ].join("\r\n");
 }
 
-async function downloadUpdateBinary(url, destPath, { onProgress, minBytes = 1024 * 1024, expectedHeader = "MZ" } = {}) {
+async function downloadUpdateBinary(url, destPath, { onProgress, minBytes = 1024 * 1024, expectedHeader = "MZ", fetchImpl = fetch } = {}) {
   if (!isAllowedUpdateAssetUrl(url)) {
     throw new Error("非法更新下载地址");
   }
   const ctrl = new AbortController();
   const timeout = setTimeout(() => ctrl.abort(), 5 * 60 * 1000);
   try {
-    const res = await fetch(url, {
+    const res = await fetchImpl(url, {
       method: "GET",
       redirect: "follow",
       headers: { "User-Agent": "guangzhi-schedule-updater/1.0" },
@@ -227,11 +399,15 @@ async function downloadUpdateBinary(url, destPath, { onProgress, minBytes = 1024
 
 module.exports = {
   UPDATE_API_URL,
+  CNB_LATEST_URL,
   AUTO_CHECK_INTERVAL_MS,
   parseSemver,
   compareSemver,
   shouldRunAutoCheck,
   evaluateUpdateState,
+  extractChangelogForTag,
+  parseSha256SumsAssetNames,
+  fetchLatestUpdateFromCnb,
   fetchLatestUpdate,
   isAllowedUpdateAssetUrl,
   detectWindowsInstallMode,

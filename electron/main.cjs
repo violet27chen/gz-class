@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
@@ -226,7 +226,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.0.3";
+  const cur = app.getVersion ? app.getVersion() : "0.0.4";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
@@ -303,10 +303,13 @@ async function installUpdateNow() {
   );
   let lastEmitAt = 0;
 
+  const electronFetch = (url, opts) => (net && typeof net.fetch === "function" ? net.fetch(url, opts) : fetch(url, opts));
+
   const tryDownload = async (url) => {
     return downloadUpdateBinary(url, stagedExe, {
       minBytes: 10 * 1024 * 1024,
       expectedHeader: "MZ",
+      fetchImpl: electronFetch,
       onProgress: ({ downloaded, total }) => {
         const effTotal = total > 0 ? total : expectedTotal;
         const pct = effTotal > 0 ? Math.min(99, Math.round((downloaded / effTotal) * 100)) : -1;
@@ -405,7 +408,8 @@ async function runUpdateCheck(manual = false) {
   }
   if (manual) publish();
   try {
-    const remote = await fetchLatestUpdate();
+    const electronFetch = (url, opts) => (net && typeof net.fetch === "function" ? net.fetch(url, opts) : fetch(url, opts));
+    const remote = await fetchLatestUpdate({ fetchImpl: electronFetch, timeoutMs: 12000 });
     updateConfig.cachedRemote = remote;
     updateConfig.lastAutoCheckAt = Date.now();
     persistUpdateConfig();

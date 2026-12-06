@@ -5,6 +5,87 @@ export const shortDays=["一","二","三","四","五","六","日"];
 export const fullDays=["星期一","星期二","星期三","星期四","星期五","星期六","星期日"];
 export const CACHE_KEY="gz_schedule_offline_cache_v1";
 export const THEME_KEY="gz_theme_v1";
+export const PALETTE_KEY="gz_palette_v1";
+export const LAYOUT_KEY="gz_layout_v1";
+export const DEFAULT_LAYOUT={
+  preset:"apple",
+  cardStyle:"stripe",
+  weekendMode:"all",
+  sidebarPos:"left",
+  textAlign:"left",
+  radius:"normal",
+  fontScale:"md",
+  gridLines:"solid",
+  showTeacher:false,
+  showTime:true,
+  hideBreaks:false
+};
+export const LAYOUT_PRESETS=[
+  {id:"apple",name:"极简苹果",desc:"经典侧栏 + 均衡网格"},
+  {id:"card",name:"立体卡片",desc:"悬浮大圆角，层次饱满"},
+  {id:"bento",name:"便当盒浮岛",desc:"独立圆角面板，现代模块化"},
+  {id:"topbar",name:"顶栏极简",desc:"隐藏侧栏，顶部快捷条 + 满宽表"},
+  {id:"split",name:"双栏览课",desc:"左侧周表 + 右侧今日日程同屏"},
+  {id:"journal",name:"手帐网格",desc:"居中便签风 + 温柔虚线格"},
+  {id:"compact",name:"极速紧凑",desc:"高密度压缩，一屏尽收全天"},
+  {id:"focus",name:"沉浸宽幕",desc:"收起侧栏 + 大字无框阅读"}
+];
+export const CARD_STYLES=[
+  {id:"stripe",name:"左色条",desc:"经典竖条柔底"},
+  {id:"filled",name:"糖果满色",desc:"高饱和白字"},
+  {id:"gradient",name:"渐变炫彩",desc:"柔美斜向渐变"},
+  {id:"topband",name:"顶条便签",desc:"手帐顶色封条"},
+  {id:"outline",name:"极简线框",desc:"通透留白描边"},
+  {id:"glass",name:"通透毛玻璃",desc:"磨砂透光质感"}
+];
+export const WEEKEND_MODES=[
+  {id:"all",name:"完整 7 天"},
+  {id:"auto",name:"无课隐周末"},
+  {id:"workdays",name:"仅周一至五"}
+];
+export const TEXT_ALIGNS=[
+  {id:"left",name:"左对齐"},
+  {id:"center",name:"居中对齐"}
+];
+export const RADIUS_MODES=[
+  {id:"sharp",name:"方角"},
+  {id:"normal",name:"标准"},
+  {id:"pill",name:"超圆润"}
+];
+export const FONT_SCALES=[
+  {id:"sm",name:"精简小字"},
+  {id:"md",name:"标准字号"},
+  {id:"lg",name:"大字护眼"}
+];
+export const GRID_LINES=[
+  {id:"solid",name:"经典细线"},
+  {id:"dashed",name:"手帐虚线"},
+  {id:"none",name:"极简无框"}
+];
+export const THEME_PALETTES=[
+  {id:"starry",group:"motif",name:"星空甜梦",desc:"弯月星轨",motif:"弯月星辰",swatch:"#4B5CE8",swatch2:"#FACC15",bg:"#0E1535",darkPreview:true},
+  {id:"ocean",group:"motif",name:"深海鲸梦",desc:"浪花气泡",motif:"海浪气泡",swatch:"#0D8ABC",swatch2:"#2DD4BF",bg:"#E9F6FB"},
+  {id:"forest",group:"motif",name:"森林物语",desc:"松枝晨雾",motif:"蕨叶晨光",swatch:"#2B7A54",swatch2:"#84CC16",bg:"#ECF5EF"},
+  {id:"pixel",group:"motif",name:"复古像素",desc:"8-bit 街机",motif:"像素方格",swatch:"#7C3AED",swatch2:"#34D399",bg:"#150F2A",darkPreview:true},
+  {id:"ink",group:"motif",name:"水墨青瓷",desc:"国风山水",motif:"远山印章",swatch:"#2E5E6E",swatch2:"#C84B31",bg:"#F2F4F2"},
+  {id:"sunset",group:"motif",name:"落日橘海",desc:"晚霞余晖",motif:"落日归鸟",swatch:"#D9533F",swatch2:"#F59E0B",bg:"#FFF3EA"},
+  {id:"snow",group:"motif",name:"初雪冰晶",desc:"冬日霜蓝",motif:"飘落雪花",swatch:"#2E78BE",swatch2:"#93C5FD",bg:"#EFF6FC"},
+  {id:"maple",group:"motif",name:"枫林晚秋",desc:"暖秋红叶",motif:"飘落红枫",swatch:"#C84724",swatch2:"#F59E0B",bg:"#FDF3EC"},
+  {id:"cyber",group:"cool",name:"赛博霓虹青",desc:"电光机能",motif:"HUD 网格",swatch:"#00C8E0",swatch2:"#38BDF8",bg:"#0A1322",darkPreview:true},
+  {id:"obsidian",group:"cool",name:"暗夜黑金",desc:"流金奢雅",motif:"流金棱镜",swatch:"#D99B26",swatch2:"#F6D365",bg:"#111115",darkPreview:true},
+  {id:"crimson",group:"cool",name:"绯红机甲",desc:"电竞红黑",motif:"警示斜纹",swatch:"#E62952",swatch2:"#FF5C7C",bg:"#160C10",darkPreview:true},
+  {id:"aurora",group:"cool",name:"极光星夜",desc:"星云蓝紫",motif:"流动极光",swatch:"#6D5EF8",swatch2:"#22D3EE",bg:"#0D1026",darkPreview:true},
+  {id:"matrix",group:"cool",name:"黑客终端",desc:"极客代码",motif:"数字雨流",swatch:"#16A34A",swatch2:"#4ADE80",bg:"#061109",darkPreview:true},
+  {id:"vapor",group:"cool",name:"蒸汽波浪",desc:"复古霓虹",motif:"透视夕阳",swatch:"#D946EF",swatch2:"#22D3EE",bg:"#150924",darkPreview:true},
+  {id:"sakura",group:"soft",name:"樱花少女粉",desc:"柔粉奶油",motif:"飘落樱瓣",swatch:"#FF5C8D",swatch2:"#FFA8C5",bg:"#FFF0F5"},
+  {id:"strawberry",group:"soft",name:"草莓甜心",desc:"元气果酱",motif:"草莓爱心",swatch:"#E11D48",swatch2:"#FB7185",bg:"#FFF0F3"},
+  {id:"peach",group:"soft",name:"蜜桃奶油橘",desc:"元气暖甜",motif:"蜜桃气泡",swatch:"#FF785A",swatch2:"#FFBA8C",bg:"#FFF3EC"},
+  {id:"cream",group:"soft",name:"奶油芝士",desc:"韩系温柔",motif:"暖阳奶油",swatch:"#B87314",swatch2:"#FCD34D",bg:"#FFFBEB"},
+  {id:"lavender",group:"soft",name:"梦幻香芋紫",desc:"温柔淡紫",motif:"微光星芒",swatch:"#8B6CFF",swatch2:"#C4B5FD",bg:"#F4F0FF"},
+  {id:"matcha",group:"soft",name:"清新抹茶绿",desc:"护眼日系",motif:"竹叶清风",swatch:"#2EA875",swatch2:"#86EFAC",bg:"#EEF7F2"},
+  {id:"sky",group:"soft",name:"海盐奶蓝",desc:"马卡龙学院",motif:"晴空浮云",swatch:"#3898EC",swatch2:"#93C5FD",bg:"#EEF6FD"},
+  {id:"apple",group:"soft",name:"经典蓝",desc:"Apple 原色",motif:"极简纯净",swatch:"#007AFF",bg:"#F5F5F7"}
+];
 export const CUSTOM_LESSONS_KEY="gz_custom_lessons_v1";
 export const COURSE_NOTES_KEY="gz_course_notes_v1";
 export const ROOM_FLOORS_KEY="gz_room_floors_v1";
@@ -169,4 +250,33 @@ export function readSavedTheme() {
     const t=localStorage.getItem(THEME_KEY);
     return (t==="light" || t==="dark" || t==="auto") ? t : "auto";
   } catch { return "auto"; }
+}
+
+export function readSavedPalette() {
+  try {
+    const p=localStorage.getItem(PALETTE_KEY);
+    return THEME_PALETTES.some(x=>x.id===p) ? p : "apple";
+  } catch { return "apple"; }
+}
+
+export function readSavedLayout() {
+  try {
+    const raw=localStorage.getItem(LAYOUT_KEY);
+    if(!raw) return {...DEFAULT_LAYOUT};
+    const o=JSON.parse(raw);
+    if(!o || typeof o!=="object") return {...DEFAULT_LAYOUT};
+    return {
+      preset:LAYOUT_PRESETS.some(x=>x.id===o.preset) ? o.preset : DEFAULT_LAYOUT.preset,
+      cardStyle:CARD_STYLES.some(x=>x.id===o.cardStyle) ? o.cardStyle : DEFAULT_LAYOUT.cardStyle,
+      weekendMode:WEEKEND_MODES.some(x=>x.id===o.weekendMode) ? o.weekendMode : DEFAULT_LAYOUT.weekendMode,
+      sidebarPos:o.sidebarPos==="right" ? "right" : "left",
+      textAlign:o.textAlign==="center" ? "center" : "left",
+      radius:RADIUS_MODES.some(x=>x.id===o.radius) ? o.radius : DEFAULT_LAYOUT.radius,
+      fontScale:FONT_SCALES.some(x=>x.id===o.fontScale) ? o.fontScale : DEFAULT_LAYOUT.fontScale,
+      gridLines:GRID_LINES.some(x=>x.id===o.gridLines) ? o.gridLines : DEFAULT_LAYOUT.gridLines,
+      showTeacher:Boolean(o.showTeacher),
+      showTime:o.showTime!==false,
+      hideBreaks:Boolean(o.hideBreaks)
+    };
+  } catch { return {...DEFAULT_LAYOUT}; }
 }

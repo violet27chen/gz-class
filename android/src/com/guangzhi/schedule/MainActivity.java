@@ -647,6 +647,147 @@ public final class MainActivity extends Activity {
         return u;
     }
 
+    private String httpGetTextQuiet(String urlStr, int timeoutMs) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            String curUrl = urlStr;
+            for (int hop = 0; hop < 5; hop++) {
+                java.net.URL u = new java.net.URL(curUrl);
+                conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(timeoutMs);
+                conn.setReadTimeout(timeoutMs);
+                conn.setRequestProperty("User-Agent", "guangzhi-schedule-android-updater/1.0");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isEmpty()) return "";
+                    curUrl = new java.net.URL(u, loc).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) return "";
+                java.io.InputStream is = conn.getInputStream();
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) >= 0) bos.write(buf, 0, n);
+                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    private String extractChangelogSection(String md, String tag) {
+        if (md == null || md.isEmpty() || tag == null || tag.isEmpty()) return "";
+        String ver = tag.trim().replaceFirst("^[vV]", "");
+        if (ver.isEmpty()) return "";
+        java.util.regex.Pattern headRe = java.util.regex.Pattern.compile(
+            "(?i)^##\\s+v?" + java.util.regex.Pattern.quote(ver) + "(?:\\b|\\s|$).*"
+        );
+        String[] lines = md.replace("\r\n", "\n").split("\n", -1);
+        boolean collecting = false;
+        StringBuilder sb = new StringBuilder();
+        for (String line : lines) {
+            if (!collecting) {
+                if (headRe.matcher(line).matches()) collecting = true;
+            } else {
+                if (line.startsWith("## ")) break;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
+            }
+        }
+        String body = sb.toString().trim();
+        return body.length() > 4000 ? body.substring(0, 4000) : body;
+    }
+
+    private JSONObject fetchUpdateFromWorker() throws Exception {
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL url = new java.net.URL(UPDATE_API_URL);
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "guangzhi-schedule-android-updater/1.0");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+            java.io.InputStream is = conn.getInputStream();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) >= 0) bos.write(buf, 0, n);
+            JSONObject data = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            if (!data.optBoolean("ok", false)) throw new IOException(data.optString("error", "查询更新失败"));
+            return data;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private JSONObject fetchUpdateFromCnbDirect() throws Exception {
+        java.net.HttpURLConnection conn = null;
+        String tag = "";
+        try {
+            java.net.URL url = new java.net.URL("https://cnb.cool/comfyui27/gz-class/-/releases/latest");
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("User-Agent", "guangzhi-schedule-android-updater/1.0");
+            conn.getResponseCode();
+            String loc = conn.getHeaderField("Location");
+            if (loc != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("/releases/tag/([^/?#]+)").matcher(loc);
+                if (m.find()) tag = java.net.URLDecoder.decode(m.group(1), "UTF-8");
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        if (tag.isEmpty()) throw new IOException("CNB 国内源暂未返回版本信息");
+        String version = tag.replaceFirst("^[vV]", "");
+        String encTag = java.net.URLEncoder.encode(tag, "UTF-8");
+        String sums = httpGetTextQuiet("https://cnb.cool/comfyui27/gz-class/-/releases/download/" + encTag + "/SHA256SUMS.txt", 4500);
+        String apkName = "guangzhi-schedule-" + tag + "-android.apk";
+        for (String rawLine : sums.split("\\r?\\n")) {
+            String line = rawLine.trim();
+            int sp = line.indexOf(' ');
+            if (sp > 0) {
+                String fname = line.substring(sp).trim().replaceFirst("^\\*", "");
+                if (fname.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                    apkName = fname;
+                    break;
+                }
+            }
+        }
+        String changelog = httpGetTextQuiet("https://cnb.cool/comfyui27/gz-class/-/git/raw/" + encTag + "/CHANGELOG.md", 4500);
+        String notes = extractChangelogSection(changelog, tag);
+        String encApk = java.net.URLEncoder.encode(apkName, "UTF-8").replace("+", "%20");
+        JSONObject androidObj = new JSONObject();
+        androidObj.put("name", apkName);
+        androidObj.put("size", 0);
+        androidObj.put("url", "https://cnb.cool/comfyui27/gz-class/-/releases/download/" + encTag + "/" + encApk);
+        androidObj.put("directUrl", "https://github.com/violet27chen/gz-class/releases/download/" + encTag + "/" + encApk);
+        JSONObject data = new JSONObject();
+        data.put("ok", true);
+        data.put("source", "cnb");
+        data.put("version", version);
+        data.put("tag", tag);
+        data.put("name", "广职课表 " + tag);
+        data.put("publishedAt", "");
+        data.put("notes", notes);
+        data.put("htmlUrl", "https://cnb.cool/comfyui27/gz-class/-/releases/tag/" + encTag);
+        data.put("android", androidObj);
+        return data;
+    }
+
     private void checkUpdateAsync(boolean manual) {
         if (manual) {
             manualUpdatePending = true;
@@ -666,23 +807,33 @@ public final class MainActivity extends Activity {
         }
         if (manual) publish();
         io.execute(() -> {
-            java.net.HttpURLConnection conn = null;
+            java.util.concurrent.ExecutorService racePool = java.util.concurrent.Executors.newFixedThreadPool(2);
             try {
-                java.net.URL url = new java.net.URL(UPDATE_API_URL);
-                conn = (java.net.HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-                conn.setRequestProperty("Accept", "application/json");
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
-                java.io.InputStream is = conn.getInputStream();
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = is.read(buf)) >= 0) bos.write(buf, 0, n);
-                JSONObject data = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
-                if (!data.optBoolean("ok", false)) throw new IOException(data.optString("error", "查询更新失败"));
+                // 双源并行竞速：国内 CNB 腾讯云 CDN 与 Cloudflare Worker 同时查询，谁先成功立即返回
+                java.util.concurrent.ExecutorCompletionService<JSONObject> ecs = new java.util.concurrent.ExecutorCompletionService<>(racePool);
+                ecs.submit(this::fetchUpdateFromCnbDirect);
+                ecs.submit(this::fetchUpdateFromWorker);
+                JSONObject data = null;
+                Exception lastErr = null;
+                for (int i = 0; i < 2; i++) {
+                    try {
+                        java.util.concurrent.Future<JSONObject> f = ecs.poll(12, java.util.concurrent.TimeUnit.SECONDS);
+                        if (f == null) {
+                            lastErr = new IOException("检查更新超时，请检查网络连接");
+                            break;
+                        }
+                        JSONObject res = f.get();
+                        if (res != null && res.optBoolean("ok", false)) {
+                            data = res;
+                            break;
+                        }
+                    } catch (Exception ex) {
+                        lastErr = ex;
+                    }
+                }
+                if (data == null) {
+                    throw lastErr != null ? lastErr : new IOException("无法连接更新服务，请检查网络后重试");
+                }
                 cachedUpdateRemote = data;
                 lastUpdateAutoCheckAt = System.currentTimeMillis();
                 persistUpdateConfig();
@@ -700,10 +851,10 @@ public final class MainActivity extends Activity {
                 if (isManual) {
                     updateDialogNonce++;
                     updateResultStatus = "error";
-                    updateResultMessage = e.getMessage() == null ? "无法连接更新服务" : e.getMessage();
+                    updateResultMessage = "检查更新超时或网络不可达，请稍后重试";
                 }
             } finally {
-                if (conn != null) conn.disconnect();
+                racePool.shutdownNow();
                 updateChecking = false;
                 manualUpdatePending = false;
                 publish();

@@ -1,0 +1,995 @@
+/* ==================== SIGNATURE THEME MOTIFS & ATMOSPHERE ==================== */
+.sb-brand-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sb-theme-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+/* Fullscreen ambient overlay (strictly non-interactive, sits gently on corners/edges) */
+.td-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 6;
+  overflow: hidden;
+  color: var(--accent);
+}
+.td-corner-tr {
+  position: absolute;
+  top: 0;
+  right: 0;
+  pointer-events: none;
+}
+.td-corner-br {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+/* ---------- 1. 樱花少女粉：樱枝与飘落花瓣 ---------- */
+.td-sakura-branch {
+  width: 240px;
+  height: 165px;
+  color: var(--accent);
+  opacity: 0.55;
+}
+:root[data-theme="dark"] .td-sakura-branch { opacity: 0.4; }
+.td-petal {
+  position: absolute;
+  top: -28px;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  opacity: 0;
+  animation: tdPetalFall 15s linear infinite;
+  will-change: transform, opacity;
+}
+@keyframes tdPetalFall {
+  0%   { transform: translate3d(0, -10px, 0) rotate(0deg) scale(var(--s, 1)); opacity: 0; }
+  8%   { opacity: 0.34; }
+  50%  { transform: translate3d(-44px, 50vh, 0) rotate(170deg) scale(var(--s, 1)); opacity: 0.28; }
+  92%  { opacity: 0.24; }
+  100% { transform: translate3d(28px, 104vh, 0) rotate(350deg) scale(var(--s, 1)); opacity: 0; }
+}
+:root[data-palette="sakura"] .sidebar {
+  background-image: radial-gradient(circle at 12% 96%, rgba(255, 92, 141, 0.10), transparent 55%);
+}
+
+/* ---------- 2. 蜜桃奶油橘：柔光蜜桃气泡 ---------- */
+.td-glow {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(42px);
+}
+.td-peach-g1 {
+  width: 260px;
+  height: 260px;
+  top: -90px;
+  right: -70px;
+  background: var(--accent);
+  opacity: 0.12;
+}
+.td-peach-g2 {
+  width: 210px;
+  height: 210px;
+  bottom: -80px;
+  left: -50px;
+  background: #FFBA8C;
+  opacity: 0.14;
+}
+.td-orb {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+  opacity: 0.32;
+  animation: tdFloatSlow 9s ease-in-out infinite alternate;
+}
+.td-p-o1 { width: 22px; height: 22px; top: 14%; right: 5%; animation-delay: 0s; }
+.td-p-o2 { width: 14px; height: 14px; top: 24%; right: 11%; animation-delay: -3s; }
+.td-p-o3 { width: 18px; height: 18px; bottom: 12%; right: 7%; animation-delay: -5.5s; }
+@keyframes tdFloatSlow {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, -14px, 0); }
+}
+
+/* ---------- 3. 梦幻香芋紫：星芒闪烁 ---------- */
+.td-lav-g1 {
+  width: 280px;
+  height: 280px;
+  top: -110px;
+  right: -80px;
+  background: var(--accent);
+  opacity: 0.12;
+}
+.td-twinkle {
+  position: absolute;
+  color: var(--accent);
+  opacity: 0.22;
+  animation: tdTwinkle 4.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+@keyframes tdTwinkle {
+  0%, 100% { transform: scale(0.84) rotate(0deg); opacity: 0.16; }
+  50%      { transform: scale(1.16) rotate(14deg); opacity: 0.46; }
+}
+
+/* ---------- 4. 清新抹茶绿：竹叶清风 ---------- */
+.td-bamboo {
+  width: 220px;
+  height: 220px;
+  color: var(--accent);
+  opacity: 0.55;
+  transform-origin: bottom right;
+  animation: tdLeafSway 8s ease-in-out infinite alternate;
+}
+@keyframes tdLeafSway {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(-2.4deg); }
+}
+
+/* ---------- 5. 海盐奶蓝：晴空浮云 ---------- */
+.td-cloud {
+  position: absolute;
+  color: var(--accent);
+  opacity: 0.11;
+  animation: tdCloudDrift 26s ease-in-out infinite alternate;
+}
+.td-c1 { width: 170px; top: 54px; right: 24px; }
+.td-c2 { width: 130px; bottom: 42px; right: 16%; opacity: 0.09; animation-delay: -11s; }
+@keyframes tdCloudDrift {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-24px, 0, 0); }
+}
+
+/* ---------- 6. 赛博霓虹青：HUD 坐标网格 + 四角取景框 + 扫描光 ---------- */
+:root[data-palette="cyber"] .canvas-pane {
+  background-image:
+    radial-gradient(circle, rgba(0, 184, 212, 0.14) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+:root[data-theme="dark"][data-palette="cyber"] .canvas-pane {
+  background-image:
+    radial-gradient(circle, rgba(0, 229, 255, 0.16) 1px, transparent 1px);
+}
+.td-hud-bracket {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: var(--accent);
+  border-style: solid;
+  opacity: 0.48;
+}
+.td-hud-bracket.tl { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
+.td-hud-bracket.tr { top: 8px; right: 8px; border-width: 2px 2px 0 0; }
+.td-hud-bracket.bl { bottom: 8px; left: 8px; border-width: 0 0 2px 2px; }
+.td-hud-bracket.br { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+.td-cyber-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.22;
+  animation: tdScan 9s linear infinite;
+}
+@keyframes tdScan {
+  0%   { transform: translate3d(0, -10px, 0); opacity: 0; }
+  10%  { opacity: 0.24; }
+  90%  { opacity: 0.18; }
+  100% { transform: translate3d(0, 102vh, 0); opacity: 0; }
+}
+:root[data-palette="cyber"] .toolbar,
+:root[data-palette="cyber"] .m-topbar {
+  border-bottom-color: var(--accent-ring);
+}
+
+/* ---------- 7. 暗夜黑金：顶部流金细线与棱镜暗纹 ---------- */
+.td-gold-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 5%, var(--accent) 50%, transparent 95%);
+  opacity: 0.65;
+}
+.td-gold-prism {
+  width: 160px;
+  height: 160px;
+  color: var(--accent);
+}
+:root[data-theme="dark"][data-palette="obsidian"] .sidebar {
+  background-image: linear-gradient(180deg, rgba(242, 198, 96, 0.05) 0%, transparent 36%);
+}
+
+/* ---------- 8. 绯红机甲：顶部/底部警示斜纹条 + 准星 ---------- */
+.td-mecha-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--accent) 0 10px,
+    transparent 10px 18px
+  );
+  opacity: 0.55;
+}
+.td-mecha-stripe.top { top: 0; }
+.td-mecha-stripe.bottom { bottom: 0; opacity: 0.35; }
+.td-mecha-reticle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--accent);
+  opacity: 0.34;
+}
+.td-mecha-reticle.tr {
+  top: 12px;
+  right: 12px;
+  border-left: 0;
+  border-bottom: 0;
+}
+.td-mecha-reticle.bl {
+  bottom: 12px;
+  left: 12px;
+  border-right: 0;
+  border-top: 0;
+}
+
+/* ---------- 9. 极光星夜：顶部流动极光光带 ---------- */
+.td-aurora-ribbon {
+  position: absolute;
+  top: -70px;
+  width: 58vw;
+  height: 150px;
+  border-radius: 50%;
+  filter: blur(46px);
+  opacity: 0.16;
+  animation: tdAuroraShift 14s ease-in-out infinite alternate;
+}
+:root[data-theme="dark"] .td-aurora-ribbon { opacity: 0.24; }
+.td-aurora-ribbon.r1 {
+  left: 10%;
+  background: linear-gradient(90deg, #6D5EF8, #22D3EE);
+}
+.td-aurora-ribbon.r2 {
+  right: 6%;
+  background: linear-gradient(90deg, #22D3EE, #A855F7);
+  animation-delay: -7s;
+}
+@keyframes tdAuroraShift {
+  from { transform: translate3d(-20px, 0, 0) scaleX(0.95); }
+  to   { transform: translate3d(28px, 12px, 0) scaleX(1.08); }
+}
+.td-spark {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #22D3EE;
+  box-shadow: 0 0 8px #22D3EE;
+  animation: tdTwinkle 3.8s ease-in-out infinite;
+}
+.td-spark.s1 { top: 14%; right: 20%; }
+.td-spark.s2 { top: 26%; right: 8%; animation-delay: 1.2s; }
+.td-spark.s3 { bottom: 16%; right: 14%; animation-delay: 2.4s; }
+
+/* ---------- 10. 星空甜梦：弯月星轨 + 金色闪烁星辰 ---------- */
+.td-moon-orbit {
+  width: 210px;
+  height: 170px;
+  color: var(--accent);
+}
+.td-star-gold {
+  color: var(--motif-2, var(--accent));
+}
+:root[data-theme="dark"][data-palette="starry"] .canvas-pane {
+  background-image:
+    radial-gradient(circle at 20% 24%, rgba(253, 224, 71, 0.12) 1px, transparent 1.5px),
+    radial-gradient(circle at 76% 62%, rgba(165, 180, 252, 0.14) 1px, transparent 1.5px);
+  background-size: 110px 110px, 150px 150px;
+}
+
+/* ---------- 11. 深海鲸梦：轻柔海浪与浮升气泡 ---------- */
+.td-ocean-waves {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 82px;
+  color: var(--accent);
+}
+.td-bubble {
+  position: absolute;
+  bottom: -20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--motif-2, var(--accent));
+  background: var(--accent-soft);
+  opacity: 0;
+  animation: tdBubbleRise 12s linear infinite;
+  will-change: transform, opacity;
+}
+@keyframes tdBubbleRise {
+  0%   { transform: translate3d(0, 0, 0) scale(0.7); opacity: 0; }
+  12%  { opacity: 0.36; }
+  55%  { transform: translate3d(12px, -48vh, 0) scale(1); opacity: 0.28; }
+  90%  { opacity: 0.16; }
+  100% { transform: translate3d(-8px, -96vh, 0) scale(1.1); opacity: 0; }
+}
+
+/* ---------- 12. 森林物语：林间柔光与蕨叶剪影 ---------- */
+.td-sunbeam {
+  position: absolute;
+  top: -60px;
+  right: 8%;
+  width: 220px;
+  height: 460px;
+  background: linear-gradient(180deg, var(--motif-2, var(--accent)), transparent 82%);
+  transform: rotate(22deg);
+  filter: blur(34px);
+  opacity: 0.08;
+}
+:root[data-theme="dark"] .td-sunbeam { opacity: 0.10; }
+.td-fern {
+  width: 210px;
+  height: 210px;
+  color: var(--accent);
+  opacity: 0.6;
+  transform-origin: bottom right;
+  animation: tdLeafSway 10s ease-in-out infinite alternate;
+}
+
+/* ---------- 13. 复古像素 8-bit：方格肌理 + 像素贴纸 + 复古硬阴影 ---------- */
+:root[data-palette="pixel"] .canvas-pane {
+  background-image:
+    linear-gradient(to right, rgba(124, 58, 237, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(124, 58, 237, 0.05) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+:root[data-theme="dark"][data-palette="pixel"] .canvas-pane {
+  background-image:
+    linear-gradient(to right, rgba(192, 132, 252, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(192, 132, 252, 0.07) 1px, transparent 1px);
+}
+:root[data-palette="pixel"] .btn-primary,
+:root[data-palette="pixel"] .mini-cal,
+:root[data-palette="pixel"] .sb-focus,
+:root[data-palette="pixel"] .event-block,
+:root[data-palette="pixel"] .theme-card {
+  border-radius: 4px;
+}
+:root[data-palette="pixel"] .btn-primary {
+  box-shadow: 2px 2px 0 var(--motif-2);
+}
+:root[data-palette="pixel"] .sb-focus {
+  box-shadow: 3px 3px 0 var(--accent-soft);
+}
+.td-px-sticker {
+  position: absolute;
+  color: var(--accent);
+  opacity: 0.34;
+}
+.td-px-sticker.tr { width: 28px; height: 28px; top: 64px; right: 16px; animation: tdFloatSlow 5s steps(4) infinite alternate; }
+.td-px-sticker.br { width: 22px; height: 22px; bottom: 18px; right: 18px; animation: tdTwinkle 3s steps(3) infinite; }
+
+/* ---------- 14. 水墨青瓷：远山烟岚 + 朱砂方印 ---------- */
+.td-ink-mountains {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 118px;
+  color: var(--accent);
+}
+.td-ink-seal {
+  position: absolute;
+  top: 66px;
+  right: 16px;
+  width: 24px;
+  height: 44px;
+  border-radius: 3px;
+  border: 1.5px solid var(--motif-2, #C84B31);
+  color: var(--motif-2, #C84B31);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  writing-mode: vertical-rl;
+  display: grid;
+  place-items: center;
+  opacity: 0.42;
+}
+
+/* ---------- 15. 落日橘海：暖金落日 + 归鸟 ---------- */
+.td-sunset-glow {
+  position: absolute;
+  top: -80px;
+  right: -60px;
+  width: 340px;
+  height: 260px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.24), rgba(217, 83, 63, 0.10) 55%, transparent 75%);
+  filter: blur(28px);
+}
+.td-sunset-sun {
+  width: 210px;
+  height: 160px;
+  color: var(--accent);
+}
+
+/* ---------- 16. 初雪冰晶：六角雪花缓落 ---------- */
+.td-flake {
+  position: absolute;
+  top: -28px;
+  width: 16px;
+  height: 16px;
+  color: var(--motif-2, var(--accent));
+  opacity: 0;
+  animation: tdPetalFall 16s linear infinite;
+  will-change: transform, opacity;
+}
+
+/* ---------- 17. 枫林晚秋：红枫飘落 ---------- */
+.td-maple-leaf {
+  width: 17px;
+  height: 17px;
+  color: var(--accent);
+}
+
+/* ---------- 18. 黑客终端 Matrix：数字微雨 + 终端网格 ---------- */
+:root[data-palette="matrix"] .canvas-pane {
+  background-image:
+    linear-gradient(to bottom, rgba(34, 197, 94, 0.04) 1px, transparent 1px);
+  background-size: 100% 18px;
+}
+:root[data-theme="dark"][data-palette="matrix"] .canvas-pane {
+  background-image:
+    linear-gradient(to bottom, rgba(74, 222, 128, 0.06) 1px, transparent 1px);
+}
+.td-code-drop {
+  position: absolute;
+  top: -90px;
+  width: 2px;
+  height: 76px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, transparent, var(--motif-2, #4ADE80));
+  opacity: 0;
+  animation: tdCodeRain 9s linear infinite;
+  will-change: transform, opacity;
+}
+@keyframes tdCodeRain {
+  0%   { transform: translate3d(0, -10px, 0); opacity: 0; }
+  12%  { opacity: 0.32; }
+  85%  { opacity: 0.22; }
+  100% { transform: translate3d(0, 106vh, 0); opacity: 0; }
+}
+
+/* ---------- 19. 蒸汽波浪 Synthwave：斜切落日 + 霓虹地平线 ---------- */
+.td-vapor-sun {
+  width: 180px;
+  height: 150px;
+}
+.td-vapor-horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #D946EF, #22D3EE, #D946EF);
+  opacity: 0.5;
+}
+:root[data-theme="dark"][data-palette="vapor"] .canvas-pane {
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(217, 70, 239, 0.06) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+/* ---------- 20. 草莓甜心：柔粉光晕 + 悬浮甜心 ---------- */
+.td-straw-g1 {
+  width: 250px;
+  height: 250px;
+  top: -85px;
+  right: -75px;
+  background: var(--motif-2, var(--accent));
+  opacity: 0.14;
+}
+:root[data-palette="strawberry"] .sidebar {
+  background-image: radial-gradient(circle, rgba(225, 29, 72, 0.06) 1.5px, transparent 1.5px);
+  background-size: 18px 18px;
+}
+
+/* ---------- 21. 奶油芝士：韩系暖阳 + 奶油气泡 ---------- */
+.td-cream-g1 {
+  width: 260px;
+  height: 260px;
+  top: -90px;
+  right: -70px;
+  background: var(--motif-2, #F59E0B);
+  opacity: 0.13;
+}
+.td-cream-sun {
+  width: 155px;
+  height: 135px;
+}
+.td-c-o1 { width: 18px; height: 18px; bottom: 16%; right: 8%; border-color: var(--motif-2, var(--accent)); }
+.td-c-o2 { width: 11px; height: 11px; bottom: 24%; right: 13%; border-color: var(--motif-2, var(--accent)); animation-delay: -3.6s; }
+
+/* 移动端收敛装饰尺寸，保持干净清爽 */
+@media (max-width: 768px) {
+  .td-sakura-branch { width: 160px; height: 112px; }
+  .td-bamboo, .td-fern { width: 145px; height: 145px; bottom: 64px; }
+  .td-moon-orbit, .td-sunset-sun, .td-vapor-sun { width: 145px; height: 115px; }
+  .td-ocean-waves { height: 54px; bottom: 56px; }
+  .td-ink-mountains { height: 74px; bottom: 56px; }
+  .td-ink-seal { top: 58px; right: 10px; opacity: 0.34; }
+  .td-mecha-stripe.bottom, .td-vapor-horizon { bottom: 0; }
+  .td-hud-bracket.bl, .td-hud-bracket.br { bottom: 68px; }
+  .td-px-sticker.br { bottom: 78px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .td-petal, .td-flake, .td-code-drop, .td-orb, .td-twinkle, .td-bamboo, .td-fern,
+  .td-cloud, .td-cyber-scan, .td-aurora-ribbon, .td-spark,
+  .td-bubble, .td-px-sticker {
+    animation: none !important;
+  }
+}
+
+/* ==================== MULTI-LAYOUT & CARD STYLE ENGINE ==================== */
+/* 1. 侧边栏左右切换 */
+:root[data-sidebar-pos="right"] .app-shell:not(.is-mobile) {
+  flex-direction: row-reverse;
+}
+:root[data-sidebar-pos="right"] .sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--hairline);
+}
+:root[data-sidebar-pos="right"] .app-shell.sidebar-collapsed .sidebar {
+  border-left-color: transparent;
+}
+
+/* 2. 排版预设：立体卡片流 (card) */
+:root[data-layout="card"] .event-block {
+  margin: 4px 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.14);
+}
+:root[data-layout="card"] .event-block:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px -4px rgba(0, 0, 0, 0.18);
+}
+:root[data-layout="card"] .mw-tile {
+  border-radius: 9px;
+  margin: 2px;
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.12);
+}
+:root[data-layout="card"] .ar-card {
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.10);
+}
+:root[data-layout="card"] .mini-cal,
+:root[data-layout="card"] .sb-focus {
+  border-radius: 14px;
+}
+
+/* 3. 排版预设：极速紧凑 (compact) */
+:root[data-layout="compact"] .sidebar {
+  width: clamp(214px, 14.5vw, 252px);
+  padding: 10px 9px;
+  gap: 10px;
+}
+:root[data-layout="compact"] .toolbar {
+  height: 46px;
+}
+:root[data-layout="compact"] .day-head {
+  padding: 4px 6px;
+}
+:root[data-layout="compact"] .event-block {
+  margin: 1.5px 2px;
+  padding: 4px 6px 4px 7px;
+  border-radius: 5px;
+}
+:root[data-layout="compact"] .ev-title {
+  font-size: 11.8px;
+  line-height: 1.24;
+}
+:root[data-layout="compact"] .ev-room {
+  font-size: 10.5px;
+  padding-top: 2px;
+}
+:root[data-layout="compact"] .mw-tile {
+  padding: 2px 3px;
+}
+:root[data-layout="compact"] .mw-tile strong {
+  font-size: 10.5px;
+  line-height: 1.18;
+}
+:root[data-layout="compact"] .ar-card {
+  padding: 8px 11px;
+}
+
+/* 4. 排版预设：沉浸宽幕 (focus) */
+:root[data-layout="focus"] .event-block {
+  margin: 4px 5px;
+  padding: 9px 11px;
+  border-radius: 10px;
+}
+:root[data-layout="focus"] .ev-title {
+  font-size: 13.5px;
+  line-height: 1.38;
+}
+:root[data-layout="focus"] .ev-room {
+  font-size: 11.8px;
+}
+:root[data-layout="focus"] .grid-slot {
+  border-left-color: transparent;
+}
+:root[data-layout="focus"] .mw-tile strong {
+  font-size: 12px;
+}
+
+/* 5. 课程卡片样式：糖果满色 (filled) */
+:root[data-card-style="filled"] .event-block:not(.live),
+:root[data-card-style="filled"] .mw-tile:not(.live),
+:root[data-card-style="filled"] .ar-card:not(.live) {
+  background: var(--ev-bar, var(--accent));
+  border-color: transparent;
+  border-left-color: rgba(255, 255, 255, 0.32);
+  color: #FFFFFF;
+}
+:root[data-card-style="filled"] .event-block:not(.live):hover,
+:root[data-card-style="filled"] .mw-tile:not(.live):hover,
+:root[data-card-style="filled"] .ar-card:not(.live):hover {
+  filter: brightness(1.06);
+}
+:root[data-card-style="filled"] .event-block:not(.live) .ev-room,
+:root[data-card-style="filled"] .event-block:not(.live) .ev-sub,
+:root[data-card-style="filled"] .mw-tile:not(.live) .mw-room,
+:root[data-card-style="filled"] .mw-tile:not(.live) .mw-teacher,
+:root[data-card-style="filled"] .ar-card:not(.live) .ar-meta {
+  color: rgba(255, 255, 255, 0.90);
+  opacity: 1;
+}
+:root[data-card-style="filled"] .event-block:not(.live) .floor-tag,
+:root[data-card-style="filled"] .ar-card:not(.live) .floor-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+:root[data-card-style="filled"] .event-block.next,
+:root[data-card-style="filled"] .mw-tile.next,
+:root[data-card-style="filled"] .ar-card.next {
+  box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--accent);
+}
+
+/* 6. 课程卡片样式：极简线框 (outline) */
+:root[data-card-style="outline"] .event-block:not(.live),
+:root[data-card-style="outline"] .mw-tile:not(.live),
+:root[data-card-style="outline"] .ar-card:not(.live) {
+  background: var(--canvas);
+  border: 1.5px solid var(--ev-bar, var(--accent));
+  border-left-width: 1.5px;
+  color: var(--label);
+}
+:root[data-card-style="outline"] .event-block:not(.live):hover,
+:root[data-card-style="outline"] .ar-card:not(.live):hover {
+  background: var(--ev-bg, var(--accent-soft));
+}
+:root[data-card-style="outline"] .event-block:not(.live) .ev-title,
+:root[data-card-style="outline"] .mw-tile:not(.live) strong,
+:root[data-card-style="outline"] .ar-card:not(.live) .ar-head strong {
+  color: var(--ev-ink, var(--label));
+}
+
+/* 7. 课程卡片样式：通透毛玻璃 (glass) */
+:root[data-card-style="glass"] .event-block:not(.live),
+:root[data-card-style="glass"] .mw-tile:not(.live),
+:root[data-card-style="glass"] .ar-card:not(.live) {
+  background: color-mix(in srgb, var(--ev-bar, var(--accent)) 14%, var(--glass));
+  border: 1px solid color-mix(in srgb, var(--ev-bar, var(--accent)) 32%, transparent);
+  border-left: 3px solid var(--ev-bar, var(--accent));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+:root[data-theme="dark"][data-card-style="glass"] .event-block:not(.live),
+:root[data-theme="dark"][data-card-style="glass"] .mw-tile:not(.live),
+:root[data-theme="dark"][data-card-style="glass"] .ar-card:not(.live) {
+  background: color-mix(in srgb, var(--ev-bar, var(--accent)) 20%, rgba(18, 20, 30, 0.65));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 8. 信息显示开关：显示教师 / 隐藏节次时间 */
+:root[data-show-teacher="1"] .ev-sub {
+  display: block;
+}
+.mw-teacher {
+  display: none;
+  font-size: 9.5px;
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-show-teacher="1"] .mw-teacher {
+  display: block;
+}
+:root[data-show-time="0"] .period-cell small,
+:root[data-show-time="0"] .mw-period span {
+  display: none;
+}
+:root[data-show-time="0"] .period-cell {
+  align-items: center;
+  padding: 4px;
+}
+
+/* 9. 新增排版预设：便当盒浮岛 (bento) */
+:root[data-layout="bento"] .app-shell:not(.is-mobile) {
+  background: var(--grouped);
+  padding: 10px;
+  gap: 10px;
+}
+:root[data-layout="bento"] .sidebar {
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  height: auto;
+  box-shadow: 0 4px 18px -6px rgba(0, 0, 0, 0.08);
+}
+:root[data-layout="bento"] .app-shell.sidebar-collapsed .sidebar {
+  border-width: 0;
+  margin-right: -10px;
+}
+:root[data-layout="bento"] .workspace {
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  overflow: hidden;
+  box-shadow: 0 4px 18px -6px rgba(0, 0, 0, 0.08);
+}
+:root[data-layout="bento"] .event-block {
+  margin: 3px;
+  border-radius: 11px;
+}
+:root[data-layout="bento"] .mw-tile {
+  border-radius: 9px;
+}
+
+/* 10. 新增排版预设：顶栏极简 (topbar) */
+.topbar-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar-nav::-webkit-scrollbar { display: none; }
+.tbn-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.tbn-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+  background: transparent;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.tbn-pill:hover { background: var(--fill); color: var(--label); }
+.tbn-pill.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tbn-focus {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+  max-width: 260px;
+  white-space: nowrap;
+}
+.tbn-focus strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tbn-focus i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+/* 11. 新增排版预设：手帐网格 (journal) */
+:root[data-layout="journal"] .grid-slot,
+:root[data-layout="journal"] .mw-slot {
+  border-style: dashed;
+}
+:root[data-layout="journal"] .event-block {
+  margin: 4px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  align-items: center;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+:root[data-layout="journal"] .ev-head,
+:root[data-layout="journal"] .ev-room {
+  justify-content: center;
+}
+:root[data-layout="journal"] .mw-tile {
+  align-items: center;
+  text-align: center;
+  border-radius: 8px;
+}
+
+/* 12. 新增排版预设：双栏览课 (split：左侧周表 + 右侧常驻今日日程) */
+.split-agenda-pane {
+  width: clamp(276px, 24vw, 340px);
+  flex: none;
+  height: 100%;
+  background: var(--sidebar);
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sap-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.sap-head strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--label);
+}
+.sap-head span {
+  font-size: 11.5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.sap-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+}
+.sap-body .agenda {
+  padding: 0;
+  max-width: none;
+}
+.sap-body .agenda-list {
+  padding: 0;
+}
+.sap-body .ar-time {
+  width: 44px;
+}
+
+/* 13. 新增课程卡片样式：顶条便签 (topband) */
+:root[data-card-style="topband"] .event-block:not(.live),
+:root[data-card-style="topband"] .mw-tile:not(.live),
+:root[data-card-style="topband"] .ar-card:not(.live) {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  border-top: 4px solid var(--ev-bar, var(--accent));
+  color: var(--label);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+:root[data-card-style="topband"] .event-block:not(.live):hover,
+:root[data-card-style="topband"] .ar-card:not(.live):hover {
+  border-color: var(--ev-bar, var(--accent));
+}
+:root[data-card-style="topband"] .event-block:not(.live) .ev-title,
+:root[data-card-style="topband"] .mw-tile:not(.live) strong {
+  color: var(--ev-ink, var(--label));
+}
+
+/* 14. 新增课程卡片样式：渐变炫彩 (gradient) */
+:root[data-card-style="gradient"] .event-block:not(.live),
+:root[data-card-style="gradient"] .mw-tile:not(.live),
+:root[data-card-style="gradient"] .ar-card:not(.live) {
+  background: linear-gradient(
+    135deg,
+    var(--ev-bar, var(--accent)) 0%,
+    color-mix(in srgb, var(--ev-bar, var(--accent)) 68%, var(--accent)) 100%
+  );
+  border: 0;
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--ev-bar, var(--accent)) 55%, transparent);
+}
+:root[data-card-style="gradient"] .event-block:not(.live):hover,
+:root[data-card-style="gradient"] .ar-card:not(.live):hover {
+  filter: brightness(1.06);
+}
+:root[data-card-style="gradient"] .event-block:not(.live) .ev-room,
+:root[data-card-style="gradient"] .event-block:not(.live) .ev-sub,
+:root[data-card-style="gradient"] .mw-tile:not(.live) .mw-room,
+:root[data-card-style="gradient"] .mw-tile:not(.live) .mw-teacher,
+:root[data-card-style="gradient"] .ar-card:not(.live) .ar-meta {
+  color: rgba(255, 255, 255, 0.90);
+  opacity: 1;
+}
+:root[data-card-style="gradient"] .event-block:not(.live) .floor-tag,
+:root[data-card-style="gradient"] .ar-card:not(.live) .floor-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+/* 15. 精细自由排版：文字对齐 / 圆角大小 / 字号 / 网格线风格 */
+:root[data-text-align="center"] .event-block,
+:root[data-text-align="center"] .mw-tile {
+  align-items: center;
+  text-align: center;
+}
+:root[data-text-align="center"] .ev-head,
+:root[data-text-align="center"] .ev-room {
+  justify-content: center;
+}
+
+:root[data-radius="sharp"] .event-block,
+:root[data-radius="sharp"] .ar-card,
+:root[data-radius="sharp"] .mini-cal,
+:root[data-radius="sharp"] .sb-focus { border-radius: 3px !important; }
+:root[data-radius="sharp"] .mw-tile { border-radius: 2px !important; }
+
+:root[data-radius="pill"] .event-block { border-radius: 14px !important; }
+:root[data-radius="pill"] .mw-tile { border-radius: 10px !important; }
+:root[data-radius="pill"] .ar-card,
+:root[data-radius="pill"] .mini-cal,
+:root[data-radius="pill"] .sb-focus { border-radius: 16px !important; }
+
+:root[data-font-scale="sm"] .ev-title { font-size: 11.4px; }
+:root[data-font-scale="sm"] .ev-room { font-size: 10.2px; }
+:root[data-font-scale="sm"] .mw-tile strong { font-size: 10px; }
+:root[data-font-scale="lg"] .ev-title { font-size: 14px; line-height: 1.38; }
+:root[data-font-scale="lg"] .ev-room { font-size: 12px; }
+:root[data-font-scale="lg"] .mw-tile strong { font-size: 12.2px; }
+:root[data-font-scale="lg"] .ar-head strong { font-size: 16px; }
+
+:root[data-grid-lines="dashed"] .grid-slot,
+:root[data-grid-lines="dashed"] .mw-slot,
+:root[data-grid-lines="dashed"] .period-cell {
+  border-style: dashed !important;
+}
+:root[data-grid-lines="none"] .grid-slot,
+:root[data-grid-lines="none"] .mw-slot {
+  border-color: transparent !important;
+}

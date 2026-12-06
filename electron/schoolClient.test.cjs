@@ -10,7 +10,7 @@ const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, diffTimetables } = require("./notifier.cjs");
-const { compareSemver, shouldRunAutoCheck, evaluateUpdateState, detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript } = require("./updater.cjs");
+const { compareSemver, shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate, detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript } = require("./updater.cjs");
 
 function createFakeSafeStorage() {
   const key = crypto.randomBytes(32);
@@ -773,6 +773,36 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.match(ps1, /\$targetPid = 12345/);
     assert.match(ps1, /Move-Item -LiteralPath \$staged -Destination \$target -Force/);
     assert.match(ps1, /Start-Process -FilePath \$target/);
+
+    // 6. 双源并行竞速：当 Cloudflare Worker 超时或不可达时，由国内 CNB 源直出版本与更新说明
+    const mockRaceFetch = async (url) => {
+      const u = String(url);
+      if (u.includes("class.violet27chen.com/api/update")) {
+        throw new Error("ETIMEDOUT");
+      }
+      if (u.endsWith("/-/releases/latest")) {
+        return new Response("", { status: 307, headers: { Location: "/comfyui27/gz-class/-/releases/tag/v0.0.4" } });
+      }
+      if (u.endsWith("/SHA256SUMS.txt")) {
+        return new Response([
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  guangzhi-schedule-v0.0.4-win-x64-setup.exe",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  guangzhi-schedule-v0.0.4-win-x64-portable.exe",
+          "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  guangzhi-schedule-v0.0.4-android.apk"
+        ].join("\n"), { status: 200 });
+      }
+      if (u.endsWith("/CHANGELOG.md")) {
+        return new Response("# 更新日志\n\n## v0.0.4\n\n- 新增 14 套元素主题与双源极速更新\n\n## v0.0.3\n\n旧版本内容\n", { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const raced = await fetchLatestUpdate({ fetchImpl: mockRaceFetch, timeoutMs: 4000 });
+    assert.equal(raced.ok, true);
+    assert.equal(raced.source, "cnb");
+    assert.equal(raced.version, "0.0.4");
+    assert.match(raced.notes, /新增 14 套元素主题与双源极速更新/);
+    assert.doesNotMatch(raced.notes, /旧版本内容/);
+    assert.match(raced.windowsSetup.url, /^https:\/\/cnb\.cool\/comfyui27\/gz-class\/-\/releases\/download\/v0\.0\.4\/guangzhi-schedule-v0\.0\.4-win-x64-setup\.exe$/);
+    assert.match(raced.android.url, /^https:\/\/cnb\.cool\/comfyui27\/gz-class\/-\/releases\/download\/v0\.0\.4\/guangzhi-schedule-v0\.0\.4-android\.apk$/);
   } finally {
     globalThis.fetch = origFetch;
   }

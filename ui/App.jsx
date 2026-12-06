@@ -10,20 +10,22 @@ import { CampusMapDialog, prefetchAmapSdk } from "./campusMap.jsx";
 import { buildIcsCalendar } from "./icsExport.mjs";
 import {
   AVATAR_API_BASE, CACHE_KEY, COURSE_NOTES_KEY, CUSTOM_LESSONS_KEY,
-  ROOM_FLOORS_KEY, THEME_KEY, USER_AVATAR_ETAG_KEY, USER_AVATAR_KEY,
-  cropAvatarFile, days, readLocalJson, readOfflineSnapshot, readSavedTheme,
-  safeApi, sha256HexSync
+  LAYOUT_KEY, LAYOUT_PRESETS, PALETTE_KEY, ROOM_FLOORS_KEY, THEME_KEY,
+  THEME_PALETTES, USER_AVATAR_ETAG_KEY, USER_AVATAR_KEY,
+  cropAvatarFile, days, readLocalJson, readOfflineSnapshot,
+  readSavedLayout, readSavedPalette, readSavedTheme, safeApi, sha256HexSync
 } from "./utils/platform.mjs";
 import { Dialog, ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
 import {
   AboutDialog, AddCustomDialog, ConfirmDialog, LegalDialog, LoginDialog,
-  ReminderDialog, ShareDialog, UpdateDialog
+  ReminderDialog, ShareDialog, ThemeDialog, UpdateDialog
 } from "./components/Dialogs.jsx";
 import {
   AllWeeksView, DayAgenda, EventBlock, LessonInspectorBody,
   MiniMonthCalendar, MobileWeekGrid
 } from "./components/ScheduleViews.jsx";
 import { AiAssistantPanel } from "./components/AiAssistant.jsx";
+import { ThemeDecor, ThemeEmblem } from "./components/ThemeDecor.jsx";
 
 function App() {
   const [model,setModel]=useState(()=>({
@@ -49,9 +51,12 @@ function App() {
   const [desktopMode,setDesktopMode]=useState("week"); // "week" | "day"
   const [mobileTab,setMobileTab]=useState("day"); // "day" | "week" | "ai" | "all" | "me"
   const [aiOpen,setAiOpen]=useState(false);
-  const [sidebarOpen,setSidebarOpen]=useState(true);
+  const [layout,setLayout]=useState(()=>readSavedLayout());
+  const [sidebarOpen,setSidebarOpen]=useState(()=>{const p=readSavedLayout().preset;return p!=="focus"&&p!=="topbar";});
   const [selectedDay,setSelectedDay]=useState(()=>campusTime().day);
   const [themeMode,setThemeMode]=useState(()=>readSavedTheme());
+  const [palette,setPalette]=useState(()=>readSavedPalette());
+  const [themeOpen,setThemeOpen]=useState(false);
   const [customLessons,setCustomLessons]=useState(()=>{const a=readLocalJson(CUSTOM_LESSONS_KEY,[]);return Array.isArray(a)?a:[];});
   const [courseNotes,setCourseNotes]=useState(()=>{const o=readLocalJson(COURSE_NOTES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [roomFloors,setRoomFloors]=useState(()=>{const o=readLocalJson(ROOM_FLOORS_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
@@ -97,7 +102,7 @@ function App() {
 
   useEffect(()=>{
     if(!updatePending) return;
-    const t=setTimeout(()=>setUpdatePending(false), 10000);
+    const t=setTimeout(()=>setUpdatePending(false), 15000);
     return ()=>clearTimeout(t);
   },[updatePending]);
 
@@ -120,8 +125,41 @@ function App() {
     }
   },[themeMode]);
 
-  const cycleTheme=()=>setThemeMode(m=>m==="auto"?"dark":m==="dark"?"light":"auto");
-  const themeLabel=themeMode==="auto"?"跟随系统":themeMode==="dark"?"深色模式":"浅色模式";
+  useEffect(()=>{
+    try { localStorage.setItem(PALETTE_KEY,palette); } catch {}
+    if(palette && palette!=="apple") document.documentElement.dataset.palette=palette;
+    else delete document.documentElement.dataset.palette;
+  },[palette]);
+
+  useEffect(()=>{
+    try { localStorage.setItem(LAYOUT_KEY,JSON.stringify(layout)); } catch {}
+    const d=document.documentElement.dataset;
+    if(layout.preset && layout.preset!=="apple") d.layout=layout.preset; else delete d.layout;
+    if(layout.cardStyle && layout.cardStyle!=="stripe") d.cardStyle=layout.cardStyle; else delete d.cardStyle;
+    if(layout.sidebarPos==="right") d.sidebarPos="right"; else delete d.sidebarPos;
+    if(layout.textAlign==="center") d.textAlign="center"; else delete d.textAlign;
+    if(layout.radius && layout.radius!=="normal") d.radius=layout.radius; else delete d.radius;
+    if(layout.fontScale && layout.fontScale!=="md") d.fontScale=layout.fontScale; else delete d.fontScale;
+    if(layout.gridLines && layout.gridLines!=="solid") d.gridLines=layout.gridLines; else delete d.gridLines;
+    if(layout.showTeacher) d.showTeacher="1"; else delete d.showTeacher;
+    if(layout.showTime===false) d.showTime="0"; else delete d.showTime;
+  },[layout]);
+
+  const updateLayout=patch=>{
+    setLayout(prev=>{
+      const next={...prev,...patch};
+      if(patch.preset && patch.preset!==prev.preset) {
+        if(patch.preset==="focus" || patch.preset==="topbar") setSidebarOpen(false);
+        else if(prev.preset==="focus" || prev.preset==="topbar") setSidebarOpen(true);
+      }
+      return next;
+    });
+  };
+
+  const activePalette=THEME_PALETTES.find(p=>p.id===palette) || THEME_PALETTES[0];
+  const activeLayoutPreset=LAYOUT_PRESETS.find(l=>l.id===layout.preset) || LAYOUT_PRESETS[0];
+  const themeLabel=themeMode==="auto"?"自动":themeMode==="dark"?"深色":"浅色";
+  const themeSummary=`${activePalette.name} · ${activeLayoutPreset.name}`;
 
   const getNote=l=>{
     if(!l) return "";
@@ -277,10 +315,23 @@ function App() {
   };
 
   const {columns,extra,rows,breaks,gridTemplateRows}=useMemo(()=>timetable(filtered,calendar.Bells),[filtered,calendar.Bells]);
-  const desktopGridRows=useMemo(
-    ()=>gridTemplateRows.replace(/^46px/,"56px").replace(/\b50px\b/g,"minmax(52px, 1fr)"),
-    [gridTemplateRows]
-  );
+  const desktopRowMin=layout.preset==="compact" ? "40px" : layout.preset==="focus" ? "62px" : (layout.preset==="card"||layout.preset==="journal") ? "58px" : "52px";
+  const desktopGridRows=useMemo(()=>{
+    let r=gridTemplateRows.replace(/^46px/,layout.preset==="compact"?"46px":"56px").replace(/\b50px\b/g,`minmax(${desktopRowMin}, 1fr)`);
+    if(layout.hideBreaks) r=r.replace(/\b26px\b/g,"0px");
+    return r;
+  },[gridTemplateRows,layout.preset,desktopRowMin,layout.hideBreaks]);
+  const visibleDayIndices=useMemo(()=>{
+    if(layout.weekendMode==="workdays") return [0,1,2,3,4];
+    if(layout.weekendMode==="auto") {
+      const out=[0,1,2,3,4];
+      if(columns[5]?.length) out.push(5);
+      if(columns[6]?.length) out.push(6);
+      return out;
+    }
+    return [0,1,2,3,4,5,6];
+  },[layout.weekendMode,columns]);
+  const desktopPeriodCol=layout.showTime ? (layout.preset==="compact"?"58px":"clamp(66px, 5vw, 84px)") : "48px";
   const activeBreak=useMemo(()=>breaks.find(b=>b.start && b.end && now.time>=b.start && now.time<b.end)||null,[breaks,now.time]);
   const viewArg=view==="all"?-1:(view==="current"?0:Number(view));
   const activeViewWeek=view==="current"?week:(view==="all"?null:Number(view));
@@ -595,6 +646,7 @@ function App() {
     : (activeViewWeek>0 ? `第 ${activeViewWeek} 周` : "本周");
 
   return <div className={"app-shell"+(isMobile?" is-mobile":"")+(sidebarOpen?"":" sidebar-collapsed")}>
+    <ThemeDecor palette={palette}/>
     <input ref={avatarInputRef} type="file" accept="image/*" style={{display:"none"}} onChange={handleAvatarFile}/>
     {activeToast && <div className={"toast-bar "+activeToast.kind} role="alert">
       {activeToast.kind==="loading" ? <Spinner size={14}/> : <Icon name={activeToast.kind==="error"?"alert":"check"} size={14}/>}
@@ -606,7 +658,10 @@ function App() {
     {!isMobile && <aside className="sidebar" aria-label="侧边导航">
       <div className="sb-brand">
         <div className="sb-brand-copy">
-          <strong>广职课表</strong>
+          <div className="sb-brand-head">
+            <strong>广职课表</strong>
+            {palette!=="apple" && <span className="sb-theme-badge" title={`当前主题：${activePalette.name}`}><ThemeEmblem palette={palette} size={13}/></span>}
+          </div>
           <span>{student?.ClassName || snap?.Term || "广西职业技术大学"}</span>
         </div>
       </div>
@@ -669,9 +724,10 @@ function App() {
         {lessons.length>0 && <button type="button" className="sb-item" onClick={handleExportIcs}>
           <Icon name="download" size={15}/><span>导出 .ics 日历</span>
         </button>}
-        <button type="button" className="sb-item" onClick={cycleTheme}>
-          <Icon name={themeMode==="dark"?"moon":themeMode==="light"?"sun":"monitor"} size={15}/>
-          <span>外观：{themeLabel}</span>
+        <button type="button" id="theme-btn" className="sb-item" onClick={()=>setThemeOpen(true)}>
+          <Icon name="palette" size={15}/>
+          <span>主题与布局</span>
+          <em className="sb-tag">{activePalette.name}</em>
         </button>
       </nav>
 
@@ -798,6 +854,31 @@ function App() {
         </header>
       )}
 
+      {!isMobile && layout.preset==="topbar" && (
+        <div className="topbar-nav" aria-label="快捷导航">
+          <div className="tbn-group">
+            <button type="button" className={"tbn-pill"+(aiOpen?" active":"")} onClick={toggleAiDesktop}><Icon name="sparkle" size={13}/><span>AI 助手</span></button>
+            <button type="button" className="tbn-pill" onClick={()=>setMapState({room:""})}><Icon name="map" size={13}/><span>地图</span></button>
+            <button type="button" className={"tbn-pill"+((share.publishEnabled||isSharedMode)?" active":"")} onClick={()=>setShareTab(isSharedMode?"import":"publish")}><Icon name="share" size={13}/><span>共享</span></button>
+            <button type="button" className="tbn-pill" onClick={()=>setNotifyOpen(true)}><Icon name="bell" size={13}/><span>提醒</span></button>
+            <button type="button" className="tbn-pill" onClick={()=>setThemeOpen(true)}><Icon name="palette" size={13}/><span>{activePalette.name}</span></button>
+          </div>
+          <div className="tbn-group">
+            {focusLesson && (
+              <button type="button" className="tbn-focus" onClick={()=>setDetail(focusLesson)}>
+                <i/>
+                <span>{liveLesson?"上课中":"下节"}</span>
+                <strong>{focusLesson.Name}</strong>
+                {!liveLesson && nextInfo && <em>{formatCountdown(nextInfo.minutesUntil)}</em>}
+              </button>
+            )}
+            <button type="button" className="tbn-pill" onClick={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}>
+              <Icon name="user" size={13}/><span>{displayUser}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {alertBanner && (!isMobile || (mobileTab!=="me" && mobileTab!=="ai")) && <div className={"alert-strip "+alertBanner.kind}>
         <span>{alertBanner.text}</span>
         <button type="button" onClick={alertBanner.onAction}>{alertBanner.actionLabel}</button>
@@ -860,9 +941,9 @@ function App() {
                   <span><Icon name="bell" size={16}/>提醒与偏好</span>
                   <em>{model.notify?.enabled!==false?"已开启":"已关闭"}<Icon name="right" size={14}/></em>
                 </button>
-                <button type="button" className="pref-action" onClick={cycleTheme}>
-                  <span><Icon name={themeMode==="dark"?"moon":themeMode==="light"?"sun":"monitor"} size={16}/>外观模式</span>
-                  <em>{themeLabel}<Icon name="right" size={14}/></em>
+                <button type="button" className="pref-action" onClick={()=>setThemeOpen(true)}>
+                  <span><Icon name="palette" size={16}/>主题与排版布局</span>
+                  <em>{themeSummary}<Icon name="right" size={14}/></em>
                 </button>
               </div>
 
@@ -924,29 +1005,32 @@ function App() {
               colorFor={colorFor} onOpen={setDetail}
               onJumpDay={d=>{setSelectedDay(d);setMobileTab("day");}}
               roomInfoFor={roomInfoFor}
+              visibleDayIndices={visibleDayIndices}
+              layout={layout}
             />
           ) : (
             <div className="week-scroll">
               <div
                 className="matrix"
                 style={{
-                  gridTemplateColumns:"clamp(66px, 5vw, 84px) repeat(7, minmax(92px, 1fr))",
+                  gridTemplateColumns:`${desktopPeriodCol} repeat(${visibleDayIndices.length}, minmax(92px, 1fr))`,
                   gridTemplateRows:desktopGridRows
                 }}
               >
                 <div className="corner">{model.updated ? <span title={"同步于 "+model.updated}>节次</span> : "节次"}</div>
-                {days.map((d,i)=>{
-                  const isToday=i===now.day && isCurrentWeekView;
-                  const dayNum=dates[i] ? dates[i].short.slice(3) : "";
+                {visibleDayIndices.map((d,colIdx)=>{
+                  const isToday=d===now.day && isCurrentWeekView;
+                  const dayNum=dates[d] ? dates[d].short.slice(3) : "";
                   return <button
                     type="button"
                     className={"day-head"+(isToday?" today":"")}
+                    style={{gridColumn:colIdx+2}}
                     key={d}
-                    title="点击查看当日详情"
-                    onClick={()=>{setSelectedDay(i);setDesktopMode("day");}}
+                    title={layout.preset==="split"?"点击在右侧双栏查看当日日程":"点击查看当日详情"}
+                    onClick={()=>{setSelectedDay(d);if(layout.preset!=="split")setDesktopMode("day");}}
                   >
-                    <span className="dh-wk">{d}</span>
-                    <span className="dh-num">{dayNum || (i+1)}</span>
+                    <span className="dh-wk">{days[d]}</span>
+                    <span className="dh-num">{dayNum || (d+1)}</span>
                   </button>;
                 })}
 
@@ -956,24 +1040,24 @@ function App() {
                     {sec.startTime&&<small>{sec.startTime}</small>}
                     {sec.endTime&&<small className="p-end">{sec.endTime}</small>}
                   </div>
-                  {days.map((_,d)=>{
+                  {visibleDayIndices.map((d,colIdx)=>{
                     const isToday=d===now.day && isCurrentWeekView;
-                    return <div aria-hidden="true" className={"grid-slot"+(isToday?" today-col":"")} style={{gridRow:sec.gridRow+" / span "+sec.span,gridColumn:d+2}} key={d}/>;
+                    return <div aria-hidden="true" className={"grid-slot"+(isToday?" today-col":"")} style={{gridRow:sec.gridRow+" / span "+sec.span,gridColumn:colIdx+2}} key={d}/>;
                   })}
                 </React.Fragment>)}
 
-                {breaks.map(brk=>{
+                {!layout.hideBreaks && breaks.map(brk=>{
                   const active=isCurrentWeekView && brk.start && brk.end && now.time>=brk.start && now.time<brk.end;
                   return <div key={brk.kind+"-"+brk.gridRow} className={"rest-band"+(active?" active":"")} style={{gridRow:brk.gridRow,gridColumn:"1 / -1"}}>
                     <span>{active?"正在"+brk.label:brk.label} · {brk.start}–{brk.end}</span>
                   </div>;
                 })}
 
-                {columns.map((groups,d)=>groups.map(g=><div
+                {visibleDayIndices.map((d,colIdx)=>columns[d].map(g=><div
                   className="course-group"
                   key={d+"-"+g.start}
                   style={{
-                    gridColumn:d+2,
+                    gridColumn:colIdx+2,
                     gridRow:g.gridRow+" / span "+g.rowSpan,
                     gridTemplateRows:"repeat("+g.rowSpan+",minmax(0,1fr))",
                     gridTemplateColumns:"repeat("+g.lanes+",minmax(0,1fr))"
@@ -1007,6 +1091,25 @@ function App() {
             </div>
           )}
         </div>
+
+        {/* 桌面端双栏览课模式：右侧常驻今日/选中日时间轴面板 */}
+        {!isMobile && layout.preset==="split" && viewportW>=960 && desktopMode==="week" && view!=="all" && !aiOpen && !detail && filtered.length>0 && (
+          <aside className="split-agenda-pane" aria-label="当日日程双栏">
+            <div className="sap-head">
+              <strong>{days[selectedDay]}日程</strong>
+              <span>{dates[selectedDay]?.short || ""}</span>
+            </div>
+            <div className="sap-body">
+              <DayAgenda
+                filtered={filtered} dayIndex={selectedDay} onSelectDay={setSelectedDay}
+                now={now} dates={dates} activeViewWeek={activeViewWeek} week={week}
+                breaks={breaks} calendar={calendar} viewArg={viewArg} nextInfo={nextInfo}
+                colorFor={colorFor} onOpen={openDetailLesson} getNote={getNote} roomInfoFor={roomInfoFor}
+                selectedLesson={detail} showStrip={false}
+              />
+            </div>
+          </aside>
+        )}
 
         {/* 桌面端右侧滑出 AI Agent 助手抽屉 */}
         {!isMobile && aiOpen && !detail && (
@@ -1096,6 +1199,7 @@ function App() {
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable} avatarUrl={avatarUrl} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}/>}
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
+    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} isMobile={isMobile} close={()=>setThemeOpen(false)}/>}
     {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} platform={model.notify?.platform||"desktop"} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} api={api} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}

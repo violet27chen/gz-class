@@ -5,6 +5,16 @@ function updateMetaCacheRequest() {
   return new Request(`${DOMAIN}/__edge_cache/update/latest`, { method: "GET" });
 }
 
+async function fetchWithTimeout(url, opts = {}, ms = 4500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function stripHtmlTags(html) {
   return String(html || "")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
@@ -17,10 +27,10 @@ function stripHtmlTags(html) {
 }
 
 async function fetchLatestViaWebFallback() {
-  const latestRes = await fetch(`https://github.com/${GITHUB_REPO}/releases/latest`, {
+  const latestRes = await fetchWithTimeout(`https://github.com/${GITHUB_REPO}/releases/latest`, {
     redirect: "manual",
     headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
-  });
+  }, 4500);
   const loc = latestRes.headers.get("location") || "";
   const tagMatch = loc.match(/\/releases\/tag\/([^/?#]+)/);
   if (!tagMatch) {
@@ -30,12 +40,12 @@ async function fetchLatestViaWebFallback() {
   const version = tag.replace(/^[vV]/, "");
 
   const [assetsRes, atomRes] = await Promise.all([
-    fetch(`https://github.com/${GITHUB_REPO}/releases/expanded_assets/${encodeURIComponent(tag)}`, {
+    fetchWithTimeout(`https://github.com/${GITHUB_REPO}/releases/expanded_assets/${encodeURIComponent(tag)}`, {
       headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
-    }),
-    fetch(`https://github.com/${GITHUB_REPO}/releases.atom`, {
+    }, 4500).catch(() => ({ ok: false })),
+    fetchWithTimeout(`https://github.com/${GITHUB_REPO}/releases.atom`, {
       headers: { "User-Agent": "guangzhi-schedule-worker/1.0" }
-    })
+    }, 4500).catch(() => ({ ok: false }))
   ]);
 
   let apkUrl = "", exePortableUrl = "", exeSetupUrl = "", exeAnyUrl = "", msiUrl = "";
@@ -159,7 +169,7 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
   }
 
   try {
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers });
+    const res = await fetchWithTimeout(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, { headers }, 4500);
     if (res.status === 404) {
       payload = { ok: true, version: "", tag: "", publishedAt: "", notes: "", htmlUrl: `https://github.com/${GITHUB_REPO}/releases`, android: null, windows: null };
     } else if (res.ok) {

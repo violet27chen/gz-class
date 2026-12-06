@@ -379,9 +379,16 @@ export function DayAgenda({
 
 export function MobileWeekGrid({
   filtered,columns,rows,breaks,now,dates,activeViewWeek,week,
-  calendar,viewArg,nextInfo,colorFor,onOpen,onJumpDay,roomInfoFor
+  calendar,viewArg,nextInfo,colorFor,onOpen,onJumpDay,roomInfoFor,
+  visibleDayIndices,layout
 }) {
-  const visibleDays=[0,1,2,3,4,5,6];
+  const visibleDays=Array.isArray(visibleDayIndices) && visibleDayIndices.length ? visibleDayIndices : [0,1,2,3,4,5,6];
+  const preset=layout?.preset || "apple";
+  const showTime=layout?.showTime!==false;
+  const hideBreaks=Boolean(layout?.hideBreaks);
+  const rowPx=preset==="compact" ? "38px" : preset==="focus" ? "54px" : (preset==="card"||preset==="journal") ? "50px" : "46px";
+  const headPx=preset==="compact" ? "42px" : "48px";
+  const periodW=showTime ? "34px" : "24px";
 
   const rowIndexMap=useMemo(()=>{
     const map=new Map();
@@ -392,24 +399,27 @@ export function MobileWeekGrid({
     const maxOrig=Math.max(...rows.map(s=>s.gridRow+s.span-1),...breaks.map(b=>b.gridRow),1);
     for(let orig=2;orig<=maxOrig;) {
       if(breakByGridRow.has(orig)) {
-        breakRows.push({...breakByGridRow.get(orig),mRow:r});
-        trackHeights.push("24px");
-        r++; orig++;
+        if(!hideBreaks) {
+          breakRows.push({...breakByGridRow.get(orig),mRow:r});
+          trackHeights.push(preset==="compact"?"20px":"24px");
+          r++;
+        }
+        orig++;
       } else if(secByGridRow.has(orig)) {
         const s=secByGridRow.get(orig);
         const startR=r;
-        for(let k=0;k<s.span;k++) { map.set(orig+k,r); trackHeights.push("46px"); r++; }
+        for(let k=0;k<s.span;k++) { map.set(orig+k,r); trackHeights.push(rowPx); r++; }
         secRows.push({...s,mRow:startR});
         orig+=s.span;
       } else { orig++; }
     }
-    return {map,secRows,breakRows,gridTemplateRows:"48px "+(trackHeights.join(" "))};
-  },[rows,breaks]);
+    return {map,secRows,breakRows,gridTemplateRows:headPx+" "+(trackHeights.join(" "))};
+  },[rows,breaks,rowPx,headPx,preset,hideBreaks]);
 
   const isCurrentWeekView=activeViewWeek===null || activeViewWeek===week;
 
   return <div className="mweek-wrap">
-    <div className="mweek-grid" style={{gridTemplateColumns:"34px repeat(7,minmax(0,1fr))",gridTemplateRows:rowIndexMap.gridTemplateRows}}>
+    <div className="mweek-grid" style={{gridTemplateColumns:`${periodW} repeat(${visibleDays.length},minmax(0,1fr))`,gridTemplateRows:rowIndexMap.gridTemplateRows}}>
       <div className="mw-corner">节</div>
       {visibleDays.map((d,colIdx)=>{
         const isToday=d===now.day && isCurrentWeekView;
@@ -443,6 +453,7 @@ export function MobileWeekGrid({
             const isTall=b.relRowSpan>=3;
             return <button key={i} type="button" className={"mw-tile "+tone+pal+(isTall?" tall":"")} style={{gridColumn:b.lane+1,gridRow:b.relRowStart+" / span "+b.relRowSpan}} onClick={()=>onOpen(b.lesson)}>
               <strong>{b.lesson.Name}</strong>
+              {b.lesson.Teacher&&<span className="mw-teacher">{b.lesson.Teacher}</span>}
               {b.lesson.Room&&<span className="mw-room">{b.lesson.Room}</span>}
             </button>;
           })}
