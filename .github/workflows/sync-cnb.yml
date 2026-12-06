@@ -1,0 +1,52 @@
+name: Sync Mirror to CNB
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+  workflow_dispatch:
+
+concurrency:
+  group: sync-cnb-mirror
+  cancel-in-progress: true
+
+jobs:
+  sync-cnb:
+    name: Mirror Branches & Tags to CNB
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Mirror all branches and tags to CNB
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: comfyui27/gz-class
+        run: |
+          if [[ -z "$CNB_TOKEN" ]]; then
+            echo "CNB_TOKEN secret is not set; skipping CNB mirror sync."
+            exit 0
+          fi
+
+          # Detach HEAD so all branches from origin can be fetched cleanly
+          git checkout --detach HEAD
+          git fetch --prune origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
+
+          ASKPASS="$(mktemp)"
+          cat <<'EOF' > "$ASKPASS"
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "cnb" ;;
+            *) printf '%s\n' "$CNB_TOKEN" ;;
+          esac
+          EOF
+          chmod +x "$ASKPASS"
+          trap 'rm -f "$ASKPASS"' EXIT
+
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push --force "https://cnb.cool/${CNB_REPO}.git" --all
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push --force "https://cnb.cool/${CNB_REPO}.git" --tags
+          echo "Successfully mirrored all branches and tags to https://cnb.cool/${CNB_REPO}"

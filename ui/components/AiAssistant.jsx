@@ -1,0 +1,993 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AI_CHAT_API_URL, copyText } from "../utils/platform.mjs";
+import { Icon, Spinner } from "./Primitives.jsx";
+
+const AI_SESSIONS_PREFIX = "gz_ai_sessions_v1";
+const LEGACY_HISTORY_KEY = "gz_ai_chat_history_v1";
+const MAX_SESSIONS = 50;
+const MAX_MESSAGES_PER_SESSION = 60;
+
+const QUICK_PROMPTS = [
+  { label: "今天还有什么课？", text: "今天还有什么课？" },
+  { label: "明天哪节有空课？", text: "明天有哪些空闲大节？" },
+  { label: "广职实时天气", text: "查一下广职南宁校园今天的实时天气，需要带伞吗？" },
+  { label: "导航去下节课", text: "帮我导航去下节课的教室" },
+  { label: "添加考试日程", text: "帮我添加一条本周五晚上 10-11节 的期末考试，地点产教融合楼813" }
+];
+
+function makeSessionTitle(text) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim().replace(/[？?。！!，,、；;]+$/, "");
+  if (!clean) return "新对话";
+  return clean.length > 18 ? clean.slice(0, 18) + "…" : clean;
+}
+
+function createEmptySession() {
+  const now = Date.now();
+  return {
+    id: "s-" + now + "-" + Math.random().toString(36).slice(2, 6),
+    title: "新对话",
+    autoTitled: true,
+    createdAt: now,
+    updatedAt: now,
+    messages: []
+  };
+}
+
+function formatSessionTime(ts) {
+  const d = new Date(Number(ts || 0));
+  if (!Number.isFinite(d.getTime())) return "";
+  const now = new Date();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  if (d.toDateString() === now.toDateString()) return `${hh}:${mm}`;
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const da = String(d.getDate()).padStart(2, "0");
+  return `${mo}-${da} ${hh}:${mm}`;
+}
+
+function loadSessions(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) {
+        return parsed
+          .filter((s) => s && typeof s === "object" && s.id)
+          .slice(0, MAX_SESSIONS)
+          .map((s) => ({
+            id: String(s.id),
+            title: String(s.title || "新对话"),
+            autoTitled: s.autoTitled !== false,
+            createdAt: Number(s.createdAt || Date.now()),
+            updatedAt: Number(s.updatedAt || Date.now()),
+            messages: Array.isArray(s.messages)
+              ? s.messages.filter((m) => m && !m.streaming).slice(-MAX_MESSAGES_PER_SESSION)
+              : []
+          }));
+      }
+    }
+  } catch {}
+
+  // 兼容迁移旧版单会话 sessionStorage 记录
+  try {
+    const legacy = sessionStorage.getItem(LEGACY_HISTORY_KEY);
+    if (legacy) {
+      const arr = JSON.parse(legacy);
+      if (Array.isArray(arr) && arr.length) {
+        const firstUser = arr.find((m) => m && m.role === "user" && m.content);
+        const now = Date.now();
+        sessionStorage.removeItem(LEGACY_HISTORY_KEY);
+        return [{
+          id: "s-" + now,
+          title: makeSessionTitle(firstUser?.content || ""),
+          autoTitled: true,
+          createdAt: now,
+          updatedAt: now,
+          messages: arr.filter((m) => m && !m.streaming).slice(-MAX_MESSAGES_PER_SESSION)
+        }];
+      }
+    }
+  } catch {}
+
+  return [createEmptySession()];
+}
+
+function saveSessions(storageKey, sessions) {
+  try {
+    const clean = sessions
+      .slice(0, MAX_SESSIONS)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        autoTitled: s.autoTitled !== false,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        messages: (s.messages || []).filter((m) => !m.streaming).slice(-MAX_MESSAGES_PER_SESSION)
+      }));
+    localStorage.setItem(storageKey, JSON.stringify(clean));
+  } catch {}
+}
+
+function renderRichInline(text, onOpenUrl) {
+  const src = String(text || "");
+  const tokenRe = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\n]+)\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)]+)/g;
+  const out = [];
+  let last = 0, idx = 0, m;
+  while ((m = tokenRe.exec(src)) !== null) {
+    if (m.index > last) out.push(src.slice(last, m.index));
+    const key = "t" + (idx++);
+    if (m[1] !== undefined) {
+      out.push(<code key={key} className="ai-inline-code">{m[1]}</code>);
+    } else if (m[2] !== undefined) {
+      out.push(<strong key={key}>{m[2]}</strong>);
+    } else if (m[3] !== undefined) {
+      out.push(<em key={key}>{m[3]}</em>);
+    } else if (m[4] !== undefined && m[5] !== undefined) {
+      const url = m[5];
+      out.push(onOpenUrl
+        ? <button key={key} type="button" className="ai-link" onClick={() => onOpenUrl(url)}>{m[4]}</button>
+        : <span key={key} className="ai-link">{m[4]}</span>);
+    } else if (m[6] !== undefined) {
+      const url = m[6];
+      const label = url.replace(/^https?:\/\//, "").slice(0, 48) + (url.length > 56 ? "…" : "");
+      out.push(onOpenUrl
+        ? <button key={key} type="button" className="ai-link" onClick={() => onOpenUrl(url)}>{label}</button>
+        : <span key={key} className="ai-link">{label}</span>);
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < src.length) out.push(src.slice(last));
+  return out;
+}
+
+function CodeBlock({ lang, code, onCopy }) {
+  const [copied, setCopied] = useState(false);
+  const doCopy = async () => {
+    const ok = await onCopy(code);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
+  };
+  return <div className="ai-code-wrap">
+    <div className="ai-code-head">
+      <span>{lang || "code"}</span>
+      <button type="button" className="ai-code-copy" onClick={doCopy}>
+        <Icon name={copied ? "check" : "copy"} size={11}/>
+        <span>{copied ? "已复制" : "复制"}</span>
+      </button>
+    </div>
+    <pre className="ai-pre"><code>{code}</code></pre>
+  </div>;
+}
+
+function parseTableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+function isTableSeparator(line) {
+  const t = line.trim();
+  return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(t);
+}
+
+function AiMarkdown({ text, onOpenUrl, onCopyCode, streaming = false }) {
+  const raw = String(text || "");
+  const lines = raw.split(/\r?\n/);
+  const blocks = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) { i++; continue; }
+
+    const fence = trimmed.match(/^```([\w-]*)\s*$/);
+    if (fence) {
+      const lang = fence[1] || "";
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      blocks.push(<CodeBlock key={"cb-" + blocks.length} lang={lang} code={codeLines.join("\n")} onCopy={onCopyCode}/>);
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push(<hr key={"hr-" + blocks.length} className="ai-hr"/>);
+      i++;
+      continue;
+    }
+
+    const hMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (hMatch) {
+      blocks.push(<h4 key={"h-" + blocks.length} className="ai-h">{renderRichInline(hMatch[1], onOpenUrl)}</h4>);
+      i++;
+      continue;
+    }
+
+    if (trimmed.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = parseTableRow(lines[i]);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        bodyRows.push(parseTableRow(lines[i]));
+        i++;
+      }
+      blocks.push(
+        <div key={"tbl-" + blocks.length} className="ai-table-wrap">
+          <table className="ai-table">
+            <thead>
+              <tr>{headers.map((h, hi) => <th key={hi}>{renderRichInline(h, onOpenUrl)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {bodyRows.map((row, ri) => (
+                <tr key={ri}>
+                  {headers.map((_, ci) => <td key={ci}>{renderRichInline(row[ci] || "", onOpenUrl)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    if (/^>\s?/.test(trimmed)) {
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i++;
+      }
+      blocks.push(<blockquote key={"bq-" + blocks.length} className="ai-quote">{renderRichInline(qLines.join(" "), onOpenUrl)}</blockquote>);
+      continue;
+    }
+
+    if (/^(\s*)[-*•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length) {
+        const lm = lines[i].match(/^(\s*)[-*•]\s+(.+)$/);
+        if (!lm) break;
+        items.push(<li key={"ul-" + i} className={lm[1].length >= 2 ? "ai-li sub" : "ai-li"}>{renderRichInline(lm[2], onOpenUrl)}</li>);
+        i++;
+      }
+      blocks.push(<ul key={"u-" + blocks.length} className="ai-list">{items}</ul>);
+      continue;
+    }
+
+    if (/^(\s*)\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length) {
+        const om = lines[i].match(/^(\s*)\d+\.\s+(.+)$/);
+        if (!om) break;
+        items.push(<li key={"ol-" + i} className="ai-li">{renderRichInline(om[2], onOpenUrl)}</li>);
+        i++;
+      }
+      blocks.push(<ol key={"o-" + blocks.length} className="ai-olist">{items}</ol>);
+      continue;
+    }
+
+    const pLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^```/.test(lines[i].trim()) &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^(\s*)[-*•]\s+/.test(lines[i]) &&
+      !/^(\s*)\d+\.\s+/.test(lines[i]) &&
+      !/^>\s?/.test(lines[i].trim()) &&
+      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
+      !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+    ) {
+      pLines.push(lines[i].trim());
+      i++;
+    }
+    blocks.push(
+      <p key={"p-" + blocks.length} className="ai-p">
+        {pLines.map((pl, pi) => (
+          <React.Fragment key={pi}>
+            {pi > 0 && <br/>}
+            {renderRichInline(pl, onOpenUrl)}
+          </React.Fragment>
+        ))}
+      </p>
+    );
+  }
+
+  return <div className={"ai-md" + (streaming ? " is-streaming" : "")}>
+    {blocks}
+    {streaming && <span className="ai-cursor" aria-hidden="true"/>}
+  </div>;
+}
+
+export function AiAssistantPanel({
+  inline = false,
+  api,
+  accountScope = "local",
+  contextPayload,
+  onNavigate,
+  onAddCustom,
+  onSaveNote,
+  onOpenUrl,
+  onNotify,
+  onClose
+}) {
+  const storageKey = `${AI_SESSIONS_PREFIX}:${accountScope || "local"}`;
+  const [sessions, setSessions] = useState(() => loadSessions(storageKey));
+  const [activeId, setActiveId] = useState(() => loadSessions(storageKey)[0]?.id || "");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [streamStatus, setStreamStatus] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [copiedId, setCopiedId] = useState("");
+  const [copiedAll, setCopiedAll] = useState(false);
+
+  const listRef = useRef(null);
+  const composerRef = useRef(null);
+  const abortRef = useRef(null);
+  const stickToBottomRef = useRef(true);
+  const prevStorageKeyRef = useRef(storageKey);
+
+  // 切换账号时自动切换对应的本地历史会话集合
+  useEffect(() => {
+    if (prevStorageKeyRef.current === storageKey) return;
+    prevStorageKeyRef.current = storageKey;
+    try { abortRef.current?.abort(); } catch {}
+    const loaded = loadSessions(storageKey);
+    setSessions(loaded);
+    setActiveId(loaded[0]?.id || "");
+    setHistoryOpen(false);
+    setEditingId(null);
+    setRenamingId(null);
+  }, [storageKey]);
+
+  const activeSession = useMemo(() => {
+    return sessions.find((s) => s.id === activeId) || sessions[0] || createEmptySession();
+  }, [sessions, activeId]);
+
+  const messages = activeSession.messages || [];
+
+  useEffect(() => {
+    if (!sessions.some((s) => s.id === activeId) && sessions[0]) {
+      setActiveId(sessions[0].id);
+    }
+  }, [sessions, activeId]);
+
+  useEffect(() => {
+    saveSessions(storageKey, sessions);
+  }, [storageKey, sessions]);
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const maxH = 160;
+    const nextH = Math.min(el.scrollHeight, maxH);
+    el.style.height = nextH + "px";
+    el.style.overflowY = el.scrollHeight > maxH ? "auto" : "hidden";
+  }, [input]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages, sending, streamStatus, activeSession.id]);
+
+  useEffect(() => () => {
+    try { abortRef.current?.abort(); } catch {}
+  }, []);
+
+  const onListScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = dist <= 72;
+  };
+
+  const updateSessionMessages = (sessionId, updater, opts = {}) => {
+    setSessions((prev) => {
+      const next = prev.map((s) => {
+        if (s.id !== sessionId) return s;
+        const nextMsgs = typeof updater === "function" ? updater(s.messages || []) : updater;
+        let nextTitle = s.title;
+        if (s.autoTitled !== false) {
+          const firstUser = nextMsgs.find((m) => m && m.role === "user" && m.content);
+          if (firstUser) nextTitle = makeSessionTitle(firstUser.content);
+          else if (!nextMsgs.length) nextTitle = "新对话";
+        }
+        return {
+          ...s,
+          title: nextTitle,
+          updatedAt: opts.touch ? Date.now() : s.updatedAt,
+          messages: nextMsgs
+        };
+      });
+      return opts.touch ? [...next].sort((a, b) => b.updatedAt - a.updatedAt) : next;
+    });
+  };
+
+  const applyActions = (actions) => {
+    if (!Array.isArray(actions) || !actions.length) return [];
+    const applied = [];
+    for (const act of actions) {
+      if (!act || typeof act !== "object") continue;
+      if (act.type === "add_custom" && act.item && onAddCustom) {
+        onAddCustom({
+          ...act.item,
+          id: "ai-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+          IsCustom: true
+        });
+        applied.push({ ...act, done: true });
+      } else if (act.type === "save_note" && act.courseName && onSaveNote) {
+        const ok = onSaveNote(act.courseName, act.note || "");
+        applied.push({ ...act, done: Boolean(ok) });
+      } else if (act.type === "navigate" && act.room) {
+        applied.push(act);
+      }
+    }
+    return applied;
+  };
+
+  const runAgentStream = async (sessionId, baseHistory) => {
+    if (sending) return;
+    const assistantId = "a-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5);
+    const placeholder = {
+      id: assistantId,
+      role: "assistant",
+      content: "",
+      toolsUsed: [],
+      actions: [],
+      streaming: true
+    };
+    stickToBottomRef.current = true;
+    updateSessionMessages(sessionId, [...baseHistory, placeholder], { touch: true });
+    setSending(true);
+    setStreamStatus("正在连接 AI 课表助手…");
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    let accText = "";
+    let accTools = [];
+    let finalActions = [];
+    let finalMode = "llm";
+
+    const patchAssistant = (patch) => {
+      updateSessionMessages(sessionId, (prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...patch } : m)));
+    };
+
+    try {
+      const apiMsgs = baseHistory
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .slice(-12)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      const res = await fetch(AI_CHAT_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
+        body: JSON.stringify({
+          messages: apiMsgs,
+          context: contextPayload,
+          stream: true
+        }),
+        signal: ctrl.signal
+      });
+
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+
+      if (!ct.includes("text/event-stream") || !res.body) {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !data.ok) {
+          throw new Error(data?.error || `AI 服务响应异常（HTTP ${res.status}）`);
+        }
+        const processed = applyActions(data.actions || []);
+        patchAssistant({
+          content: String(data.reply || "已处理完成。"),
+          toolsUsed: Array.isArray(data.toolsUsed) ? data.toolsUsed : [],
+          actions: processed,
+          mode: data.mode || "llm",
+          streaming: false
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(`AI 服务响应异常（HTTP ${res.status}）`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+
+      const handleEventLine = (rawLine) => {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith("data:")) return;
+        const rawPayload = line.slice(5).trim();
+        if (!rawPayload || rawPayload === "[DONE]") return;
+        let ev;
+        try { ev = JSON.parse(rawPayload); } catch { return; }
+
+        if (ev.type === "status" && ev.text) {
+          setStreamStatus(String(ev.text));
+        } else if (ev.type === "tool" && ev.label) {
+          if (!accTools.includes(ev.label)) {
+            accTools = [...accTools, ev.label];
+            patchAssistant({ toolsUsed: accTools });
+          }
+        } else if (ev.type === "delta" && typeof ev.text === "string") {
+          accText += ev.text;
+          setStreamStatus("");
+          patchAssistant({ content: accText });
+        } else if (ev.type === "done") {
+          if (Array.isArray(ev.toolsUsed) && ev.toolsUsed.length) {
+            accTools = [...new Set([...accTools, ...ev.toolsUsed])];
+          }
+          finalActions = applyActions(ev.actions || []);
+          finalMode = ev.mode || "llm";
+        } else if (ev.type === "error") {
+          throw new Error(ev.error || "AI 助手返回异常");
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          handleEventLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      buf += decoder.decode();
+      if (buf.trim()) handleEventLine(buf);
+
+      patchAssistant({
+        content: accText.trim() || "已处理完成。",
+        toolsUsed: accTools,
+        actions: finalActions,
+        mode: finalMode,
+        streaming: false
+      });
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        patchAssistant({
+          content: accText.trim() ? accText + "\n\n*（已停止生成）*" : "已停止本次生成。",
+          toolsUsed: accTools,
+          streaming: false
+        });
+      } else {
+        patchAssistant({
+          content: accText.trim()
+            ? accText + `\n\n*（流式输出中断：${err?.message || "网络异常"}）*`
+            : (err?.message || "连接 AI 助手失败，请检查网络连接后重试。"),
+          toolsUsed: accTools,
+          isError: !accText.trim(),
+          streaming: false
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      setSending(false);
+      setStreamStatus("");
+    }
+  };
+
+  const sendMessage = async (rawText) => {
+    const text = String(rawText !== undefined ? rawText : input).trim();
+    if (!text || sending) return;
+    setEditingId(null);
+    setHistoryOpen(false);
+    const userMsg = { id: "u-" + Date.now(), role: "user", content: text };
+    setInput("");
+    await runAgentStream(activeSession.id, [...messages, userMsg]);
+  };
+
+  const stopGenerating = () => {
+    try { abortRef.current?.abort(); } catch {}
+  };
+
+  const startNewSession = () => {
+    if (sending) stopGenerating();
+    setEditingId(null);
+    setRenamingId(null);
+    // 如果当前已是空白新对话，直接关闭历史面板即可
+    if (!messages.length) {
+      setHistoryOpen(false);
+      return;
+    }
+    const fresh = createEmptySession();
+    setSessions((prev) => [fresh, ...prev].slice(0, MAX_SESSIONS));
+    setActiveId(fresh.id);
+    setHistoryOpen(false);
+  };
+
+  const switchSession = (id) => {
+    if (sending) stopGenerating();
+    setEditingId(null);
+    setRenamingId(null);
+    setActiveId(id);
+    setHistoryOpen(false);
+  };
+
+  const startRenameSession = (s, e) => {
+    if (e) e.stopPropagation();
+    setRenamingId(s.id);
+    setRenameDraft(s.title || "");
+  };
+
+  const commitRenameSession = (id) => {
+    const val = renameDraft.trim();
+    if (val) {
+      setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title: val.slice(0, 36), autoTitled: false } : s)));
+    }
+    setRenamingId(null);
+    setRenameDraft("");
+  };
+
+  const deleteSession = (id, e) => {
+    if (e) e.stopPropagation();
+    if (sending && id === activeSession.id) stopGenerating();
+    if (renamingId === id) { setRenamingId(null); setRenameDraft(""); }
+    setSessions((prev) => {
+      const rest = prev.filter((s) => s.id !== id);
+      if (!rest.length) {
+        const fresh = createEmptySession();
+        setActiveId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeSession.id) {
+        setActiveId(rest[0].id);
+      }
+      return rest;
+    });
+  };
+
+  const handleCopyMessage = async (m) => {
+    const ok = await copyText(m.content || "", api);
+    if (ok) {
+      setCopiedId(m.id);
+      setTimeout(() => setCopiedId((cur) => (cur === m.id ? "" : cur)), 1600);
+    } else {
+      onNotify?.("warn", "复制失败，请手动选中复制。");
+    }
+  };
+
+  const handleCopyConversation = async () => {
+    if (!messages.length) return;
+    const md = `# ${activeSession.title}\n\n` + messages
+      .map((m) => `### ${m.role === "user" ? "我" : "AI 课表助手"}\n${m.content}`)
+      .join("\n\n---\n\n");
+    const ok = await copyText(md, api);
+    if (ok) {
+      setCopiedAll(true);
+      onNotify?.("ok", "已复制整段对话记录。");
+      setTimeout(() => setCopiedAll(false), 1800);
+    }
+  };
+
+  const startEdit = (m) => {
+    if (sending) return;
+    setEditingId(m.id);
+    setEditDraft(m.content || "");
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditDraft("");
+  };
+
+  const saveEditOnly = (m) => {
+    const val = editDraft.trim();
+    if (!val) return;
+    updateSessionMessages(activeSession.id, (prev) => prev.map((x) => (x.id === m.id ? { ...x, content: val } : x)));
+    setEditingId(null);
+    setEditDraft("");
+  };
+
+  const saveEditAndResend = async (m) => {
+    const val = editDraft.trim();
+    if (!val || sending) return;
+    const idx = messages.findIndex((x) => x.id === m.id);
+    if (idx < 0) return;
+    const truncated = [...messages.slice(0, idx), { ...m, content: val }];
+    setEditingId(null);
+    setEditDraft("");
+    await runAgentStream(activeSession.id, truncated);
+  };
+
+  const regenerateFromAssistant = async (m) => {
+    if (sending) return;
+    const idx = messages.findIndex((x) => x.id === m.id);
+    if (idx <= 0) return;
+    let userIdx = idx - 1;
+    while (userIdx >= 0 && messages[userIdx].role !== "user") userIdx--;
+    if (userIdx < 0) return;
+    const truncated = messages.slice(0, userIdx + 1);
+    await runAgentStream(activeSession.id, truncated);
+  };
+
+  const deleteMessage = (id) => {
+    if (sending) return;
+    if (editingId === id) cancelEdit();
+    updateSessionMessages(activeSession.id, (prev) => prev.filter((x) => x.id !== id));
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  };
+
+  const nonEmptyCount = sessions.filter((s) => s.messages?.length > 0).length;
+
+  return <div className={"ai-panel" + (inline ? " is-inline" : " is-drawer")}>
+    <div className="ai-head">
+      <div className="ai-head-title">
+        <div className="ai-head-copy">
+          <div className="ai-title-row">
+            <strong>{activeSession.title || "AI 课表助手"}</strong>
+            {messages.length > 0 && (
+              <button
+                type="button"
+                className="ai-title-edit"
+                title="重命名当前对话"
+                onClick={() => { setHistoryOpen(true); startRenameSession(activeSession); }}
+              >
+                <Icon name="edit" size={12}/>
+              </button>
+            )}
+          </div>
+          <span>AI 课表助手 · 本地永久保留历史</span>
+        </div>
+      </div>
+      <div className="ai-head-acts">
+        <button
+          type="button"
+          className={"ai-icon-btn" + (historyOpen ? " active" : "")}
+          title={`对话历史${nonEmptyCount ? `（${nonEmptyCount}）` : ""}`}
+          onClick={() => setHistoryOpen((v) => !v)}
+        >
+          <Icon name="clock" size={15}/>
+        </button>
+        <button type="button" className="ai-icon-btn" title="新建对话" onClick={startNewSession}>
+          <Icon name="plus" size={16}/>
+        </button>
+        {messages.length > 0 && (
+          <button type="button" className="ai-icon-btn" title={copiedAll ? "已复制整段对话" : "复制整段对话"} onClick={handleCopyConversation}>
+            <Icon name={copiedAll ? "check" : "copy"} size={15}/>
+          </button>
+        )}
+        {!inline && onClose && (
+          <button type="button" className="ai-icon-btn" title="关闭" onClick={onClose}>
+            <Icon name="close" size={16}/>
+          </button>
+        )}
+      </div>
+    </div>
+
+    {historyOpen ? (
+      <div className="ai-history-panel">
+        <div className="ai-history-bar">
+          <strong>对话历史（{sessions.length}）</strong>
+          <div className="ai-history-bar-acts">
+            <button type="button" className="ai-mini-btn primary" onClick={startNewSession}>
+              <Icon name="plus" size={12}/><span>新对话</span>
+            </button>
+            <button type="button" className="ai-mini-btn" onClick={() => setHistoryOpen(false)}>返回</button>
+          </div>
+        </div>
+        <div className="ai-history-list">
+          {sessions.map((s) => {
+            const isCur = s.id === activeSession.id;
+            const isRenaming = renamingId === s.id;
+            const msgCount = s.messages?.length || 0;
+            return <div
+              key={s.id}
+              className={"ai-hist-item" + (isCur ? " active" : "")}
+              onClick={() => { if (!isRenaming) switchSession(s.id); }}
+            >
+              {isRenaming ? (
+                <div className="ai-hist-rename" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="text"
+                    value={renameDraft}
+                    maxLength={36}
+                    autoFocus
+                    placeholder="输入对话名称"
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") { e.preventDefault(); commitRenameSession(s.id); }
+                      if (e.key === "Escape") { setRenamingId(null); setRenameDraft(""); }
+                    }}
+                  />
+                  <button type="button" className="ai-mini-btn primary" onClick={() => commitRenameSession(s.id)}>保存</button>
+                  <button type="button" className="ai-mini-btn" onClick={() => { setRenamingId(null); setRenameDraft(""); }}>取消</button>
+                </div>
+              ) : (
+                <>
+                  <div className="ai-hist-meta">
+                    <strong>{s.title || "新对话"}</strong>
+                    <span>{msgCount ? `${msgCount} 条消息 · ${formatSessionTime(s.updatedAt)}` : "空白对话"}</span>
+                  </div>
+                  <div className="ai-hist-acts" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" className="ai-icon-btn" title="重命名对话" onClick={(e) => startRenameSession(s, e)}>
+                      <Icon name="edit" size={13}/>
+                    </button>
+                    <button type="button" className="ai-icon-btn danger" title="删除对话" onClick={(e) => deleteSession(s.id, e)}>
+                      <Icon name="trash" size={13}/>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>;
+          })}
+        </div>
+      </div>
+    ) : (
+      <>
+        <div className="ai-messages" ref={listRef} onScroll={onListScroll}>
+          {messages.length === 0 ? (
+            <div className="ai-welcome">
+              <h3>有什么可以帮你查？</h3>
+              <p>已接入你的课表与校园 Agent 工具，直接用自然语言提问即可。</p>
+              <div className="ai-chips">
+                {QUICK_PROMPTS.map((q) => (
+                  <button key={q.label} type="button" className="ai-chip" onClick={() => sendMessage(q.text)}>
+                    <span>{q.label}</span>
+                    <Icon name="right" size={12}/>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((m) => {
+              const isEditing = editingId === m.id;
+              return <div key={m.id} className={"ai-msg " + m.role + (m.isError ? " is-err" : "")}>
+                {m.role === "assistant" && m.toolsUsed?.length > 0 && (
+                  <div className="ai-tool-row">
+                    {m.toolsUsed.map((t, idx) => <span key={idx} className="ai-tool-pill">{t}</span>)}
+                  </div>
+                )}
+
+                {isEditing ? (
+                  <div className="ai-edit-box">
+                    <textarea
+                      rows={3}
+                      value={editDraft}
+                      autoFocus
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") cancelEdit();
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          if (m.role === "user") saveEditAndResend(m);
+                          else saveEditOnly(m);
+                        }
+                      }}
+                    />
+                    <div className="ai-edit-acts">
+                      <button type="button" className="ai-mini-btn" onClick={cancelEdit}>取消</button>
+                      {m.role === "user" ? (
+                        <>
+                          <button type="button" className="ai-mini-btn" disabled={!editDraft.trim()} onClick={() => saveEditOnly(m)}>仅保存</button>
+                          <button type="button" className="ai-mini-btn primary" disabled={!editDraft.trim()} onClick={() => saveEditAndResend(m)}>保存并重发</button>
+                        </>
+                      ) : (
+                        <button type="button" className="ai-mini-btn primary" disabled={!editDraft.trim()} onClick={() => saveEditOnly(m)}>保存修改</button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className={"ai-bubble" + (m.streaming && !m.content ? " thinking" : "")}>
+                    {m.role === "user" ? (
+                      <span className="ai-user-text">{m.content}</span>
+                    ) : m.streaming && !m.content ? (
+                      <>
+                        <Spinner size={14}/>
+                        <span>{streamStatus || "正在调用 Agent 工具查询…"}</span>
+                      </>
+                    ) : (
+                      <AiMarkdown
+                        text={m.content}
+                        streaming={Boolean(m.streaming)}
+                        onOpenUrl={onOpenUrl}
+                        onCopyCode={(code) => copyText(code, api)}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {m.role === "assistant" && m.streaming && m.content && streamStatus && (
+                  <div className="ai-stream-note">
+                    <Spinner size={11}/><span>{streamStatus}</span>
+                  </div>
+                )}
+
+                {m.role === "assistant" && m.actions?.length > 0 && (
+                  <div className="ai-action-list">
+                    {m.actions.map((act, idx) => {
+                      if (act.type === "navigate") {
+                        return <button key={idx} type="button" className="ai-action-btn nav" onClick={() => onNavigate?.(act.room)}>
+                          <Icon name="nav" size={14}/>
+                          <span>{act.label || `导航去 ${act.room}`}</span>
+                          <Icon name="right" size={13}/>
+                        </button>;
+                      }
+                      if (act.type === "add_custom") {
+                        return <div key={idx} className="ai-action-card done">
+                          <Icon name="check" size={14}/>
+                          <span>已添加到课表：{act.item?.Name}（{act.item?.Day} {act.item?.Period}）</span>
+                        </div>;
+                      }
+                      if (act.type === "save_note") {
+                        return <div key={idx} className="ai-action-card done">
+                          <Icon name={act.done ? "check" : "alert"} size={14}/>
+                          <span>{act.done ? `已为「${act.courseName}」保存备注` : `未在课表中找到「${act.courseName}」`}</span>
+                        </div>;
+                      }
+                      return null;
+                    })}
+                  </div>
+                )}
+
+                {!isEditing && !m.streaming && (
+                  <div className="ai-msg-bar">
+                    <button type="button" className="ai-msg-act" title="复制内容" onClick={() => handleCopyMessage(m)}>
+                      <Icon name={copiedId === m.id ? "check" : "copy"} size={12}/>
+                      <span>{copiedId === m.id ? "已复制" : "复制"}</span>
+                    </button>
+                    <button type="button" className="ai-msg-act" title="编辑对话" disabled={sending} onClick={() => startEdit(m)}>
+                      <Icon name="edit" size={12}/>
+                      <span>编辑</span>
+                    </button>
+                    {m.role === "assistant" && (
+                      <button type="button" className="ai-msg-act" title="重新生成" disabled={sending} onClick={() => regenerateFromAssistant(m)}>
+                        <Icon name="sync" size={12}/>
+                        <span>重试</span>
+                      </button>
+                    )}
+                    <button type="button" className="ai-msg-act danger" title="删除此条" disabled={sending} onClick={() => deleteMessage(m.id)}>
+                      <Icon name="trash" size={12}/>
+                      <span>删除</span>
+                    </button>
+                  </div>
+                )}
+              </div>;
+            })
+          )}
+        </div>
+
+        <form className="ai-composer" onSubmit={(e) => { e.preventDefault(); sendMessage(); }}>
+          <textarea
+            ref={composerRef}
+            rows={1}
+            value={input}
+            disabled={sending}
+            placeholder="问问课表、天气或导航…"
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          {sending ? (
+            <button type="button" className="ai-send-btn stop" onClick={stopGenerating} title="停止生成" aria-label="停止生成">
+              <Icon name="stop" size={14}/>
+            </button>
+          ) : (
+            <button type="submit" className="ai-send-btn" disabled={!input.trim()} title="发送" aria-label="发送">
+              <Icon name="send" size={15}/>
+            </button>
+          )}
+        </form>
+      </>
+    )}
+  </div>;
+}

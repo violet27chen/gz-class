@@ -774,3 +774,159 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     globalThis.fetch = origFetch;
   }
 });
+
+test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/导航兜底与大模型多轮工具调用", async () => {
+  const workerMod = await import("../server/worker.js");
+  const worker = workerMod.default;
+  const sampleCtx = {
+    now: { date: "2026-12-07", time: "07:30", day: 0, week: 15 },
+    term: "2026–2027 学年 · 第一学期",
+    student: { className: "26大数据技术4班" },
+    bells: {
+      1: { Start: "08:00", End: "08:40" },
+      2: { Start: "08:45", End: "09:25" },
+      6: { Start: "14:00", End: "14:40" },
+      7: { Start: "14:45", End: "15:25" }
+    },
+    lessons: [
+      { Name: "思政课4", Day: "星期一", Period: "1-2节", Room: "2-3T", Floor: "5楼阶梯", Weeks: "1-16周", Teacher: "王老师" },
+      { Name: "程序设计基础", Day: "星期一", Period: "6-7节", Room: "产教融合楼813", Weeks: "1-16周", Teacher: "李老师" }
+    ]
+  };
+
+  // 1. /api/ai/status 未配 Key 时返回 builtin 模式
+  const st0 = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/status"), {});
+  assert.equal(st0.status, 200);
+  const st0Json = await st0.json();
+  assert.equal(st0Json.ok, true);
+  assert.equal(st0Json.configured, false);
+
+  // 2. 无 AI_API_KEY 内置课表 Agent 兜底：查今天课程 + 查空课 + 导航
+  const rSchedule = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "今天有什么课？" }], context: sampleCtx })
+  }), {});
+  assert.equal(rSchedule.status, 200);
+  const jSchedule = await rSchedule.json();
+  assert.equal(jSchedule.ok, true);
+  assert.equal(jSchedule.mode, "builtin");
+  assert.match(jSchedule.reply, /思政课4/);
+  assert.match(jSchedule.reply, /程序设计基础/);
+
+  const rFree = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "今天有哪些空课？" }], context: sampleCtx })
+  }), {});
+  const jFree = await rFree.json();
+  assert.equal(jFree.ok, true);
+  assert.match(jFree.reply, /3-4节/);
+  assert.doesNotMatch(jFree.reply, /1-2节/);
+
+  const rNav = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "导航去下节课" }], context: sampleCtx })
+  }), {});
+  const jNav = await rNav.json();
+  assert.equal(jNav.ok, true);
+  assert.equal(jNav.actions[0]?.type, "navigate");
+  assert.equal(jNav.actions[0]?.room, "2-3T");
+
+  // 3. 配置 AI_API_KEY 后：验证 OpenAI 兼容多轮 Tool Calling（查课表 + 导航 + 加考试）
+  const origFetch = globalThis.fetch;
+  let llmRound = 0;
+  globalThis.fetch = async (urlStr, opts = {}) => {
+    assert.match(String(urlStr), /\/chat\/completions$/);
+    const reqBody = JSON.parse(opts.body);
+    llmRound++;
+    if (llmRound === 1) {
+      assert.ok(Array.isArray(reqBody.tools) && reqBody.tools.length >= 6);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: "",
+            tool_calls: [
+              { id: "c1", type: "function", function: { name: "query_schedule", arguments: JSON.stringify({ day: "today", week: "current" }) } },
+              { id: "c2", type: "function", function: { name: "open_campus_navigation", arguments: JSON.stringify({ room: "2-3T", label: "导航去 2-3T" }) } },
+              { id: "c3", type: "function", function: { name: "add_schedule_item", arguments: JSON.stringify({ name: "高数期末考", day: 5, period: "10-11节", weeks: "15周", room: "产教融合楼813", isExam: true }) } }
+            ]
+          }
+        }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    const toolMsgs = reqBody.messages.filter((m) => m.role === "tool");
+    assert.equal(toolMsgs.length, 3);
+    assert.match(toolMsgs[0].content, /思政课4/);
+    return new Response(JSON.stringify({
+      choices: [{
+        message: { role: "assistant", content: "今天上午 1-2 节有**思政课4**（2-3T），已为你准备好导航并添加了周五晚上的高数期末考。" }
+      }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const rLlm = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "查今天课表，帮我导航去第一节课并加周五晚上高数期末考" }], context: sampleCtx })
+    }), { AI_API_KEY: "sk-test-demo", AI_MODEL: "deepseek-chat" });
+    assert.equal(rLlm.status, 200);
+    const jLlm = await rLlm.json();
+    assert.equal(jLlm.ok, true);
+    assert.equal(jLlm.mode, "llm");
+    assert.equal(llmRound, 2);
+    assert.equal(jLlm.actions.length, 2);
+    assert.equal(jLlm.actions[0].type, "navigate");
+    assert.equal(jLlm.actions[1].type, "add_custom");
+    assert.equal(jLlm.actions[1].item.IsExam, true);
+    assert.equal(jLlm.actions[1].item.Day, "星期五");
+    assert.ok(jLlm.toolsUsed.includes("已查课表"));
+
+    // 4. 验证 stream: true 的 SSE 流式输出（含跨分片 tool_calls 拼接 + 逐 token 透传）
+    let sseRound = 0;
+    globalThis.fetch = async (urlStr, opts = {}) => {
+      const reqBody = JSON.parse(opts.body);
+      assert.equal(reqBody.stream, true);
+      sseRound++;
+      const enc = new TextEncoder();
+      if (sseRound === 1) {
+        const chunks = [
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc_s1", type: "function", function: { name: "query_sch", arguments: '{"day":' } }] } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "edule", arguments: '"today","week":"current"}' } }] } }] })}\n\n`,
+          "data: [DONE]\n\n"
+        ];
+        return new Response(new ReadableStream({
+          start(c) { for (const ch of chunks) c.enqueue(enc.encode(ch)); c.close(); }
+        }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      const chunks = [
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "今天上午有" } }] })}\n\n`,
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "**思政课4**" } }] })}\n\n`,
+        "data: [DONE]\n\n"
+      ];
+      return new Response(new ReadableStream({
+        start(c) { for (const ch of chunks) c.enqueue(enc.encode(ch)); c.close(); }
+      }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+
+    const rSse = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "流式查今天课表" }], context: sampleCtx, stream: true })
+    }), { AI_API_KEY: "sk-test-demo", AI_MODEL: "deepseek-chat" });
+    assert.equal(rSse.status, 200);
+    assert.match(rSse.headers.get("Content-Type") || "", /text\/event-stream/);
+    const sseBody = await rSse.text();
+    const events = sseBody.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5).trim()));
+    const deltas = events.filter((e) => e.type === "delta").map((e) => e.text).join("");
+    const doneEv = events.find((e) => e.type === "done");
+    assert.equal(sseRound, 2);
+    assert.equal(deltas, "今天上午有**思政课4**");
+    assert.ok(doneEv && doneEv.toolsUsed.includes("已查课表"));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

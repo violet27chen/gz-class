@@ -74,10 +74,11 @@ async function ensureRelease(tag, name, bodyText) {
   return createRes.data.id;
 }
 
-async function uploadAsset(releaseId, filePath) {
+async function uploadAssetOnce(releaseId, filePath) {
   const assetName = path.basename(filePath);
   const stat = fs.statSync(filePath);
   const size = stat.size;
+  const t0 = Date.now();
   console.log(`[CNB] Uploading ${assetName} (${(size / 1024 / 1024).toFixed(2)} MB)...`);
 
   const urlRes = await apiJson("POST", `/-/releases/${encodeURIComponent(releaseId)}/asset-upload-url`, {
@@ -121,7 +122,35 @@ async function uploadAsset(releaseId, filePath) {
       throw new Error(`CNB verify upload failed for ${assetName} (HTTP ${confirmRes.status}): ${errText.slice(0, 300)}`);
     }
   }
-  console.log(`[CNB] Uploaded & verified: ${assetName}`);
+  const sec = Math.max(0.1, (Date.now() - t0) / 1000);
+  const mbps = (size / 1024 / 1024 / sec).toFixed(2);
+  console.log(`[CNB] Uploaded & verified: ${assetName} (${sec.toFixed(1)}s, ${mbps} MB/s)`);
+}
+
+async function uploadAsset(releaseId, filePath) {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await uploadAssetOnce(releaseId, filePath);
+      return;
+    } catch (err) {
+      if (attempt >= maxAttempts) throw err;
+      console.warn(`[CNB] Retry ${attempt}/${maxAttempts - 1} for ${path.basename(filePath)}: ${err?.message || err}`);
+      await new Promise((r) => setTimeout(r, attempt * 2000));
+    }
+  }
+}
+
+async function runPool(items, concurrency, workerFn) {
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) break;
+      await workerFn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
 }
 
 async function main() {
@@ -143,15 +172,17 @@ async function main() {
     throw new Error(`Assets directory not found: ${absDir}`);
   }
 
+  // 大文件优先调度 + 4 路并发上传，最大化跨国链路吞吐并缩短尾部耗时
   const files = fs.readdirSync(absDir)
     .map((f) => path.join(absDir, f))
     .filter((p) => fs.statSync(p).isFile())
-    .sort();
+    .sort((a, b) => fs.statSync(b).size - fs.statSync(a).size);
 
-  for (const f of files) {
-    await uploadAsset(releaseId, f);
-  }
-  console.log(`[CNB] Sync complete: https://cnb.cool/${CNB_REPO}/-/releases/tag/${encodeURIComponent(TAG)}`);
+  const concurrency = Math.max(1, Math.min(6, Number(process.env.CNB_UPLOAD_CONCURRENCY) || 4));
+  const tStart = Date.now();
+  await runPool(files, concurrency, (f) => uploadAsset(releaseId, f));
+  const totalSec = ((Date.now() - tStart) / 1000).toFixed(1);
+  console.log(`[CNB] Sync complete in ${totalSec}s (${files.length} files, ${concurrency}x parallel): https://cnb.cool/${CNB_REPO}/-/releases/tag/${encodeURIComponent(TAG)}`);
 }
 
 main().catch((err) => {
