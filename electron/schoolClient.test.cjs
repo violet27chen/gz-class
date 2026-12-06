@@ -33,6 +33,34 @@ function createFakeSafeStorage() {
   };
 }
 
+function modPow(base, exp, mod) {
+  let result = 1n;
+  let b = base % mod;
+  let e = exp;
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % mod;
+    b = (b * b) % mod;
+    e >>= 1n;
+  }
+  return result;
+}
+
+function decryptPkcs1ForTest(privateKey, b64) {
+  const jwk = privateKey.export({ format: "jwk" });
+  const nBuf = Buffer.from(jwk.n, "base64url");
+  const dBuf = Buffer.from(jwk.d, "base64url");
+  const n = BigInt("0x" + nBuf.toString("hex"));
+  const d = BigInt("0x" + dBuf.toString("hex"));
+  const c = BigInt("0x" + Buffer.from(b64, "base64").toString("hex"));
+  const m = modPow(c, d, n);
+  const em = Buffer.from(m.toString(16).padStart(nBuf.length * 2, "0"), "hex");
+  assert.equal(em[0], 0x00, "PKCS#1 v1.5 leading zero");
+  assert.equal(em[1], 0x02, "PKCS#1 v1.5 block type 2");
+  const sep = em.indexOf(0x00, 2);
+  assert.ok(sep >= 10, "PKCS#1 v1.5 padding separator");
+  return em.subarray(sep + 1).toString("utf8");
+}
+
 function createMockSchool() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
   const jwk = publicKey.export({ format: "jwk" });
@@ -114,7 +142,7 @@ function createMockSchool() {
         return redirect("/jwglxt/xtgl/login_slogin.html?err=bounce");
       }
       const enc = form.get("mm");
-      const pass = crypto.privateDecrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(enc, "base64")).toString("utf8");
+      const pass = decryptPkcs1ForTest(privateKey, enc);
       if (state.requireCaptcha && form.get("yzm") !== "7890") {
         return ok(loginHtml("验证码输入错误！", true));
       }

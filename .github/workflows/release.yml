@@ -177,7 +177,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1
+        run: pwsh -NoProfile -File scripts/build-apk.ps1
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4

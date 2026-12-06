@@ -92,7 +92,7 @@ function resolvePortableTarget(execPath = process.execPath, env = process.env) {
   if (portable && /\.exe$/i.test(portable)) return portable;
   const cur = String(execPath || "").trim();
   if (!cur || !/\.exe$/i.test(cur)) return null;
-  const base = path.basename(cur).toLowerCase();
+  const base = path.win32.basename(cur).toLowerCase();
   if (base === "electron.exe" || base === "node.exe") return null;
   return cur;
 }
