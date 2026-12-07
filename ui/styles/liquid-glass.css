@@ -497,6 +497,10 @@
 :root[data-liquid-glass="1"] .ios-tabbar > button {
   position: relative;
   z-index: 2;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
   transition:
     transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
     color 0.16s ease,

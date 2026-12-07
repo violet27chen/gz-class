@@ -256,7 +256,7 @@ function attachTrack(track) {
   }
 
   function syncToActive(instant = false) {
-    if (state.disposed || state.dragging) return;
+    if (state.disposed || state.dragging || state.pressing) return;
     if (!instant && performance.now() < state.snapLockUntil) return;
 
     const { tr, rects } = measureMetrics();
@@ -325,16 +325,17 @@ function attachTrack(track) {
       } catch {}
     }
 
-    window.removeEventListener("pointermove", onPointerMove);
-    window.removeEventListener("pointerup", onPointerUp);
-    window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("pointermove", onPointerMove, true);
+    window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("pointercancel", onPointerCancel, true);
     window.removeEventListener("blur", onWindowBlur);
     track.classList.remove("lg-is-dragging", "lg-is-pressing");
     droplet.classList.remove("is-dragging", "is-pressing");
 
     if (wasDragging) {
       state.suppressClickUntil = performance.now() + 260;
-      const target = shouldCommit ? findNearestItem(state.curX) : null;
+      const commitX = Number.isFinite(state.targetX) ? state.targetX : state.curX;
+      const target = shouldCommit ? findNearestItem(commitX) : null;
       if (target) {
         state.snapLockUntil = performance.now() + 240;
         state.targetX = target.center;
@@ -373,11 +374,20 @@ function attachTrack(track) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (state.pressing || state.dragging) return;
 
-    const btn = e.target?.closest?.("button");
-    if (!btn || btn.parentElement !== track || btn.disabled) return;
-
     const { tr, rects } = measureMetrics();
     if (!tr.width || rects.length < 2) return;
+
+    const pointerLocalX = e.clientX - tr.left;
+    let btn = e.target?.closest?.("button");
+    if (btn && (btn.parentElement !== track || btn.disabled)) return;
+    if (!btn) {
+      // 允许按住轨道内边距或水滴边缘直接拖动
+      const nearest = rects.reduce((best, r) =>
+        !best || Math.abs(r.center - pointerLocalX) < Math.abs(best.center - pointerLocalX) ? r : best
+      , null);
+      btn = nearest?.el || null;
+      if (!btn || btn.disabled) return;
+    }
 
     state.trackRect = tr;
     state.rects = rects;
@@ -397,10 +407,9 @@ function attachTrack(track) {
       state.curW = activeItem.width;
     }
 
-    const pointerLocalX = e.clientX - tr.left;
     const grabbedActive =
-      pointerLocalX >= state.curX - state.curW * 0.5 - 6 &&
-      pointerLocalX <= state.curX + state.curW * 0.5 + 6;
+      pointerLocalX >= state.curX - state.curW * 0.5 - 8 &&
+      pointerLocalX <= state.curX + state.curW * 0.5 + 8;
 
     // Instant finger-follow: if pressing another option, immediately launch the droplet toward it!
     if (grabbedActive) {
@@ -415,9 +424,9 @@ function attachTrack(track) {
 
     track.classList.add("lg-is-pressing", "lg-has-ready");
     droplet.classList.add("is-pressing", "is-ready");
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
     window.addEventListener("blur", onWindowBlur);
     startLoop();
   }
@@ -428,16 +437,14 @@ function attachTrack(track) {
     const dx = e.clientX - state.startX;
 
     if (!state.dragging) {
-      if (Math.abs(dx) < 5) return;
+      if (Math.abs(dx) < 4) return;
 
       state.dragging = true;
       track.classList.add("lg-is-dragging");
       droplet.classList.add("is-dragging");
-      try {
-        track.setPointerCapture(e.pointerId);
-      } catch {}
     }
 
+    if (e.cancelable) e.preventDefault();
     const first = state.rects[0];
     const last = state.rects[state.rects.length - 1];
     const rawCenter = e.clientX - state.trackRect.left - state.grabOffset;
@@ -474,8 +481,13 @@ function attachTrack(track) {
     }
   }
 
+  function onDragStartGuard(e) {
+    e.preventDefault();
+  }
+
   track.addEventListener("pointerdown", onPointerDown);
   track.addEventListener("touchmove", onTouchMoveGuard, { passive: false });
+  track.addEventListener("dragstart", onDragStartGuard);
   track.addEventListener("lostpointercapture", onLostCapture);
   track.addEventListener("click", onClickCapture, true);
 
@@ -484,7 +496,7 @@ function attachTrack(track) {
       state.dispose();
       return;
     }
-    if (!state.dragging) {
+    if (!state.dragging && !state.pressing) {
       requestAnimationFrame(() => syncToActive(false));
     }
   });
@@ -525,6 +537,7 @@ function attachTrack(track) {
     ro?.disconnect();
     track.removeEventListener("pointerdown", onPointerDown);
     track.removeEventListener("touchmove", onTouchMoveGuard);
+    track.removeEventListener("dragstart", onDragStartGuard);
     track.removeEventListener("lostpointercapture", onLostCapture);
     track.removeEventListener("click", onClickCapture, true);
     droplet.remove();
