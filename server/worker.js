@@ -35,6 +35,7 @@ import { DOWNLOAD_PLATFORMS, handleReleaseDownload, handleUpdateCheck } from "./
 import { handleAmapProxy } from "./lib/amap.js";
 import { AVATAR_ID_RE, handleAvatarDelete, handleAvatarGet, handleAvatarPut } from "./lib/avatar.js";
 import { handleAiChat, handleAiStatus } from "./lib/ai.js";
+import { handleSite } from "./lib/site.js";
 
 export default {
   async fetch(request, env) {
@@ -49,6 +50,10 @@ export default {
 
       if (method === "GET" && pathname.startsWith("/_AMapService/")) {
         return await handleAmapProxy(url, env);
+      }
+
+      if ((method === "GET" || method === "HEAD") && (pathname === "/" || pathname === "/index.html" || pathname === "/favicon.svg" || pathname === "/favicon.ico")) {
+        return handleSite(pathname, method);
       }
 
       if (method === "GET" && (pathname === "/health" || pathname === "/api/health")) {
