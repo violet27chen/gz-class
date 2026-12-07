@@ -202,7 +202,7 @@ const AiMarkdown = memo(function AiMarkdown({ text, onOpenUrl, onCopyCode, strea
 
     if (!trimmed) { i++; continue; }
 
-    const fence = trimmed.match(/^```([\w-]*)\s*$/);
+    const fence = trimmed.match(/^```([\w-]*)/);
     if (fence) {
       const lang = fence[1] || "";
       const codeLines = [];
@@ -222,7 +222,7 @@ const AiMarkdown = memo(function AiMarkdown({ text, onOpenUrl, onCopyCode, strea
       continue;
     }
 
-    const hMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    const hMatch = trimmed.match(/^#{1,4}\s+(.*)$/);
     if (hMatch) {
       blocks.push(<h4 key={"h-" + blocks.length} className="ai-h">{renderRichInline(hMatch[1], onOpenUrl)}</h4>);
       i++;
@@ -269,24 +269,26 @@ const AiMarkdown = memo(function AiMarkdown({ text, onOpenUrl, onCopyCode, strea
     if (/^(\s*)[-*•]\s+/.test(line)) {
       const items = [];
       while (i < lines.length) {
-        const lm = lines[i].match(/^(\s*)[-*•]\s+(.+)$/);
+        const lm = lines[i].match(/^(\s*)[-*•]\s+(.*)$/);
         if (!lm) break;
         items.push(<li key={"ul-" + i} className={lm[1].length >= 2 ? "ai-li sub" : "ai-li"}>{renderRichInline(lm[2], onOpenUrl)}</li>);
         i++;
       }
-      blocks.push(<ul key={"u-" + blocks.length} className="ai-list">{items}</ul>);
+      if (items.length) blocks.push(<ul key={"u-" + blocks.length} className="ai-list">{items}</ul>);
+      else i++;
       continue;
     }
 
     if (/^(\s*)\d+\.\s+/.test(line)) {
       const items = [];
       while (i < lines.length) {
-        const om = lines[i].match(/^(\s*)\d+\.\s+(.+)$/);
+        const om = lines[i].match(/^(\s*)\d+\.\s+(.*)$/);
         if (!om) break;
         items.push(<li key={"ol-" + i} className="ai-li">{renderRichInline(om[2], onOpenUrl)}</li>);
         i++;
       }
-      blocks.push(<ol key={"o-" + blocks.length} className="ai-olist">{items}</ol>);
+      if (items.length) blocks.push(<ol key={"o-" + blocks.length} className="ai-olist">{items}</ol>);
+      else i++;
       continue;
     }
 
@@ -303,6 +305,10 @@ const AiMarkdown = memo(function AiMarkdown({ text, onOpenUrl, onCopyCode, strea
       !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
     ) {
       pLines.push(lines[i].trim());
+      i++;
+    }
+    if (!pLines.length) {
+      pLines.push(trimmed);
       i++;
     }
     blocks.push(
