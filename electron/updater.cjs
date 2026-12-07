@@ -55,10 +55,19 @@ function evaluateUpdateState(currentVersion, remote, ignoredVersion = "") {
     htmlUrl: String(remote?.htmlUrl || ""),
     windows: remote?.windows || null,
     windowsSetup: remote?.windowsSetup || null,
+    windowsArm64: remote?.windowsArm64 || null,
+    windowsArm64Setup: remote?.windowsArm64Setup || null,
+    windowsIa32: remote?.windowsIa32 || null,
     macArm64: remote?.macArm64 || null,
     macX64: remote?.macX64 || null,
+    macArm64Zip: remote?.macArm64Zip || null,
+    macX64Zip: remote?.macX64Zip || null,
     linuxDeb: remote?.linuxDeb || null,
+    linuxArm64Deb: remote?.linuxArm64Deb || null,
     linuxRpm: remote?.linuxRpm || null,
+    linuxArm64Rpm: remote?.linuxArm64Rpm || null,
+    linuxAppImage: remote?.linuxAppImage || null,
+    linuxArm64AppImage: remote?.linuxArm64AppImage || null,
     android: remote?.android || null
   };
 }
@@ -102,22 +111,47 @@ function buildCnbReleasePayload(tag, assetNames = [], notes = "") {
     `guangzhi-schedule-${cleanTag}-win-x64-portable.exe`,
     `guangzhi-schedule-${cleanTag}-win-x64-setup.exe`,
     `guangzhi-schedule-${cleanTag}-win-x64.msi`,
+    `guangzhi-schedule-${cleanTag}-win-arm64-portable.exe`,
+    `guangzhi-schedule-${cleanTag}-win-arm64-setup.exe`,
+    `guangzhi-schedule-${cleanTag}-win-ia32-portable.exe`,
     `guangzhi-schedule-${cleanTag}-mac-arm64.dmg`,
     `guangzhi-schedule-${cleanTag}-mac-x64.dmg`,
+    `guangzhi-schedule-${cleanTag}-mac-arm64.zip`,
+    `guangzhi-schedule-${cleanTag}-mac-x64.zip`,
     `guangzhi-schedule-${cleanTag}-linux-x64.deb`,
-    `guangzhi-schedule-${cleanTag}-linux-x64.rpm`
+    `guangzhi-schedule-${cleanTag}-linux-arm64.deb`,
+    `guangzhi-schedule-${cleanTag}-linux-x64.rpm`,
+    `guangzhi-schedule-${cleanTag}-linux-arm64.rpm`,
+    `guangzhi-schedule-${cleanTag}-linux-x64.AppImage`,
+    `guangzhi-schedule-${cleanTag}-linux-arm64.AppImage`
   ];
+  const isArm64 = (l) => /arm64|aarch64/.test(l);
+  const isIa32 = (l) => /ia32|win32|x86(?!_64)/.test(l);
+  const isX64OrDefault = (l) => !isArm64(l) && !isIa32(l);
   const find = (fn) => names.find((n) => typeof n === "string" && fn(n.toLowerCase())) || "";
   const apk = find((l) => l.endsWith(".apk"));
   const msi = find((l) => l.endsWith(".msi"));
-  const exeSetup = find((l) => l.endsWith(".exe") && /setup|installer/.test(l));
-  const exePortable = find((l) => l.endsWith(".exe") && /portable/.test(l))
-    || find((l) => l.endsWith(".exe") && !/setup|installer/.test(l))
+  const exeSetup = find((l) => l.endsWith(".exe") && isX64OrDefault(l) && /setup|installer/.test(l))
+    || find((l) => l.endsWith(".exe") && /setup|installer/.test(l));
+  const exePortable = find((l) => l.endsWith(".exe") && isX64OrDefault(l) && /portable/.test(l))
+    || find((l) => l.endsWith(".exe") && isX64OrDefault(l) && !/setup|installer/.test(l))
+    || find((l) => l.endsWith(".exe") && /portable/.test(l))
     || find((l) => l.endsWith(".exe"));
-  const macArm64 = find((l) => l.endsWith(".dmg") && /arm64|aarch64/.test(l)) || find((l) => l.endsWith(".dmg"));
+  const exeArm64Setup = find((l) => l.endsWith(".exe") && isArm64(l) && /setup|installer/.test(l));
+  const exeArm64Portable = find((l) => l.endsWith(".exe") && isArm64(l) && /portable/.test(l))
+    || find((l) => l.endsWith(".exe") && isArm64(l) && !/setup|installer/.test(l));
+  const exeIa32Portable = find((l) => l.endsWith(".exe") && isIa32(l) && /portable/.test(l))
+    || find((l) => l.endsWith(".exe") && isIa32(l));
+  const macArm64 = find((l) => l.endsWith(".dmg") && isArm64(l)) || find((l) => l.endsWith(".dmg"));
   const macX64 = find((l) => l.endsWith(".dmg") && /x64|x86_64|intel/.test(l));
-  const linuxDeb = find((l) => l.endsWith(".deb"));
-  const linuxRpm = find((l) => l.endsWith(".rpm"));
+  const macArm64Zip = find((l) => l.endsWith(".zip") && /mac|darwin/.test(l) && isArm64(l));
+  const macX64Zip = find((l) => l.endsWith(".zip") && /mac|darwin/.test(l) && /x64|x86_64|intel/.test(l));
+  const linuxDeb = find((l) => l.endsWith(".deb") && isX64OrDefault(l)) || find((l) => l.endsWith(".deb"));
+  const linuxArm64Deb = find((l) => l.endsWith(".deb") && isArm64(l));
+  const linuxRpm = find((l) => l.endsWith(".rpm") && isX64OrDefault(l)) || find((l) => l.endsWith(".rpm"));
+  const linuxArm64Rpm = find((l) => l.endsWith(".rpm") && isArm64(l));
+  const linuxAppImage = find((l) => l.endsWith(".appimage") && isX64OrDefault(l)) || find((l) => l.endsWith(".appimage"));
+  const linuxArm64AppImage = find((l) => l.endsWith(".appimage") && isArm64(l));
 
   const wrap = (fileName) => fileName ? {
     name: fileName,
@@ -140,10 +174,19 @@ function buildCnbReleasePayload(tag, assetNames = [], notes = "") {
     windows: wrap(exePortable),
     windowsSetup: wrap(exeSetup),
     windowsMsi: wrap(msi),
+    windowsArm64: wrap(exeArm64Portable),
+    windowsArm64Setup: wrap(exeArm64Setup),
+    windowsIa32: wrap(exeIa32Portable),
     macArm64: wrap(macArm64),
     macX64: wrap(macX64),
+    macArm64Zip: wrap(macArm64Zip),
+    macX64Zip: wrap(macX64Zip),
     linuxDeb: wrap(linuxDeb),
-    linuxRpm: wrap(linuxRpm)
+    linuxArm64Deb: wrap(linuxArm64Deb),
+    linuxRpm: wrap(linuxRpm),
+    linuxArm64Rpm: wrap(linuxArm64Rpm),
+    linuxAppImage: wrap(linuxAppImage),
+    linuxArm64AppImage: wrap(linuxArm64AppImage)
   };
 }
 

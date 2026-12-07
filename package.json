@@ -13,12 +13,12 @@
     "start": "node ui/build.cjs && electron .",
     "test": "node --test ui/clock.test.mjs electron/schoolClient.test.cjs",
     "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
-    "build": "node ui/build.cjs && electron-builder --win nsis msi portable --publish never",
-    "build:portable": "node ui/build.cjs && electron-builder --win portable --publish never",
-    "build:setup": "node ui/build.cjs && electron-builder --win nsis --publish never",
-    "build:msi": "node ui/build.cjs && electron-builder --win msi --publish never",
-    "build:linux": "node ui/build.cjs && electron-builder --linux deb rpm --x64 --publish never",
-    "build:mac": "node ui/build.cjs && electron-builder --mac dmg --arm64 --x64 --publish never"
+    "build": "node ui/build.cjs && electron-builder --win --publish never",
+    "build:portable": "node ui/build.cjs && electron-builder --win portable --x64 --publish never",
+    "build:setup": "node ui/build.cjs && electron-builder --win nsis --x64 --publish never",
+    "build:msi": "node ui/build.cjs && electron-builder --win msi --x64 --publish never",
+    "build:linux": "node ui/build.cjs && electron-builder --linux --publish never",
+    "build:mac": "node ui/build.cjs && electron-builder --mac --publish never"
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -54,7 +54,7 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": ["x64", "arm64"]
         },
         {
           "target": "msi",
@@ -62,7 +62,7 @@
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": ["x64", "arm64", "ia32"]
         }
       ],
       "signExecutable": false
@@ -74,7 +74,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "广职课表",
-      "artifactName": "广职课表-Setup.exe"
+      "artifactName": "guangzhi-schedule-win-${arch}-setup.exe"
     },
     "msi": {
       "oneClick": false,
@@ -84,16 +84,17 @@
       "shortcutName": "广职课表",
       "warningsAsErrors": false,
       "additionalLightArgs": ["-cultures:zh-cn"],
-      "artifactName": "广职课表-Setup.msi"
+      "artifactName": "guangzhi-schedule-win-${arch}.msi"
     },
     "portable": {
-      "artifactName": "广职课表-Electron.exe"
+      "artifactName": "guangzhi-schedule-win-${arch}-portable.exe"
     },
     "linux": {
       "icon": "assets/icon.png",
       "executableName": "guangzhi-schedule",
       "category": "Education",
       "maintainer": "violet27chen <violet27chen@users.noreply.github.com>",
+      "artifactName": "guangzhi-schedule-linux-${arch}.${ext}",
       "desktop": {
         "entry": {
           "Name": "广职课表",
@@ -104,33 +105,33 @@
       "target": [
         {
           "target": "deb",
-          "arch": ["x64"]
+          "arch": ["x64", "arm64"]
         },
         {
           "target": "rpm",
-          "arch": ["x64"]
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "AppImage",
+          "arch": ["x64", "arm64"]
         }
       ]
-    },
-    "deb": {
-      "artifactName": "guangzhi-schedule-linux-x64.deb"
-    },
-    "rpm": {
-      "artifactName": "guangzhi-schedule-linux-x64.rpm"
     },
     "mac": {
       "icon": "assets/icon.png",
       "category": "public.app-category.education",
       "identity": null,
+      "artifactName": "guangzhi-schedule-mac-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
           "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
         }
       ]
-    },
-    "dmg": {
-      "artifactName": "guangzhi-schedule-mac-${arch}.dmg"
     }
   }
 }

@@ -32,10 +32,21 @@
 - **全软件去 Emoji 化与视觉打磨**：移除界面中残留的 Emoji 替换为原生线性 SVG 图标，约束 AI 回复禁止堆砌 Emoji；更换应用图标后同步更新 3D 水滴开屏动画；修复 A4 导出弹窗中「打印 / 存为 PDF」按钮图标缺失导致的文字偏移问题，精简输入框占位文案与多余小字说明。
 
 ### 📦 安装包说明
-- **Windows**：`guangzhi-schedule-v0.0.8-win-x64-setup.exe` / `.msi` / `portable.exe`
-- **macOS**：`guangzhi-schedule-v0.0.8-mac-arm64.dmg` / `mac-x64.dmg`
-- **Linux**：`guangzhi-schedule-v0.0.8-linux-x64.deb` / `.rpm`
-- **Android**：`guangzhi-schedule-v0.0.8-android.apk`
+- **Windows**：
+  - `guangzhi-schedule-v0.0.8-win-x64-setup.exe`：Windows 64 位标准安装程序（NSIS，推荐）
+  - `guangzhi-schedule-v0.0.8-win-x64.msi`：Windows 64 位 MSI 安装包
+  - `guangzhi-schedule-v0.0.8-win-x64-portable.exe`：Windows 64 位便携绿色版（免安装）
+  - `guangzhi-schedule-v0.0.8-win-arm64-setup.exe` / `win-arm64-portable.exe`：Windows ARM64（骁龙笔记本 / Surface Pro X 等）安装版与便携版
+  - `guangzhi-schedule-v0.0.8-win-ia32-portable.exe`：Windows 32 位旧设备便携版
+- **macOS**：
+  - `guangzhi-schedule-v0.0.8-mac-arm64.dmg` / `mac-arm64.zip`：Apple Silicon（M1 / M2 / M3 / M4）镜像与免挂载压缩包
+  - `guangzhi-schedule-v0.0.8-mac-x64.dmg` / `mac-x64.zip`：Intel 芯片镜像与免挂载压缩包
+- **Linux**：
+  - `guangzhi-schedule-v0.0.8-linux-x64.deb` / `linux-arm64.deb`：Ubuntu / Debian / Deepin / 统信 UOS（x86_64 & ARM64）
+  - `guangzhi-schedule-v0.0.8-linux-x64.rpm` / `linux-arm64.rpm`：Fedora / CentOS / RHEL / openSUSE（x86_64 & ARM64）
+  - `guangzhi-schedule-v0.0.8-linux-x64.AppImage` / `linux-arm64.AppImage`：全发行版免安装通用单文件（x86_64 & ARM64）
+- **Android**：
+  - `guangzhi-schedule-v0.0.8-android.apk`：Android 全架构通用安装包（纯 DEX 无原生 `.so` 限制，兼容 `arm64-v8a` / `armeabi-v7a` / `x86_64`）
 
 ## v0.0.7
 

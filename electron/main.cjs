@@ -360,11 +360,21 @@ function buildUpdateState() {
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
   let pkgAsset = null;
   if (plat === "windows") {
-    pkgAsset = (installMode === "nsis" && ev.windowsSetup) ? ev.windowsSetup : ev.windows;
+    if (process.arch === "arm64") {
+      pkgAsset = (installMode === "nsis" && (ev.windowsArm64Setup || ev.windowsSetup))
+        ? (ev.windowsArm64Setup || ev.windowsSetup)
+        : (ev.windowsArm64 || ev.windows);
+    } else if (process.arch === "ia32") {
+      pkgAsset = ev.windowsIa32 || ev.windows;
+    } else {
+      pkgAsset = (installMode === "nsis" && ev.windowsSetup) ? ev.windowsSetup : ev.windows;
+    }
   } else if (plat === "macos") {
     pkgAsset = process.arch === "arm64" ? (ev.macArm64 || ev.macX64) : (ev.macX64 || ev.macArm64);
   } else if (plat === "linux") {
-    pkgAsset = ev.linuxDeb || ev.linuxRpm || null;
+    pkgAsset = process.arch === "arm64"
+      ? (ev.linuxArm64Deb || ev.linuxArm64AppImage || ev.linuxArm64Rpm || ev.linuxDeb || null)
+      : (ev.linuxDeb || ev.linuxAppImage || ev.linuxRpm || null);
   }
   return {
     ...ev,
@@ -403,7 +413,10 @@ async function installUpdateNow() {
     return;
   }
   const installMode = st.installMode || detectWindowsInstallMode(process.execPath, process.env);
-  const useSetupInstaller = Boolean(installMode === "nsis" && st.windowsSetup);
+  const setupAssetForArch = process.arch === "arm64"
+    ? (st.windowsArm64Setup || st.windowsSetup)
+    : (process.arch === "ia32" ? null : st.windowsSetup);
+  const useSetupInstaller = Boolean(installMode === "nsis" && setupAssetForArch);
   const targetExe = resolvePortableTarget(process.execPath, process.env);
   if (installMode === "dev" || (!useSetupInstaller && !targetExe)) {
     updateInstall = {

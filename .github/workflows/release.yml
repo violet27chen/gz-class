@@ -68,7 +68,7 @@ jobs:
           npm test
 
   build-windows:
-    name: Build Windows Portable EXE
+    name: Build Windows (x64 / arm64 / ia32)
     needs: test
     runs-on: windows-latest
     steps:
@@ -97,7 +97,7 @@ jobs:
             $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -Encoding UTF8
           }
 
-      - name: Build Windows Setup EXE, MSI & Portable EXE
+      - name: Build Windows Setup EXE, MSI & Portable EXE (x64 / arm64 / ia32)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build
@@ -107,13 +107,12 @@ jobs:
         with:
           name: windows-release
           path: |
-            dist/广职课表-Setup.exe
-            dist/广职课表-Setup.msi
-            dist/广职课表-Electron.exe
+            dist/guangzhi-schedule-win-*.exe
+            dist/guangzhi-schedule-win-*.msi
           if-no-files-found: error
 
   build-linux:
-    name: Build Linux DEB (Ubuntu) & RPM (CentOS)
+    name: Build Linux DEB, RPM & AppImage (x64 / arm64)
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -150,7 +149,7 @@ jobs:
             }
           '
 
-      - name: Build Linux DEB & RPM packages
+      - name: Build Linux DEB, RPM & AppImage packages
         run: |
           npm run build:linux
           ls -lh dist/
@@ -162,10 +161,11 @@ jobs:
           path: |
             dist/*.deb
             dist/*.rpm
+            dist/*.AppImage
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS DMG (Apple Silicon & Intel)
+    name: Build macOS DMG & ZIP (Apple Silicon & Intel)
     needs: test
     runs-on: macos-latest
     steps:
@@ -197,18 +197,20 @@ jobs:
             }
           '
 
-      - name: Build macOS DMG packages
+      - name: Build macOS DMG & ZIP packages
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           npm run build:mac
           ls -lh dist/
 
-      - name: Upload macOS DMG artifacts
+      - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos-release
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/*.zip
           if-no-files-found: error
 
   build-android:
@@ -315,25 +317,16 @@ jobs:
         env:
           TAG: ${{ needs.test.outputs.tag }}
         run: |
+          set -euo pipefail
           ls -lh
-          mv "广职课表-Setup.exe" "guangzhi-schedule-${TAG}-win-x64-setup.exe"
-          mv "广职课表-Setup.msi" "guangzhi-schedule-${TAG}-win-x64.msi"
-          mv "广职课表-Electron.exe" "guangzhi-schedule-${TAG}-win-x64-portable.exe"
           mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
-          mv "guangzhi-schedule-linux-x64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
-          mv "guangzhi-schedule-linux-x64.rpm" "guangzhi-schedule-${TAG}-linux-x64.rpm"
-          mv "guangzhi-schedule-mac-arm64.dmg" "guangzhi-schedule-${TAG}-mac-arm64.dmg"
-          mv "guangzhi-schedule-mac-x64.dmg" "guangzhi-schedule-${TAG}-mac-x64.dmg"
+          for f in guangzhi-schedule-win-* guangzhi-schedule-mac-* guangzhi-schedule-linux-*; do
+            [[ -f "$f" ]] || continue
+            suffix="${f#guangzhi-schedule-}"
+            mv "$f" "guangzhi-schedule-${TAG}-${suffix}"
+          done
           ls -lh
-          sha256sum \
-            "guangzhi-schedule-${TAG}-win-x64-setup.exe" \
-            "guangzhi-schedule-${TAG}-win-x64.msi" \
-            "guangzhi-schedule-${TAG}-win-x64-portable.exe" \
-            "guangzhi-schedule-${TAG}-mac-arm64.dmg" \
-            "guangzhi-schedule-${TAG}-mac-x64.dmg" \
-            "guangzhi-schedule-${TAG}-linux-x64.deb" \
-            "guangzhi-schedule-${TAG}-linux-x64.rpm" \
-            "guangzhi-schedule-${TAG}-android.apk" > SHA256SUMS.txt
+          LC_ALL=C sha256sum guangzhi-schedule-"${TAG}"-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
@@ -355,14 +348,7 @@ jobs:
           generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
           make_latest: true
           files: |
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64-setup.exe
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64.msi
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-win-x64-portable.exe
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-mac-arm64.dmg
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-mac-x64.dmg
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-linux-x64.deb
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-linux-x64.rpm
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-android.apk
+            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-*
             release-assets/SHA256SUMS.txt
 
       - name: Warm up Worker auto-update cache
@@ -371,7 +357,7 @@ jobs:
           curl -fsSL "https://class.violet27chen.com/api/update?refresh=1" || true
 
   sync-cnb:
-    name: Publish CNB Release (8x Parallel)
+    name: Publish CNB Release (Parallel)
     needs: [test, build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
@@ -391,23 +377,14 @@ jobs:
         env:
           TAG: ${{ needs.test.outputs.tag }}
         run: |
-          mv "广职课表-Setup.exe" "guangzhi-schedule-${TAG}-win-x64-setup.exe"
-          mv "广职课表-Setup.msi" "guangzhi-schedule-${TAG}-win-x64.msi"
-          mv "广职课表-Electron.exe" "guangzhi-schedule-${TAG}-win-x64-portable.exe"
+          set -euo pipefail
           mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
-          mv "guangzhi-schedule-linux-x64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
-          mv "guangzhi-schedule-linux-x64.rpm" "guangzhi-schedule-${TAG}-linux-x64.rpm"
-          mv "guangzhi-schedule-mac-arm64.dmg" "guangzhi-schedule-${TAG}-mac-arm64.dmg"
-          mv "guangzhi-schedule-mac-x64.dmg" "guangzhi-schedule-${TAG}-mac-x64.dmg"
-          sha256sum \
-            "guangzhi-schedule-${TAG}-win-x64-setup.exe" \
-            "guangzhi-schedule-${TAG}-win-x64.msi" \
-            "guangzhi-schedule-${TAG}-win-x64-portable.exe" \
-            "guangzhi-schedule-${TAG}-mac-arm64.dmg" \
-            "guangzhi-schedule-${TAG}-mac-x64.dmg" \
-            "guangzhi-schedule-${TAG}-linux-x64.deb" \
-            "guangzhi-schedule-${TAG}-linux-x64.rpm" \
-            "guangzhi-schedule-${TAG}-android.apk" > SHA256SUMS.txt
+          for f in guangzhi-schedule-win-* guangzhi-schedule-mac-* guangzhi-schedule-linux-*; do
+            [[ -f "$f" ]] || continue
+            suffix="${f#guangzhi-schedule-}"
+            mv "$f" "guangzhi-schedule-${TAG}-${suffix}"
+          done
+          LC_ALL=C sha256sum guangzhi-schedule-"${TAG}"-* > SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
         env:
@@ -416,11 +393,11 @@ jobs:
         run: |
           node scripts/extract-release-notes.cjs "$TAG" "$REPO" release-notes.md
 
-      - name: Sync Git branch/tag & upload all 8 assets in parallel to CNB
+      - name: Sync Git branch/tag & upload all assets in parallel to CNB
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           CNB_REPO: comfyui27/gz-class
-          CNB_UPLOAD_CONCURRENCY: '9'
+          CNB_UPLOAD_CONCURRENCY: '12'
           TAG: ${{ needs.test.outputs.tag }}
           RELEASE_NAME: 广职课表 ${{ needs.test.outputs.tag }}
           PRERELEASE: ${{ inputs.prerelease == true }}
