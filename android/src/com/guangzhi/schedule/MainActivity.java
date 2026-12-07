@@ -75,7 +75,6 @@ public final class MainActivity extends Activity {
     private volatile JSONObject toast = null;
     private volatile int toastSeq = 0;
     private volatile boolean notifyEnabled = true;
-    private volatile boolean liveIslandEnabled = true;
     private volatile boolean calendarSyncEnabled = false;
     private volatile int calendarSyncedCount = 0;
     private volatile String calendarSyncNote = "";
@@ -262,7 +261,6 @@ public final class MainActivity extends Activity {
         client = new SchoolClient(store);
         SharedPreferences np = getSharedPreferences("gz_notify_prefs", MODE_PRIVATE);
         notifyEnabled = np.getBoolean("enabled", true);
-        liveIslandEnabled = np.getBoolean("live_island", true);
         calendarSyncEnabled = np.getBoolean("calendar_sync", false);
         calendarSyncedCount = np.getInt("calendar_synced_count", 0);
         ClassReminderReceiver.ensureChannel(this);
@@ -1229,7 +1227,6 @@ public final class MainActivity extends Activity {
             state.put("toast", toast == null ? JSONObject.NULL : toast);
             JSONObject notifyObj = new JSONObject();
             notifyObj.put("enabled", notifyEnabled);
-            notifyObj.put("liveIsland", liveIslandEnabled);
             notifyObj.put("calendarSync", calendarSyncEnabled);
             notifyObj.put("calendarPermOk", CalendarSync.hasPermission(this));
             notifyObj.put("calendarSyncedCount", calendarSyncedCount);
@@ -1237,11 +1234,10 @@ public final class MainActivity extends Activity {
             notifyObj.put("closeToTray", false);
             notifyObj.put("platform", "android");
             notifyObj.put("notifPermOk", hasNotificationPermission());
-            notifyObj.put("overlayOk", DynamicIslandService.canDraw(this));
+            notifyObj.put("notifListenerOk", QqNoticeListenerService.isListenerEnabled(this));
+            notifyObj.put("qqNotice", QqNoticeListenerService.getState(this));
             notifyObj.put("batteryOk", ClassReminderReceiver.isIgnoringBatteryOptimizations(this));
             notifyObj.put("exactAlarmOk", ClassReminderReceiver.canScheduleExactAlarms(this));
-            notifyObj.put("islandSupported", Build.VERSION.SDK_INT >= 36);
-            notifyObj.put("islandOk", ClassReminderReceiver.canPostPromotedNotifications(this));
             notifyObj.put("nextAlarm", ClassReminderReceiver.describeNextAlarm(this, snap, notifyEnabled));
             state.put("notify", notifyObj);
             state.put("update", buildUpdateObj());
@@ -1881,7 +1877,6 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject o = new JSONObject(json);
                 if (o.has("enabled")) notifyEnabled = o.optBoolean("enabled", true);
-                if (o.has("liveIsland")) liveIslandEnabled = o.optBoolean("liveIsland", true);
                 if (o.has("calendarSync")) {
                     boolean wantCal = o.optBoolean("calendarSync", false);
                     if (wantCal && !CalendarSync.hasPermission(MainActivity.this)) {
@@ -1910,10 +1905,8 @@ public final class MainActivity extends Activity {
                 }
                 getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit()
                         .putBoolean("enabled", notifyEnabled)
-                        .putBoolean("live_island", liveIslandEnabled)
                         .apply();
                 if (notifyEnabled) mainHandler.post(() -> requestNotificationPermissionIfNeeded());
-                if (!notifyEnabled || !liveIslandEnabled) ClassReminderReceiver.cancelIsland(MainActivity.this);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
                 publish();
             } catch (Exception ignored) { }
@@ -1955,18 +1948,50 @@ public final class MainActivity extends Activity {
         public void testNotify() {
             mainHandler.post(() -> {
                 requestNotificationPermissionIfNeeded();
-                ClassReminderReceiver.sendTest(MainActivity.this, saved, liveIslandEnabled);
-                if (liveIslandEnabled && ClassReminderReceiver.canPostPromotedNotifications(MainActivity.this)) {
-                    emitToast("ok", "已推送 Android 原生实时更新灵动岛，请查看手机顶部状态栏胶囊！");
-                } else if (liveIslandEnabled && Build.VERSION.SDK_INT >= 36 && !ClassReminderReceiver.canPostPromotedNotifications(MainActivity.this)) {
-                    emitToast("warn", "已发测试通知；你的手机支持原生灵动岛，请点上方「系统原生灵动岛（实时更新）→ 去开启」即可直接原生上岛！");
-                } else if (liveIslandEnabled && !DynamicIslandService.canDraw(MainActivity.this)) {
-                    emitToast("warn", "已发测试通知；要显示顶部黑色灵动岛胶囊，请先开启「悬浮窗（灵动岛）」权限。");
-                } else {
-                    emitToast("ok", liveIslandEnabled ? "已弹出顶部黑色灵动岛胶囊与测试通知，点击胶囊可展开！" : "已发送系统测试通知，请查看手机通知栏。");
-                }
+                ClassReminderReceiver.sendTest(MainActivity.this, saved);
+                emitToast("ok", "已发送系统测试通知，请查看手机通知栏。");
                 publish();
             });
+        }
+
+        @JavascriptInterface
+        public String qqGetState() {
+            return QqNoticeListenerService.getState(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public String qqUpdateConfig(String json) {
+            try {
+                JSONObject cur = QqNoticeListenerService.getState(MainActivity.this);
+                JSONObject o = (json != null && !json.trim().isEmpty()) ? new JSONObject(json) : new JSONObject();
+                boolean en = o.has("enabled") ? o.optBoolean("enabled", false) : cur.optBoolean("enabled", false);
+                String kw = o.has("keywords") ? o.optString("keywords", "") : cur.optString("keywords", "");
+                JSONObject next = QqNoticeListenerService.updateConfig(MainActivity.this, en, kw);
+                publish();
+                return next.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"保存 QQ 通知配置失败\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String qqGetMessages(String json) {
+            try {
+                JSONObject o = (json != null && !json.trim().isEmpty()) ? new JSONObject(json) : new JSONObject();
+                String query = o.optString("query", "");
+                int limit = o.optInt("limit", 25);
+                return QqNoticeListenerService.getMessages(MainActivity.this, query, limit).toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"messages\":[],\"error\":\"读取 QQ 通知失败\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String qqClearMessages() {
+            JSONObject next = QqNoticeListenerService.clearMessages(MainActivity.this);
+            emitToast("info", "已清空本地归档的 QQ 群通知。");
+            publish();
+            return next.toString();
         }
 
         @JavascriptInterface
@@ -1982,12 +2007,8 @@ public final class MainActivity extends Activity {
                         k = "notification";
                     }
                     Intent i;
-                    if ("promoted".equals(k) && Build.VERSION.SDK_INT >= 36) {
-                        i = new Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS");
-                        i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-                    } else if ("overlay".equals(k) && Build.VERSION.SDK_INT >= 23) {
-                        i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
-                        i.setData(Uri.parse("package:" + getPackageName()));
+                    if ("notifListener".equals(k)) {
+                        i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
                     } else if ("battery".equals(k) && Build.VERSION.SDK_INT >= 23) {
                         i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                         i.setData(Uri.parse("package:" + getPackageName()));

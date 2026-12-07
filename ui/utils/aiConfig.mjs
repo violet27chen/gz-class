@@ -268,6 +268,7 @@ export function buildLocalSystemPrompt(ctx) {
   } else {
     lines.push("【学习通状态】尚未登录学习通。若用户询问学习通作业、任务点进度或课程资料，请调用 open_chaoxing_login 工具引导登录。");
   }
+  lines.push("【QQ 班级群通知（Android 选配）】若用户询问 QQ 群消息、班级群通知、辅导员通知、调课/放假/活动通知等，主动调用 `get_qq_notices` 读取本机已归档的 QQ / TIM 通知并提炼要点；若尚未开启权限则温和引导用户在「设置 → 提醒与通知使用权」中开启。");
   return lines.join("\n\n");
 }
 
@@ -461,6 +462,20 @@ const CLIENT_AGENT_TOOLS = [
       description: "当用户尚未登录学习通但想查作业、章节进度或资料时，生成一键打开学习通登录弹窗的按钮",
       parameters: { type: "object", properties: {} }
     }
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_qq_notices",
+      description: "读取 Android 本机通过「设备和应用通知」归档的 QQ / TIM 班级群通知，支持按关键词过滤，用于总结辅导员通知、作业提醒、调停课或活动安排",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "可选关键词过滤（如群名、辅导员、作业、调课、考试）" },
+          limit: { type: "number", description: "最多返回条数，默认 20，最大 50" }
+        }
+      }
+    }
   }
 ];
 
@@ -483,7 +498,8 @@ export const TOOL_LABEL = {
   get_chaoxing_task_detail: "学习通任务内容",
   read_chaoxing_file: "读取学习通文件",
   generate_or_edit_docx: "生成 Word 文档",
-  open_chaoxing_login: "登录学习通"
+  open_chaoxing_login: "登录学习通",
+  get_qq_notices: "QQ 群通知"
 };
 
 export const CLIENT_TOOL_STATUS = {
@@ -493,7 +509,8 @@ export const CLIENT_TOOL_STATUS = {
   get_chaoxing_task_detail: "正在读取学习通任务详情…",
   read_chaoxing_file: "正在读取学习通文件内容…",
   generate_or_edit_docx: "正在生成/编辑 Word 文档…",
-  open_chaoxing_login: "正在准备学习通登录入口…"
+  open_chaoxing_login: "正在准备学习通登录入口…",
+  get_qq_notices: "正在读取 QQ 班级群通知…"
 };
 
 export async function executeClientTool(name, args, actions, toolsUsed, runtime = {}) {
@@ -971,6 +988,59 @@ export async function executeClientTool(name, args, actions, toolsUsed, runtime 
   if (name === "open_chaoxing_login") {
     actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
     return { ok: true, message: "已提供学习通登录入口按钮。" };
+  }
+
+  if (name === "get_qq_notices") {
+    const api = runtime.api;
+    if (!api?.qqGetMessages) {
+      return { ok: false, error: "当前客户端暂不支持读取 QQ 通知（仅 Android 端支持通过「设备和应用通知」本地归档）。" };
+    }
+    const query = String(args?.query || "").trim();
+    const limit = Math.max(1, Math.min(50, Number(args?.limit) || 20));
+    try {
+      const res = await api.qqGetMessages({ query, limit });
+      if (!res?.ok) {
+        return { ok: false, error: res?.error || "当前设备非 Android 端，无法读取系统 QQ 通知。" };
+      }
+      if (!res.permissionOk) {
+        return {
+          ok: false,
+          needPermission: true,
+          error: "尚未开启系统「设备和应用通知（通知使用权）」。请在应用内打开「提醒与通知使用权」弹窗，点击「通知使用权 → 去开启」并打开「QQ 群通知监听」开关。"
+        };
+      }
+      if (!res.enabled) {
+        return {
+          ok: false,
+          disabled: true,
+          error: "已获得系统通知使用权，但应用内「QQ 群通知监听」开关尚未打开。请在「提醒与通知使用权」弹窗中开启。"
+        };
+      }
+      const msgs = Array.isArray(res.messages) ? res.messages : [];
+      if (!msgs.length) {
+        return {
+          ok: true,
+          total: Number(res.total || 0),
+          messages: [],
+          message: query
+            ? `本地已归档 ${res.total || 0} 条 QQ 通知，但未匹配到包含「${query}」的消息。`
+            : "监听已开启，但目前本地还没有归档到新的 QQ 通知（开启后收到的 QQ/TIM 通知会自动归档）。"
+        };
+      }
+      return {
+        ok: true,
+        total: Number(res.total || msgs.length),
+        count: msgs.length,
+        messages: msgs.map((m) => ({
+          time: m.time || "",
+          app: m.app || "QQ",
+          title: m.title || "",
+          text: m.text || ""
+        }))
+      };
+    } catch (e) {
+      return { ok: false, error: e?.message || "读取 QQ 通知失败" };
+    }
   }
 
   return { ok: false, error: `未知工具: ${name}` };

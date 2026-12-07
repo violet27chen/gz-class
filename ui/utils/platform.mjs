@@ -304,6 +304,10 @@ export function safeApi() {
     cxTaskDetail:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
     cxReadFile:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
     cxDownloadFile:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    qqGetState:()=>Promise.resolve({ok:false,supported:false,permissionOk:false,enabled:false,keywords:"",count:0,recent:[]}),
+    qqUpdateConfig:()=>Promise.resolve({ok:false,supported:false}),
+    qqGetMessages:()=>Promise.resolve({ok:false,supported:false,messages:[],error:"当前设备非 Android 端，无法读取系统 QQ 通知"}),
+    qqClearMessages:()=>Promise.resolve({ok:false,supported:false}),
     saveBinaryFile:null
   };
 }

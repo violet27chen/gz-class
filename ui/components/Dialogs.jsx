@@ -46,6 +46,7 @@ export function LegalDialog({close}) {
         <h3>五、校园导航、后台提醒与版本更新</h3>
         <ul>
           <li><strong>位置权限</strong>：校园地图导航仅在您主动开启定位时读取位置，且仅用于本机实时路线规划与语音提示，不上传、不记录行踪轨迹。</li>
+          <li><strong>通知使用权（Android 选配）</strong>：仅在您手动开启系统「设备和应用通知」授权及应用内开关后，才会在本机私有目录中归档 QQ/TIM 班级群通知（默认屏蔽验证码、支付与红包，支持按群名关键词白名单过滤），绝不接触 QQ 账号密码，您可随时关闭或一键清空。</li>
           <li><strong>通知与更新</strong>：课前提醒与桌面端托盘后台运行完全由您在设置中自主控制；应用仅向公开代码仓库检查版本更新，不收集设备识别码或行为画像。</li>
         </ul>
       </div>
@@ -298,19 +299,19 @@ export function ShareDialog({model,api,initialTab="publish",close,openLegal,onNo
 const PERM_GUIDE_KEY="gz_perm_guide_done_v1";
 
 export function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
+  const notifListenerOk=Boolean(n.notifListenerOk || n.qqNotice?.permissionOk);
   return <div className="pref-group">
     {showNextAlarm && n.nextAlarm && <div className="pref-row">
       <div className="pref-copy"><strong>下次后台唤醒</strong></div>
       <span className="perm-val">{n.nextAlarm}</span>
     </div>}
-    {n.islandSupported && <div className="pref-row">
-      <div className="pref-copy"><strong>系统原生灵动岛（实时更新）</strong></div>
-      {n.islandOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("promoted")}>去开启</button>}
-    </div>}
-    {(!n.islandSupported || !n.islandOk) && <div className="pref-row">
-      <div className="pref-copy"><strong>{n.islandSupported ? "兼容悬浮窗胶囊（备用）" : "顶部灵动岛悬浮窗"}</strong></div>
-      {n.overlayOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("overlay")}>去授权</button>}
-    </div>}
+    <div className="pref-row">
+      <div className="pref-copy">
+        <strong>通知使用权（设备和应用通知）</strong>
+        <span>用于本地归档 QQ 班级群通知，供 AI 助手总结</span>
+      </div>
+      {notifListenerOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("notifListener")}>去开启</button>}
+    </div>
     <div className="pref-row">
       <div className="pref-copy"><strong>系统通知权限</strong></div>
       {n.notifPermOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("notifPerm")}>去授权</button>}
@@ -332,29 +333,36 @@ export function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
 
 export function PermissionGuideDialog({model,api,onSkip}) {
   const n=model.notify||{};
-  const islandReady=Boolean(n.islandSupported ? (n.islandOk || n.overlayOk) : n.overlayOk);
-  const allCoreOk=Boolean(islandReady && n.notifPermOk && n.batteryOk && n.exactAlarmOk);
-  return <Dialog title="开启提醒与灵动岛权限" close={onSkip} className="notify-dialog">
+  const allCoreOk=Boolean(n.notifPermOk && n.batteryOk && n.exactAlarmOk);
+  return <Dialog title="开启提醒与通知权限" close={onSkip} className="notify-dialog">
     <div className="notify-box">
       <AndroidPermissionChecklist n={n} api={api} showNextAlarm={false}/>
       <footer>
         <button type="button" className="btn-ghost" onClick={onSkip}>跳过</button>
         {allCoreOk
           ? <button type="button" className="btn-primary" onClick={onSkip}>进入课表</button>
-          : <button type="button" className="btn-primary" onClick={()=>api.testNotify()}>测试灵动岛</button>}
+          : <button type="button" className="btn-primary" onClick={()=>api.testNotify()}>测试系统通知</button>}
       </footer>
     </div>
   </Dialog>;
 }
 
 export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
-  const n=model.notify||{enabled:true,liveIsland:true,calendarSync:false,closeToTray:true,autoStart:false,platform:"desktop"};
+  const n=model.notify||{enabled:true,calendarSync:false,closeToTray:true,autoStart:false,platform:"desktop"};
   const isAndroid=n.platform==="android";
+  const qq=n.qqNotice||{};
+  const qqPermOk=Boolean(n.notifListenerOk || qq.permissionOk);
+  const qqEnabled=Boolean(qq.enabled);
+  const qqCount=Number(qq.count||0);
+  const qqRecent=Array.isArray(qq.recent)?qq.recent:[];
   const [calBusy,setCalBusy]=useState(false);
   const [testBusy,setTestBusy]=useState(false);
+  const [qqKw,setQqKw]=useState(String(qq.keywords||""));
+  const [qqSavedTip,setQqSavedTip]=useState(false);
+  const [qqPreviewOpen,setQqPreviewOpen]=useState(false);
+  useEffect(()=>{ setQqKw(String(qq.keywords||"")); },[qq.keywords]);
   const update=(patch)=>api.updateNotify({
     enabled:n.enabled!==false,
-    liveIsland:n.liveIsland!==false,
     closeToTray:n.closeToTray!==false,
     closeAction:n.closeAction||"ask",
     autoStart:Boolean(n.autoStart),
@@ -362,7 +370,16 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
   });
   const doCal=fn=>{ setCalBusy(true); fn?.(); setTimeout(()=>setCalBusy(false),1800); };
   const doTest=()=>{ setTestBusy(true); api.testNotify(); setTimeout(()=>setTestBusy(false),1000); };
-  return <Dialog title={isAndroid?"上课提醒与灵动岛":"提醒与偏好设置"} close={close} className="notify-dialog">
+  const toggleQq=async(on)=>{
+    await api.qqUpdateConfig?.({enabled:on,keywords:qqKw});
+    if(on && !qqPermOk) api.openSystemSetting?.("notifListener");
+  };
+  const saveQqKw=async()=>{
+    await api.qqUpdateConfig?.({enabled:qqEnabled,keywords:qqKw});
+    setQqSavedTip(true);
+    setTimeout(()=>setQqSavedTip(false),1600);
+  };
+  return <Dialog title={isAndroid?"上课提醒与通知使用权":"提醒与偏好设置"} close={close} className="notify-dialog">
     <div className="notify-box">
       <div className="pref-group">
         <label className="pref-row">
@@ -376,16 +393,6 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           }}/>
         </label>
         {isAndroid ? <>
-          <label className="pref-row">
-            <div className="pref-copy">
-              <strong>顶部灵动岛胶囊</strong>
-            </div>
-            <input type="checkbox" className="ios-switch" checked={n.liveIsland!==false} disabled={n.enabled===false} onChange={e=>{
-              const on=e.target.checked;
-              update({liveIsland:on});
-              if(on && n.overlayOk===false) api.openSystemSetting?.("overlay");
-            }}/>
-          </label>
           <label className="pref-row">
             <div className="pref-copy">
               <strong>同步到系统日历</strong>
@@ -419,6 +426,45 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
 
       {isAndroid && <>
         <div className="pref-group">
+          <label className="pref-row">
+            <div className="pref-copy">
+              <strong>QQ 群通知监听（供 AI 总结）</strong>
+              <span>仅本地归档 QQ / TIM 通知，自动屏蔽验证码与支付</span>
+            </div>
+            <input type="checkbox" className="ios-switch" checked={qqEnabled} onChange={e=>toggleQq(e.target.checked)}/>
+          </label>
+          <div className="qq-kw-row">
+            <input
+              type="text"
+              className="qq-kw-input"
+              placeholder="群名或关键词，逗号隔开（留空归档全部 QQ）"
+              value={qqKw}
+              onChange={e=>setQqKw(e.target.value)}
+            />
+            <button type="button" className="diag-btn" onClick={saveQqKw}>{qqSavedTip?"已保存":"保存"}</button>
+          </div>
+          <div className="pref-row" style={{cursor:"default"}}>
+            <div className="pref-copy">
+              <strong>本地归档：{qqCount} 条</strong>
+              <span>{qqPermOk ? (qqEnabled ? "监听中 · 可直接向 AI 询问班级群最新通知" : "已授权 · 打开上方开关即可开始归档") : "需先在「设备和应用通知」中开启广职课表"}</span>
+            </div>
+            <div className="qq-row-actions">
+              {qqCount>0 && <button type="button" className="diag-btn" onClick={()=>setQqPreviewOpen(v=>!v)}>{qqPreviewOpen?"收起":"查看"}</button>}
+              {qqCount>0 && <button type="button" className="diag-btn warn" onClick={()=>api.qqClearMessages?.()}>清空</button>}
+            </div>
+          </div>
+          {qqPreviewOpen && qqRecent.length>0 && <div className="qq-recent-list">
+            {qqRecent.slice(0,10).map((m,idx)=><div key={m.id||idx} className="qq-recent-item">
+              <div className="qq-recent-head">
+                <strong>{m.title||"QQ 通知"}</strong>
+                <span>{m.time||""}</span>
+              </div>
+              <p>{m.text||""}</p>
+            </div>)}
+          </div>}
+        </div>
+
+        <div className="pref-group">
           <button type="button" className="pref-action" disabled={calBusy} onClick={()=>doCal(()=>api.syncCalendarNow?.())}>
             <span>{calBusy?<Spinner size={14}/>:<Icon name="calendar" size={15}/>}{calBusy?"同步日历中…":`立即同步系统日历${n.calendarSyncedCount>0?`（已同步 ${n.calendarSyncedCount} 节）`:""}`}</span>
             <Icon name="right" size={14}/>
@@ -447,7 +493,7 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
 
       <footer>
         <button type="button" className="btn-ghost" disabled={testBusy} onClick={doTest}>
-          {testBusy?<><Spinner size={14}/>发送中…</>:<><Icon name="bell" size={14}/>{isAndroid?"测试灵动岛与通知":"测试系统通知"}</>}
+          {testBusy?<><Spinner size={14}/>发送中…</>:<><Icon name="bell" size={14}/>测试系统通知</>}
         </button>
         <button type="button" className="btn-primary" onClick={close}>完成</button>
       </footer>
