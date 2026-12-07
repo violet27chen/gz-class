@@ -917,6 +917,22 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
   assert.match(jByName.reply, /3-4节/);
   assert.doesNotMatch(jByName.reply, /8-9节/);
 
+  // 2.7 验证晚上 20:15 询问「今天还有什么课」时绝不返回已结束的早课/下午课
+  const eveningCtx = {
+    ...sampleCtx,
+    now: { date: "2026-06-15", time: "20:15", day: 0, week: 15 }
+  };
+  const rEvening = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content: "今天还有什么课？" }], context: eveningCtx })
+  }), {});
+  const jEvening = await rEvening.json();
+  assert.equal(jEvening.ok, true);
+  assert.match(jEvening.reply, /没有剩余课程/);
+  assert.doesNotMatch(jEvening.reply, /思政课4/);
+  assert.doesNotMatch(jEvening.reply, /Python 数据分析/);
+
   // 3. 配置 AI_API_KEY 后：验证 OpenAI 兼容多轮 Tool Calling（查课表 + 导航 + 加考试）
   const origFetch = globalThis.fetch;
   let llmRound = 0;

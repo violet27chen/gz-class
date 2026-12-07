@@ -1,6 +1,6 @@
 // AI Provider Presets (2026 Latest Official Endpoints & Models), Local Config Storage,
 // and Direct OpenAI-Compatible Streaming Client for zero-proxy domestic low-latency replies.
-import { lessonsForView, weekday } from "../clock.mjs";
+import { GZ_DEFAULT_BELLS, lessonsForView, periods, weekday } from "../clock.mjs";
 import { matchChaoxingCourse, readCxBindings } from "../components/ChaoxingPanel.jsx";
 import { base64ToUint8, buildDocxBytes, editDocxInPlace, uint8ToBase64 } from "./docxBuilder.mjs";
 import {
@@ -162,8 +162,36 @@ function formatFallbackNow() {
   }
 }
 
-function fmtLessonLine(l, statusTag = "") {
-  return `${statusTag ? statusTag + " " : ""}${l.Day || ""}${l.Period || ""} ${l.Name || ""}${l.Room ? "@" + l.Room : ""}${l.Floor ? "(" + l.Floor + ")" : ""}${l.Teacher ? " 教师:" + l.Teacher : ""}${l.Starts ? ` ${l.Starts}-${l.Ends || ""}` : ""}${l.IsExam ? " [考试]" : ""}${l.Note ? " 备注:" + l.Note : ""}`;
+function getTimePeriodLabel(timeStr) {
+  const h = Number(String(timeStr || "").slice(0, 2));
+  if (!Number.isFinite(h)) return "";
+  if (h < 6) return "凌晨";
+  if (h < 9) return "早上";
+  if (h < 12) return "上午";
+  if (h < 14) return "中午";
+  if (h < 18) return "下午";
+  if (h < 19) return "傍晚";
+  return "晚上";
+}
+
+function resolveLessonTimes(l, bells) {
+  let start = String(l?.Starts || "").trim();
+  let end = String(l?.Ends || "").trim();
+  if (!start || !end) {
+    const ps = periods(l?.Period || "");
+    if (ps.length) {
+      const b1 = bells?.[ps[0]] || GZ_DEFAULT_BELLS[ps[0]];
+      const b2 = bells?.[ps[ps.length - 1]] || GZ_DEFAULT_BELLS[ps[ps.length - 1]];
+      if (!start && b1) start = String(b1.Start || b1.start || (Array.isArray(b1) ? b1[0] : "") || "").trim();
+      if (!end && b2) end = String(b2.End || b2.end || (Array.isArray(b2) ? b2[1] : "") || "").trim();
+    }
+  }
+  return { start, end };
+}
+
+function fmtLessonLine(l, statusTag = "", bells = null) {
+  const { start, end } = resolveLessonTimes(l, bells);
+  return `${statusTag ? statusTag + " " : ""}${l.Day || ""}${l.Period || ""} ${l.Name || ""}${l.Room ? "@" + l.Room : ""}${l.Floor ? "(" + l.Floor + ")" : ""}${l.Teacher ? " 教师:" + l.Teacher : ""}${start ? ` ${start}-${end || ""}` : ""}${l.IsExam ? " [考试]" : ""}${l.Note ? " 备注:" + l.Note : ""}`;
 }
 
 function periodOrder(p) {
@@ -171,10 +199,11 @@ function periodOrder(p) {
   return m ? Number(m[0]) : 99;
 }
 
-function timeStatusTag(l, timeStr) {
-  if (!timeStr || !l.Starts || !l.Ends) return "";
-  if (timeStr >= l.Ends) return "[已结束]";
-  if (timeStr >= l.Starts) return "[正在上课]";
+function timeStatusTag(l, timeStr, bells = null) {
+  const { start, end } = resolveLessonTimes(l, bells);
+  if (!timeStr || !start || !end) return "";
+  if (timeStr >= end) return "[已结束]";
+  if (timeStr >= start) return "[正在上课]";
   return "[未开始]";
 }
 
@@ -191,10 +220,12 @@ export function buildLocalSystemPrompt(ctx) {
   const friends = Array.isArray(ctx?.compareFriends) ? ctx.compareFriends : [];
   const bells = ctx?.bells && typeof ctx.bells === "object" ? ctx.bells : null;
 
+  const periodLabel = getTimePeriodLabel(timeStr);
+
   const lines = [
     "你是「广职课表」的 AI 课表助手（广西职业技术大学），请用简洁、自然、准确的中文回答学生问题。需要导航、添加日程/考试、保存课程备注、查南宁校园天气、查学习通课程/任务/章节进度/资料、打开双人对比或读取好友共享链接时，请直接调用对应工具。当用户附带 Word(.docx) 或文本文档内容时，请结合文档正文准确总结、提炼要点或回答问题。",
     "【本校权威概况（用户默认即本校师生，问学校信息/简介/校训/地址/专业/学院时直接基于以下信息作答，无需反问校名）】\n- 学校全称：广西职业技术大学（简称广职大/广职，原广西职业技术学院），公办本科层次职业学校，学校标识码 4145011773，由广西壮族自治区人民政府领导管理。\n- 历史沿革：始建于 1965 年广西劳动大学，历经广西农学院热带作物分院、广西农垦职工大学、广西农工商职业大学；1998 年改制为广西职业技术学院；2026 年 5 月 28 日经教育部（教发函〔2026〕430号）批准正式升格设立广西职业技术大学。\n- 校训：以德立人、以技立业；办学特色：国家「双高计划」建设单位、国家优质高职院校、国家乡村振兴人才培养优质校，「以农为基、以工为主、农工融合」。\n- 地址与官网：广西南宁市江南区明阳大道 19 号（邮编 530226），占地约 2168.5 亩；官网 https://gxpu.edu.cn/ 。\n- 主要学院：农业工程学院、智能制造学院、大数据学院、商学院、物流学院、艺术设计学院、传媒学院、康养学院、马克思主义学院、通识教育学院等。\n- 首批职业本科专业（5个）：茶叶生产与应用技术、食品工程技术、现代物流管理、自动化技术与应用、数据安全技术与管理。\n- 校园主要建筑：1-4号教学楼（含2-1T/2T/3T阶梯教室）、实训楼、产教融合楼、图书馆、文体馆、田径场、食堂与宿舍区（支持校内步行导航）。",
-    `当前真实北京时间：${dateStr} ${dayLabel} ${timeStr}${week > 0 ? `（当前为本学期第 ${week} 周）` : ""}。涉及今天、明天或本周课表时，必须严格以下方程序已精确过滤好的「今天 / 明天 / 本周真实课表」为准，绝不自行凭原始全学期列表重复拼接或臆测时间冲突。`
+    `当前真实北京时间：${dateStr} ${dayLabel} ${periodLabel} ${timeStr}${week > 0 ? `（当前为本学期第 ${week} 周）` : ""}。核心时间规则：涉及今天、明天或本周课表时，必须严格以下方程序计算好的时间状态为准；当用户问「今天还有什么课 / 接下来有什么课 / 下节课是什么 / 晚上有没有课」时，必须**只回答「今天剩余未结束的课」（状态为 [正在上课] 或 [未开始]）**，绝不能把已经上完（[已结束]）的早课、上午课或下午课当成剩余课程汇报！如果今天剩余未结束的课为 0 节，直接明确回答「当前已到 ${timeStr}，今天已经没有剩余课程了」。仅当用户明确询问「今天一共有哪些课 / 今天上过什么课」时，才列出全天课程并注明已结束。`
   ];
   const className = student.className || student.ClassName || "";
   if (student.Name || className || ctx?.term) {
@@ -229,19 +260,24 @@ export function buildLocalSystemPrompt(ctx) {
         ? tmrPool.filter((l) => weekday(l.Day) === tmrIdx).sort((a, b) => periodOrder(a.Period) - periodOrder(b.Period))
         : [];
 
+      const remainingToday = todayList.filter((l) => timeStatusTag(l, timeStr, bells) !== "[已结束]");
       lines.push(
-        `【今天真实课表（${dayLabel}，第 ${week} 周，共 ${todayList.length} 节，程序已精确过滤单双周与周次）】\n` +
-        (todayList.length ? todayList.map((l) => fmtLessonLine(l, timeStatusTag(l, timeStr))).join("\n") : "今天无课。")
+        `【今天剩余未结束的课（当前 ${periodLabel}${timeStr} 之后，共 ${remainingToday.length} 节，问「今天还有什么课」时只能参考这里）】\n` +
+        (remainingToday.length ? remainingToday.map((l) => fmtLessonLine(l, timeStatusTag(l, timeStr, bells), bells)).join("\n") : `当前已到 ${periodLabel}${timeStr}，今天已无剩余课程。`)
+      );
+      lines.push(
+        `【今天全天完整课表（${dayLabel}，第 ${week} 周，共 ${todayList.length} 节，含已结束课程，仅在问全天课表时参考）】\n` +
+        (todayList.length ? todayList.map((l) => fmtLessonLine(l, timeStatusTag(l, timeStr, bells), bells)).join("\n") : "今天无课。")
       );
       if (tmrIdx >= 0) {
         lines.push(
           `【明天真实课表（${DAY_NAMES[tmrIdx]}，第 ${tmrWeek} 周，共 ${tmrList.length} 节）】\n` +
-          (tmrList.length ? tmrList.map((l) => fmtLessonLine(l)).join("\n") : "明天无课。")
+          (tmrList.length ? tmrList.map((l) => fmtLessonLine(l, "", bells)).join("\n") : "明天无课。")
         );
       }
       lines.push(
         `【本周全部真实课表（第 ${week} 周，共 ${thisWeek.length} 节）】\n` +
-        (thisWeek.length ? thisWeek.map((l) => fmtLessonLine(l)).join("\n") : "本周无课。")
+        (thisWeek.length ? thisWeek.map((l) => fmtLessonLine(l, "", bells)).join("\n") : "本周无课。")
       );
     }
     const compact = lessons.slice(0, 140).map((l) =>

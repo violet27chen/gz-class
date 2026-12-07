@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { campusTime, weekNumber } from "../clock.mjs";
 import { AI_CHAT_API_URL, copyText, formatBytes } from "../utils/platform.mjs";
 import { base64ToUint8 } from "../utils/docxBuilder.mjs";
 import { Icon, Spinner } from "./Primitives.jsx";
@@ -680,6 +681,20 @@ export function AiAssistantPanel({
     };
 
     try {
+      const liveNow = campusTime(Date.now());
+      const liveWeek = contextPayload?.monday
+        ? (weekNumber(contextPayload.monday, liveNow.date) || contextPayload?.now?.week || 0)
+        : (contextPayload?.now?.week || 0);
+      const liveContextPayload = {
+        ...(contextPayload || {}),
+        now: {
+          date: liveNow.date,
+          time: liveNow.time,
+          day: liveNow.day,
+          week: liveWeek
+        }
+      };
+
       const apiMsgs = baseHistory
         .filter((m) => m.role === "user" || m.role === "assistant")
         .slice(-12)
@@ -701,7 +716,7 @@ export function AiAssistantPanel({
         const directRes = await streamDirectOpenAi({
           cfg: aiConfig,
           messages: apiMsgs,
-          contextPayload,
+          contextPayload: liveContextPayload,
           api,
           cxState,
           signal: ctrl.signal,
@@ -765,7 +780,7 @@ export function AiAssistantPanel({
           headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
           body: JSON.stringify({
             messages: loopMsgs,
-            context: contextPayload,
+            context: liveContextPayload,
             stream: true,
             clientTools: true
           }),

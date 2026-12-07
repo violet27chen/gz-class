@@ -731,6 +731,70 @@ function App() {
     setSelectedDay(now.day);
   };
 
+  // 手机端左右滑动切换：周视图切上下周，日视图切前后天
+  const swipeRef=useRef({active:false,lock:null,x0:0,y0:0,t0:0,dx:0});
+  const [swipeDx,setSwipeDx]=useState(0);
+  const [swipeAnim,setSwipeAnim]=useState("");
+  const swipeAnimTimerRef=useRef(0);
+  const canMobileSwipe=isMobile && (mobileTab==="day" || mobileTab==="week") && view!=="all";
+
+  const triggerSwipeAnim=dir=>{
+    if(layout.reduceMotion) return;
+    if(swipeAnimTimerRef.current) clearTimeout(swipeAnimTimerRef.current);
+    setSwipeAnim("");
+    requestAnimationFrame(()=>{
+      setSwipeAnim(dir>0 ? "swipe-in-next" : "swipe-in-prev");
+      swipeAnimTimerRef.current=setTimeout(()=>setSwipeAnim(""),240);
+    });
+  };
+  const onCanvasTouchStart=e=>{
+    if(!canMobileSwipe || e.touches.length!==1 || document.querySelector("dialog[open]")) return;
+    const t=e.touches[0];
+    swipeRef.current={active:true,lock:null,x0:t.clientX,y0:t.clientY,t0:Date.now(),dx:0};
+  };
+  const onCanvasTouchMove=e=>{
+    const s=swipeRef.current;
+    if(!s.active || e.touches.length!==1) return;
+    const t=e.touches[0];
+    const dx=t.clientX-s.x0;
+    const dy=t.clientY-s.y0;
+    if(!s.lock) {
+      if(Math.abs(dx)<10 && Math.abs(dy)<10) return;
+      if(Math.abs(dx)>Math.abs(dy)*1.2) {
+        s.lock="h";
+      } else {
+        s.lock="v";
+        s.active=false;
+        return;
+      }
+    }
+    if(s.lock==="h") {
+      s.dx=dx;
+      if(!layout.reduceMotion) {
+        const damped=Math.max(-46,Math.min(46,dx*0.32));
+        setSwipeDx(damped);
+      }
+    }
+  };
+  const onCanvasTouchEnd=()=>{
+    const s=swipeRef.current;
+    swipeRef.current={active:false,lock:null,x0:0,y0:0,t0:0,dx:0};
+    setSwipeDx(0);
+    if(!s.active || s.lock!=="h") return;
+    const dt=Date.now()-s.t0;
+    const absX=Math.abs(s.dx);
+    if(absX>=48 || (absX>=28 && dt<260)) {
+      const delta=s.dx<0 ? 1 : -1;
+      if(mobileTab==="week") stepWeek(delta);
+      else stepDay(delta);
+      triggerSwipeAnim(delta);
+    }
+  };
+  const onCanvasTouchCancel=()=>{
+    swipeRef.current={active:false,lock:null,x0:0,y0:0,t0:0,dx:0};
+    setSwipeDx(0);
+  };
+
   // 桌面快捷键：Esc 关闭 Inspector，左右键按视图切天/切周，T 回本周今天
   useEffect(()=>{
     const onKey=e=>{
@@ -1123,7 +1187,14 @@ function App() {
       </button>}
 
       <div className="stage">
-        <div className="canvas-pane">
+        <div
+          className={"canvas-pane"+(swipeAnim?" "+swipeAnim:"")}
+          style={swipeDx ? {transform:`translate3d(${swipeDx}px,0,0)`,transition:"none"} : undefined}
+          onTouchStart={onCanvasTouchStart}
+          onTouchMove={onCanvasTouchMove}
+          onTouchEnd={onCanvasTouchEnd}
+          onTouchCancel={onCanvasTouchCancel}
+        >
           {isMobile && mobileTab==="ai" ? (
             <AiAssistantPanel
               inline={true}

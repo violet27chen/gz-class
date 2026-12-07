@@ -9,6 +9,61 @@ const MAX_TOOL_ROUNDS = 6;
 
 const DAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
+const GZ_DEFAULT_BELLS = {
+  1: { Start: "08:00", End: "08:40" },
+  2: { Start: "08:45", End: "09:25" },
+  3: { Start: "09:45", End: "10:25" },
+  4: { Start: "10:30", End: "11:10" },
+  5: { Start: "11:20", End: "12:00" },
+  6: { Start: "14:00", End: "14:40" },
+  7: { Start: "14:45", End: "15:25" },
+  8: { Start: "15:45", End: "16:25" },
+  9: { Start: "16:30", End: "17:10" },
+  10: { Start: "19:00", End: "19:40" },
+  11: { Start: "19:45", End: "20:25" },
+  12: { Start: "20:35", End: "21:15" },
+  13: { Start: "21:20", End: "22:00" }
+};
+
+function getBeijingNow() {
+  const d = new Date(Date.now() + 8 * 3600000);
+  return {
+    date: d.toISOString().slice(0, 10),
+    time: d.toISOString().slice(11, 16),
+    day: (d.getUTCDay() + 6) % 7
+  };
+}
+
+function resolveCtxNow(ctx) {
+  const fb = getBeijingNow();
+  const n = ctx?.now || {};
+  return {
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(n.date || "")) ? String(n.date) : fb.date,
+    time: /^\d{2}:\d{2}$/.test(String(n.time || "")) ? String(n.time) : fb.time,
+    day: Number.isInteger(n.day) && n.day >= 0 && n.day <= 6 ? n.day : fb.day,
+    week: Number(n.week || 0)
+  };
+}
+
+function getTimePeriodLabel(timeStr) {
+  const h = Number(String(timeStr || "").slice(0, 2));
+  if (!Number.isFinite(h)) return "";
+  if (h < 6) return "凌晨";
+  if (h < 9) return "早上";
+  if (h < 12) return "上午";
+  if (h < 14) return "中午";
+  if (h < 18) return "下午";
+  if (h < 19) return "傍晚";
+  return "晚上";
+}
+
+function resolveLessonStatus(start, end, nowTime) {
+  if (!nowTime || !start || !end) return "";
+  if (nowTime >= end) return "已结束";
+  if (nowTime >= start) return "正在上课";
+  return "未开始";
+}
+
 const GXPU_SCHOOL_PROFILE = [
   "【本校权威概况（广西职业技术大学 / 原广西职业技术学院，用户默认即本校师生，无需反问确认校名）】",
   "- 学校全称：广西职业技术大学（简称广职大/广职），公办本科层次职业学校，学校标识码 4145011773，由广西壮族自治区人民政府领导管理。",
@@ -45,6 +100,10 @@ const AGENT_TOOLS = [
           onlyExams: {
             type: "boolean",
             description: "可选，true 表示仅查询考试安排"
+          },
+          onlyRemaining: {
+            type: "boolean",
+            description: "可选，查今天课表且用户问「今天还有什么课 / 接下来有什么课 / 下节课 / 晚上有没有课」时传 true，仅返回当前时间尚未结束的课程"
           }
         }
       }
@@ -380,12 +439,16 @@ function resolveTargetDay(dayArg, nowDay) {
 
 function formatLessonRow(l, bells) {
   const ps = parsePeriods(l.Period);
-  const start = l.Starts || (ps.length && bells?.[ps[0]]?.Start) || "";
-  const end = l.Ends || (ps.length && bells?.[ps[ps.length - 1]]?.End) || "";
+  const b1 = ps.length ? (bells?.[ps[0]] || GZ_DEFAULT_BELLS[ps[0]]) : null;
+  const b2 = ps.length ? (bells?.[ps[ps.length - 1]] || GZ_DEFAULT_BELLS[ps[ps.length - 1]]) : null;
+  const start = l.Starts || b1?.Start || b1?.start || "";
+  const end = l.Ends || b2?.End || b2?.end || "";
   return {
     name: l.Name,
     day: l.Day,
     period: l.Period,
+    start,
+    end,
     time: start && end ? `${start}-${end}` : (start || ""),
     room: l.Room || "地点待定",
     floor: l.Floor || "",
@@ -399,8 +462,10 @@ function formatLessonRow(l, bells) {
 function execQuerySchedule(args, ctx) {
   const lessons = Array.isArray(ctx?.lessons) ? ctx.lessons : [];
   const bells = ctx?.bells || {};
-  const nowDay = Number.isInteger(ctx?.now?.day) ? ctx.now.day : 0;
-  const curWeek = Number(ctx?.now?.week || 0);
+  const liveNow = resolveCtxNow(ctx);
+  const nowDay = liveNow.day;
+  const curWeek = liveNow.week;
+  const nowTime = liveNow.time;
   const { dayIdx, weekDelta } = resolveTargetDay(args?.day, nowDay);
   let targetWeek = resolveTargetWeek(args?.week, curWeek);
   if (targetWeek > 0 && weekDelta > 0 && (!args?.week || args.week === "current")) {
@@ -408,6 +473,8 @@ function execQuerySchedule(args, ctx) {
   }
   const kw = String(args?.keyword || "").trim().toLowerCase();
   const onlyExams = Boolean(args?.onlyExams);
+  const onlyRemaining = Boolean(args?.onlyRemaining);
+  const isToday = dayIdx === nowDay && (!targetWeek || !curWeek || targetWeek === curWeek);
 
   const matched = lessons
     .filter((l) => {
@@ -421,13 +488,37 @@ function execQuerySchedule(args, ctx) {
       }
       return true;
     })
-    .map((l) => ({
-      ...formatLessonRow(l, bells),
-      _day: parseWeekday(l.Day),
-      _p: parsePeriods(l.Period)[0] || 99
-    }))
+    .map((l) => {
+      const row = formatLessonRow(l, bells);
+      const status = isToday ? resolveLessonStatus(row.start, row.end, nowTime) : "";
+      return {
+        ...row,
+        ...(status ? { status } : {}),
+        _day: parseWeekday(l.Day),
+        _p: parsePeriods(l.Period)[0] || 99
+      };
+    })
     .sort((a, b) => a._day - b._day || a._p - b._p)
-    .map(({ _day, _p, ...rest }) => rest);
+    .map(({ _day, _p, start, end, ...rest }) => rest);
+
+  if (isToday) {
+    const remainingLessons = matched.filter((l) => l.status !== "已结束");
+    const endedCount = matched.length - remainingLessons.length;
+    const outLessons = onlyRemaining ? remainingLessons : matched;
+    return {
+      week: targetWeek || "全部周",
+      day: DAY_NAMES[dayIdx],
+      isToday: true,
+      currentTime: nowTime,
+      timePeriod: getTimePeriodLabel(nowTime),
+      totalTodayCount: matched.length,
+      endedCount,
+      remainingCount: remainingLessons.length,
+      count: outLessons.length,
+      lessons: outLessons.slice(0, 40),
+      remainingLessons: remainingLessons.slice(0, 20)
+    };
+  }
 
   return {
     week: targetWeek || "全部周",
@@ -776,8 +867,9 @@ async function execWebSearch(query, env) {
 }
 
 function buildSystemPrompt(ctx, clientToolsEnabled = false) {
-  const now = ctx?.now || {};
+  const now = resolveCtxNow(ctx);
   const dayLabel = Number.isInteger(now.day) && DAY_NAMES[now.day] ? DAY_NAMES[now.day] : "";
+  const periodLabel = getTimePeriodLabel(now.time);
   const term = ctx?.term || "当前学期";
   const cls = ctx?.student?.className || "";
   const count = Array.isArray(ctx?.lessons) ? ctx.lessons.length : 0;
@@ -793,11 +885,11 @@ function buildSystemPrompt(ctx, clientToolsEnabled = false) {
 
   const rules = [
     "你是「广职课表」内置的 AI 校园课表助手（服务广西职业技术大学师生）。",
-    `当前北京时间：${now.date || "未知日期"} ${now.time || ""}（${dayLabel}），当前第 ${now.week || "未知"} 周，学期：${term}${cls ? `，班级：${cls}` : ""}，用户课表共 ${count} 条课程记录${peer}。`,
+    `当前北京时间：${now.date} ${periodLabel} ${now.time}（${dayLabel}），当前第 ${now.week || "未知"} 周，学期：${term}${cls ? `，班级：${cls}` : ""}，用户课表共 ${count} 条课程记录${peer}。`,
     cxHint,
     GXPU_SCHOOL_PROFILE,
     "工作原则（由你自主判断需要调用的工具，可以多步串联调用，不要让用户重复提供已可查询的信息）：",
-    "1. 回答课表、空闲时间、老师、教室、楼层问题时，优先调用 `query_schedule` 或 `find_free_slots` 核对真实数据，绝不编造课程。",
+    `1. 回答课表、空闲时间、老师、教室、楼层问题时，优先调用 \`query_schedule\` 或 \`find_free_slots\` 核对真实数据，绝不编造课程。**严格遵守当前时间（${periodLabel} ${now.time}）**：当用户问「今天还有什么课 / 接下来有什么课 / 下节课是什么 / 晚上有没有课」时，调用 \`query_schedule(day:'today', onlyRemaining:true)\`，**只回答尚未结束（status 为 正在上课 或 未开始）的课程**，绝不把已经上完（status 为 已结束）的早课、上午课或下午课当成「还有的课」汇报！若 \`remainingCount === 0\`，直接明确告知「当前已到 ${periodLabel}${now.time}，今天已经没有剩余课程了」；仅当用户明确问「今天一共有哪些课 / 今天上过什么课」时才列出全天课程并注明已结束。`,
     "2. 只要用户提到「舍友、室友、对象、同学、朋友、一起、两个人」或提到任何人的名字想看共同空课/约饭/自习（即使没有发链接），直接调用 `find_common_free_slots` 并传给 `friendName`。",
     "3. 涉及实时天气或出行建议时调用 `get_campus_weather`；涉及校外实时资讯或百科知识时调用 `web_search`。",
     "4. 当用户要求「导航去某教室/教学楼」时调用 `open_campus_navigation`；要求「添加考试/自定义课程」时调用 `add_schedule_item`；要求「给某门课加备注」时调用 `save_course_note`。"
@@ -998,8 +1090,17 @@ async function runBuiltinFallbackAgent(lastUserText, ctx, env) {
     const weekMatch = q.match(/第?\s*(\d+)\s*周/);
     const weekArg = weekMatch ? weekMatch[1] : (/下周/.test(q) ? "next" : "current");
     const onlyExams = /考试|测验/.test(q);
-    const res = await runTool("query_schedule", { day: dayArg, week: weekArg, onlyExams }, ctx, env, actions, toolsUsed);
+    const onlyRemaining = dayArg === "today" && /还有|接下来|剩余|下节|晚上|后面/.test(q);
+    const res = await runTool("query_schedule", { day: dayArg, week: weekArg, onlyExams, onlyRemaining }, ctx, env, actions, toolsUsed);
     if (!res.count) {
+      if (onlyRemaining && res.isToday) {
+        return {
+          reply: `当前已到 **${res.timePeriod || ""}${res.currentTime || ""}**，今天（${res.day}）已经没有剩余${onlyExams ? "考试" : "课程"}了，可以安心休息或自由安排时间。`,
+          actions,
+          toolsUsed,
+          mode: "builtin"
+        };
+      }
       return {
         reply: `第 **${res.week}** 周 **${res.day}** 暂无匹配的${onlyExams ? "考试" : "课程"}安排，可以好好安排自习或休息。`,
         actions,
@@ -1007,9 +1108,11 @@ async function runBuiltinFallbackAgent(lastUserText, ctx, env) {
         mode: "builtin"
       };
     }
-    const lines = res.lessons.slice(0, 12).map((l) => `- **${l.day} ${l.period}**${l.time ? `（${l.time}）` : ""}：**${l.name}** · ${l.room}${l.floor ? `（${l.floor}）` : ""}${l.teacher ? ` · ${l.teacher}` : ""}`);
+    const lines = res.lessons.slice(0, 12).map((l) => `- ${l.status ? `[${l.status}] ` : ""}**${l.day} ${l.period}**${l.time ? `（${l.time}）` : ""}：**${l.name}** · ${l.room}${l.floor ? `（${l.floor}）` : ""}${l.teacher ? ` · ${l.teacher}` : ""}`);
     return {
-      reply: `为你查到第 **${res.week}** 周 **${res.day}** 共 **${res.count}** 条安排：\n${lines.join("\n")}`,
+      reply: onlyRemaining && res.isToday
+        ? `当前 **${res.timePeriod || ""}${res.currentTime || ""}**，今天（${res.day}）剩余 **${res.count}** 节未结束课程：\n${lines.join("\n")}`
+        : `为你查到第 **${res.week}** 周 **${res.day}** 共 **${res.count}** 条安排：\n${lines.join("\n")}`,
       actions,
       toolsUsed,
       mode: "builtin"
