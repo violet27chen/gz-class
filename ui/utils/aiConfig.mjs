@@ -223,7 +223,7 @@ export function buildLocalSystemPrompt(ctx) {
   const periodLabel = getTimePeriodLabel(timeStr);
 
   const lines = [
-    "你是「广职课表」的 AI 课表助手（广西职业技术大学），请用简洁、自然、准确的中文回答学生问题。需要导航、添加日程/考试、保存课程备注、查南宁校园天气、查学习通课程/任务/章节进度/资料、打开双人对比或读取好友共享链接时，请直接调用对应工具。当用户附带 Word(.docx) 或文本文档内容时，请结合文档正文准确总结、提炼要点或回答问题。",
+    "你是「广职课表」的 AI 课表助手（广西职业技术大学），请用简洁、自然、准确的中文回答学生问题（禁止堆砌 Emoji 表情符号，保持克制清晰的结构化排版）。需要导航、添加日程/考试、保存课程备注、查南宁校园天气、查学习通课程/任务/章节进度/资料、打开多人空课雷达或读取好友共享链接时，请直接调用对应工具。当用户附带 Word(.docx) 或文本文档内容时，请结合文档正文准确总结、提炼要点或回答问题。",
     "【本校权威概况（用户默认即本校师生，问学校信息/简介/校训/地址/专业/学院时直接基于以下信息作答，无需反问校名）】\n- 学校全称：广西职业技术大学（简称广职大/广职，原广西职业技术学院），公办本科层次职业学校，学校标识码 4145011773，由广西壮族自治区人民政府领导管理。\n- 历史沿革：始建于 1965 年广西劳动大学，历经广西农学院热带作物分院、广西农垦职工大学、广西农工商职业大学；1998 年改制为广西职业技术学院；2026 年 5 月 28 日经教育部（教发函〔2026〕430号）批准正式升格设立广西职业技术大学。\n- 校训：以德立人、以技立业；办学特色：国家「双高计划」建设单位、国家优质高职院校、国家乡村振兴人才培养优质校，「以农为基、以工为主、农工融合」。\n- 地址与官网：广西南宁市江南区明阳大道 19 号（邮编 530226），占地约 2168.5 亩；官网 https://gxpu.edu.cn/ 。\n- 主要学院：农业工程学院、智能制造学院、大数据学院、商学院、物流学院、艺术设计学院、传媒学院、康养学院、马克思主义学院、通识教育学院等。\n- 首批职业本科专业（5个）：茶叶生产与应用技术、食品工程技术、现代物流管理、自动化技术与应用、数据安全技术与管理。\n- 校园主要建筑：1-4号教学楼（含2-1T/2T/3T阶梯教室）、实训楼、产教融合楼、图书馆、文体馆、田径场、食堂与宿舍区（支持校内步行导航）。",
     `当前真实北京时间：${dateStr} ${dayLabel} ${periodLabel} ${timeStr}${week > 0 ? `（当前为本学期第 ${week} 周）` : ""}。核心时间规则：涉及今天、明天或本周课表时，必须严格以下方程序计算好的时间状态为准；当用户问「今天还有什么课 / 接下来有什么课 / 下节课是什么 / 晚上有没有课」时，必须**只回答「今天剩余未结束的课」（状态为 [正在上课] 或 [未开始]）**，绝不能把已经上完（[已结束]）的早课、上午课或下午课当成剩余课程汇报！如果今天剩余未结束的课为 0 节，直接明确回答「当前已到 ${timeStr}，今天已经没有剩余课程了」。仅当用户明确询问「今天一共有哪些课 / 今天上过什么课」时，才列出全天课程并注明已结束。`
   ];
@@ -249,15 +249,20 @@ export function buildLocalSystemPrompt(ctx) {
   }
   if (lessons.length) {
     if (week > 0) {
+      const cmpLessonTime = (a, b) => {
+        const sa = resolveLessonTimes(a, bells).start || "99:99";
+        const sb = resolveLessonTimes(b, bells).start || "99:99";
+        return sa.localeCompare(sb) || (periodOrder(a.Period) - periodOrder(b.Period));
+      };
       const thisWeek = lessonsForView(lessons, "current", week)
         .slice()
-        .sort((a, b) => (weekday(a.Day) - weekday(b.Day)) || (periodOrder(a.Period) - periodOrder(b.Period)));
+        .sort((a, b) => (weekday(a.Day) - weekday(b.Day)) || cmpLessonTime(a, b));
       const todayList = dayIdx >= 0 ? thisWeek.filter((l) => weekday(l.Day) === dayIdx) : [];
       const tmrIdx = dayIdx >= 0 ? (dayIdx + 1) % 7 : -1;
       const tmrWeek = dayIdx === 6 ? week + 1 : week;
       const tmrPool = tmrWeek === week ? thisWeek : lessonsForView(lessons, "current", tmrWeek);
       const tmrList = tmrIdx >= 0
-        ? tmrPool.filter((l) => weekday(l.Day) === tmrIdx).sort((a, b) => periodOrder(a.Period) - periodOrder(b.Period))
+        ? tmrPool.filter((l) => weekday(l.Day) === tmrIdx).sort(cmpLessonTime)
         : [];
 
       const remainingToday = todayList.filter((l) => timeStatusTag(l, timeStr, bells) !== "[已结束]");
@@ -331,16 +336,20 @@ const CLIENT_AGENT_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "课程或考试名称" },
-          day: { type: "string", description: "星期，如 周一、周二…周日" },
-          period: { type: "string", description: "节次，如 1-2节、3-4节、6-7节、8-9节、10-11节" },
-          room: { type: "string", description: "教室或地点" },
-          teacher: { type: "string", description: "教师或备注人（可选）" },
-          weeks: { type: "string", description: "周次范围，如 第15周 或 1-16周" },
+          name: { type: "string", description: "课程、活动或考试名称" },
+          date: { type: "string", description: "强烈推荐：一次性事项/通知/考试请传具体日期 YYYY-MM-DD，程序将据此精准计算星期与单周周次，绝不填错周" },
+          day: { type: "string", description: "星期，如 周一、周二…周日（传了 date 可省略）" },
+          period: { type: "string", description: "节次或时段：正课填 1-2节/3-4节/6-7节/8-9节/10-11节/12-13节；中午填 中午休息，放学后/傍晚填 下午休息；早操/课前填 早晨；晚课后填 夜间；未给具体时间的待办/DDL 填 全天" },
+          starts: { type: "string", description: "可选，具体开始或截止时间（HH:mm，如 12:30 或 20:00）；未给具体钟点可留空" },
+          ends: { type: "string", description: "可选，结束时间（HH:mm）；截止时间类事项或未提及可留空" },
+          room: { type: "string", description: "教室或地点（通知未提请留空 ''）" },
+          teacher: { type: "string", description: "教师或发起人（通知未提请留空 ''，绝不编造）" },
+          weeks: { type: "string", description: "周次范围：一次性通知务必填单周（如 15周），传了 date 可省略由程序自动算准" },
           isExam: { type: "boolean", description: "是否为考试" },
-          note: { type: "string", description: "备注（可选）" }
+          isDeadline: { type: "boolean", description: "是否为截止时间/交材料/提交类事项（DDL）" },
+          note: { type: "string", description: "备注或原通知要点（可选）" }
         },
-        required: ["name", "day", "period"]
+        required: ["name"]
       }
     }
   },
@@ -561,14 +570,80 @@ export async function executeClientTool(name, args, actions, toolsUsed, runtime 
   }
 
   if (name === "add_custom_lesson") {
+    const ctx = runtime.contextPayload || {};
+    const nowInfo = ctx.now || {};
+    let dayStr = String(args?.day || "").trim();
+    let weeksStr = String(args?.weeks || "").trim();
+    const rawDate = String(args?.date || "").trim();
+    const addMins = (hhmm, dm) => {
+      const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return "";
+      const tot = Math.min(23 * 60 + 59, Number(m[1]) * 60 + Number(m[2]) + dm);
+      return String(Math.floor(tot / 60)).padStart(2, "0") + ":" + String(tot % 60).padStart(2, "0");
+    };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      const tMs = Date.parse(rawDate + "T00:00:00Z");
+      if (Number.isFinite(tMs)) {
+        const dIdx = (new Date(tMs).getUTCDay() + 6) % 7;
+        dayStr = "星期" + "一二三四五六日"[dIdx];
+        const mon = String(ctx.monday || "").trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(mon)) {
+          const wCalc = Math.floor((tMs - Date.parse(mon + "T00:00:00Z")) / 86400000 / 7) + 1;
+          if (wCalc >= 1 && wCalc <= 30) weeksStr = `${wCalc}周`;
+        } else if (Number(nowInfo.week) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(nowInfo.date || ""))) {
+          const curMonMs = Date.parse(nowInfo.date + "T00:00:00Z") - (Number(nowInfo.day) || 0) * 86400000;
+          const wCalc = Number(nowInfo.week) + Math.floor((tMs - curMonMs) / 86400000 / 7);
+          if (wCalc >= 1 && wCalc <= 30) weeksStr = `${wCalc}周`;
+        }
+      }
+    }
+    if (!dayStr) dayStr = "星期" + "一二三四五六日"[Number(nowInfo.day) || 0];
+    if (/^\d+$/.test(weeksStr)) weeksStr = `${weeksStr}周`;
+    if (!weeksStr) {
+      const curW = Number(nowInfo.week) > 0 ? Number(nowInfo.week) : 1;
+      const targetIdx = weekday(dayStr);
+      const inferredW = (targetIdx >= 0 && Number.isInteger(nowInfo.day) && targetIdx < nowInfo.day && Number(nowInfo.week) > 0) ? (curW + 1) : curW;
+      weeksStr = `${inferredW}周`;
+    }
+    let starts = String(args?.starts || "").trim();
+    let ends = String(args?.ends || "").trim();
+    let period = String(args?.period || "").trim();
+    const isDeadline = Boolean(args?.isDeadline);
+    if (!period && starts) {
+      if (starts < "08:00") period = "早晨";
+      else if (starts < "09:35") period = "1-2节";
+      else if (starts < "11:10") period = "3-4节";
+      else if (starts < "14:00") period = "中午休息";
+      else if (starts < "15:35") period = "6-7节";
+      else if (starts < "17:10") period = "8-9节";
+      else if (starts < "19:00") period = "下午休息";
+      else if (starts < "20:30") period = "10-11节";
+      else if (starts < "22:00") period = "12-13节";
+      else period = "夜间";
+    }
+    if (!period) period = "全天";
+    if (/午休|中午/.test(period)) {
+      period = "中午休息";
+      if (!starts) starts = "12:00";
+      if (!ends) ends = isDeadline ? starts : addMins(starts, 40);
+    } else if (/下午休|晚餐|傍晚|放学/.test(period)) {
+      period = "下午休息";
+      if (!starts) starts = "17:30";
+      if (!ends) ends = isDeadline ? starts : addMins(starts, 40);
+    } else if (starts && !ends) {
+      ends = isDeadline ? starts : addMins(starts, 40);
+    }
     const item = {
       Name: String(args?.name || "").trim() || "自定义日程",
-      Day: String(args?.day || "周一").trim(),
-      Period: String(args?.period || "1-2节").trim(),
-      Room: String(args?.room || "").trim(),
-      Teacher: String(args?.teacher || "").trim(),
-      Weeks: String(args?.weeks || "").trim(),
+      Day: dayStr,
+      Period: period,
+      Starts: starts,
+      Ends: ends,
+      Room: String(args?.room || "").trim().replace(/^(未知|无|暂无|未提及)$/i, ""),
+      Teacher: String(args?.teacher || "").trim().replace(/^(未知|无|暂无|未提及)$/i, ""),
+      Weeks: weeksStr,
       IsExam: Boolean(args?.isExam),
+      IsDeadline: isDeadline,
       Note: String(args?.note || "").trim()
     };
     actions.push({ type: "add_custom", item, label: `已添加 ${item.Name}` });
@@ -1347,7 +1422,7 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, c
         let fnArgs = {};
         try { fnArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch {}
         const result = await runToolWithTimeout(
-          executeClientTool(fnName, fnArgs, actions, toolsUsed, { api, cxState }),
+          executeClientTool(fnName, fnArgs, actions, toolsUsed, { api, cxState, contextPayload }),
           25000
         );
         return {

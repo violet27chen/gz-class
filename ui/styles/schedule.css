@@ -135,6 +135,97 @@
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
+/* Per-day Break Cells (午休 / 下午休息 像正常课节一样按天显示) */
+.break-period-cell b { color: var(--label-2); font-weight: 500; }
+.break-period-cell.active b { color: var(--accent); font-weight: 600; }
+.break-day-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  min-width: 0;
+  background: color-mix(in srgb, var(--fill) 55%, transparent);
+}
+.break-day-cell.today-col { background: color-mix(in srgb, var(--accent) 5%, var(--fill)); }
+.break-day-cell.is-live { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.bdc-empty {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--label-3);
+  user-select: none;
+}
+.bdc-ev {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border-left: 3px solid var(--c-bar, var(--accent));
+  background: var(--c-bg, var(--fill-strong));
+  color: var(--c-ink, var(--label));
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.bdc-ev strong { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bdc-ev span { font-size: 10px; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bdc-free {
+  font-size: 10px;
+  color: var(--label-3);
+  text-align: center;
+  line-height: 1.25;
+}
+
+.mw-break-period b { font-size: 9.5px; color: var(--label-2); }
+.mw-break-period.active b { color: var(--accent); }
+.mw-break-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px;
+  min-width: 0;
+  background: color-mix(in srgb, var(--fill) 55%, transparent);
+}
+.mw-brk-empty { font-size: 9.5px; color: var(--label-3); text-align: center; }
+.mw-brk-ev {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 3px;
+  border-radius: 5px;
+  border-left: 2px solid var(--c-bar, var(--accent));
+  background: var(--c-bg, var(--fill-strong));
+  color: var(--c-ink, var(--label));
+  text-align: left;
+  min-width: 0;
+}
+.mw-brk-ev strong { font-size: 9.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mw-brk-ev span { font-size: 8.5px; opacity: 0.78; }
+.mw-brk-free { font-size: 8.5px; color: var(--label-3); text-align: center; }
+
+.agenda-break-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.agenda-break-row.active .abr-card { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.abr-card {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--fill);
+  border: 1px dashed var(--hairline);
+  font-size: 12.5px;
+  color: var(--label-2);
+}
+.abr-card strong { font-weight: 500; color: var(--label-2); }
+.abr-card span { font-size: 11.5px; color: var(--label-3); font-variant-numeric: tabular-nums; }
+
 /* Hairline Rest Band (Zero Loud Gradients) */
 .rest-band {
   display: flex;

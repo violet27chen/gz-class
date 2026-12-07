@@ -400,7 +400,7 @@ export async function renderTimetablePoster({
   if (!hideBreaks && Array.isArray(breaks)) {
     for (const br of breaks) {
       if (br && typeof br.gridRow === "number") {
-        breakAfterRow.set(br.gridRow - 1, br.label || (br.kind === "lunch" ? "午休" : "休息"));
+        breakAfterRow.set(br.gridRow - 1, br.shortLabel || br.label || (br.kind === "lunch" ? "中午休息" : "下午休息"));
       }
     }
   }

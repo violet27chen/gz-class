@@ -336,12 +336,22 @@ function App() {
   };
 
   const addCustomLesson=item=>{
+    const sig=x=>[x?.Name||"",x?.Day||"",x?.Weeks||"",x?.Period||"",x?.Starts||""].join("|").trim();
+    const targetSig=sig(item);
+    let replaced=false;
     setCustomLessons(prev=>{
-      const next=[...prev,item];
+      const idx=prev.findIndex(x=>sig(x)===targetSig);
+      let next;
+      if(idx>=0) {
+        replaced=true;
+        next=prev.map((x,i)=>i===idx?{...x,...item,id:x.id||item.id}:x);
+      } else {
+        next=[...prev,item];
+      }
       try { localStorage.setItem(CUSTOM_LESSONS_KEY,JSON.stringify(next)); } catch {}
       return next;
     });
-    setUiToast({id:Date.now(),kind:"ok",message:`已添加${item.IsExam?"考试":"课程"}「${item.Name}」。`});
+    setUiToast({id:Date.now(),kind:"ok",message:`${replaced?"已更新":"已添加"}${item.IsExam?"考试":item.IsDeadline?"截止事项":"日程"}「${item.Name}」。`});
   };
 
   const removeCustomLesson=item=>{
@@ -522,19 +532,19 @@ function App() {
   const desktopRowMin=layout.preset==="compact" ? "40px" : layout.preset==="focus" ? "62px" : (layout.preset==="card"||layout.preset==="journal") ? "58px" : "52px";
   const desktopGridRows=useMemo(()=>{
     let r=gridTemplateRows.replace(/^46px/,layout.preset==="compact"?"46px":"56px").replace(/\b50px\b/g,`minmax(${desktopRowMin}, 1fr)`);
-    if(layout.hideBreaks) r=r.replace(/\b26px\b/g,"0px");
+    r=r.replace(/\b32px\b/g,layout.hideBreaks ? "0px" : (layout.preset==="compact" ? "minmax(44px, auto)" : "minmax(58px, auto)"));
     return r;
   },[gridTemplateRows,layout.preset,desktopRowMin,layout.hideBreaks]);
   const visibleDayIndices=useMemo(()=>{
     if(layout.weekendMode==="workdays") return [0,1,2,3,4];
     if(layout.weekendMode==="auto") {
       const out=[0,1,2,3,4];
-      if(columns[5]?.length) out.push(5);
-      if(columns[6]?.length) out.push(6);
+      if(columns[5]?.length || breaks.some(b=>b.eventsByDay?.[5]?.length)) out.push(5);
+      if(columns[6]?.length || breaks.some(b=>b.eventsByDay?.[6]?.length)) out.push(6);
       return out;
     }
     return [0,1,2,3,4,5,6];
-  },[layout.weekendMode,columns]);
+  },[layout.weekendMode,columns,breaks]);
   const desktopPeriodCol=layout.showTime ? (layout.preset==="compact"?"58px":"clamp(66px, 5vw, 84px)") : "48px";
   const activeBreak=useMemo(()=>breaks.find(b=>b.start && b.end && now.time>=b.start && now.time<b.end)||null,[breaks,now.time]);
   const viewArg=view==="all"?-1:(view==="current"?0:Number(view));
@@ -1388,9 +1398,37 @@ function App() {
 
                 {!layout.hideBreaks && breaks.map(brk=>{
                   const active=isCurrentWeekView && brk.start && brk.end && now.time>=brk.start && now.time<brk.end;
-                  return <div key={brk.kind+"-"+brk.gridRow} className={"rest-band"+(active?" active":"")} style={{gridRow:brk.gridRow,gridColumn:"1 / -1"}}>
-                    <span>{active?"正在"+brk.label:brk.label} · {brk.start}–{brk.end}</span>
-                  </div>;
+                  const shortLbl=brk.shortLabel || (brk.kind==="lunch" ? "中午休息" : brk.kind==="dinner" ? "下午休息" : "课间休息");
+                  return <React.Fragment key={brk.kind+"-"+brk.gridRow}>
+                    <div className={"period-cell break-period-cell"+(active?" active":"")} style={{gridRow:brk.gridRow,gridColumn:1}}>
+                      <b>{shortLbl}</b>
+                      {brk.start&&<small>{brk.start}</small>}
+                      {brk.end&&<small className="p-end">{brk.end}</small>}
+                    </div>
+                    {visibleDayIndices.map((d,colIdx)=>{
+                      const isToday=d===now.day && isCurrentWeekView;
+                      const dayEvs=brk.eventsByDay?.[d] || [];
+                      const freeRanges=brk.freeByDay?.[d] || [];
+                      return <div key={d} className={"grid-slot break-day-cell"+(isToday?" today-col":"")+(active && isToday?" is-live":"")} style={{gridRow:brk.gridRow,gridColumn:colIdx+2}}>
+                        {dayEvs.length===0 ? (
+                          <span className="bdc-empty">{shortLbl}</span>
+                        ) : (
+                          <>
+                            {dayEvs.map((ev,ei)=><button
+                              key={ei}
+                              type="button"
+                              className={"bdc-ev p-"+colorFor(ev)}
+                              onClick={()=>openDetailLesson(ev)}
+                            >
+                              <strong>{displayNameFor(ev)}</strong>
+                              <span>{[ev.Starts?(ev.Ends?`${ev.Starts}–${ev.Ends}`:ev.Starts):"", ev.Room].filter(Boolean).join(" · ")}</span>
+                            </button>)}
+                            {freeRanges.length>0 && <span className="bdc-free">{shortLbl} {freeRanges.join(" · ")}</span>}
+                          </>
+                        )}
+                      </div>;
+                    })}
+                  </React.Fragment>;
                 })}
 
                 {visibleDayIndices.map((d,colIdx)=>columns[d].map(g=><div

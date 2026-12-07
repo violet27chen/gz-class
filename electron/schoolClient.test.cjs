@@ -984,6 +984,42 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
     assert.equal(jLlm.actions[1].item.Day, "星期五");
     assert.ok(jLlm.toolsUsed.includes("已查课表"));
 
+    // 3.5 验证按具体日期 date + 粗略休息时段（中午休息）添加日程：自动算准单周与星期、不编造老师
+    let breakRound = 0;
+    globalThis.fetch = async () => {
+      breakRound++;
+      if (breakRound === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                { id: "b1", type: "function", function: { name: "add_schedule_item", arguments: JSON.stringify({ name: "班会", date: "2026-06-16", period: "中午休息", teacher: "未知" }) } }
+              ]
+            }
+          }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: "assistant", content: "已添加班会到第 15 周周二中午休息。" } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const rBrk = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "把明天中午开班会加到课表" }], context: sampleCtx })
+    }), { AI_API_KEY: "sk-test-demo", AI_MODEL: "deepseek-chat" });
+    const jBrk = await rBrk.json();
+    const added = jBrk.actions.find((a) => a.type === "add_custom")?.item;
+    assert.ok(added);
+    assert.equal(added.Day, "星期二");
+    assert.equal(added.Weeks, "15周");
+    assert.equal(added.Period, "中午休息");
+    assert.equal(added.Starts, "12:00");
+    assert.equal(added.Ends, "12:40");
+    assert.equal(added.Teacher, "");
+
     // 4. 验证 stream: true 的 SSE 流式输出（含跨分片 tool_calls 拼接 + 逐 token 透传）
     let sseRound = 0;
     globalThis.fetch = async (urlStr, opts = {}) => {

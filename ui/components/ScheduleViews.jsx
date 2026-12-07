@@ -300,7 +300,8 @@ export function LessonInspectorBody({
         <div className="detail-note-label" style={{justifyContent:"space-between"}}>
           <span style={{display:"inline-flex",alignItems:"center",gap:5}}><Icon name="check" size={13}/><span>课程待办（{todos.filter(x=>!x.done).length} 项未完成）</span></span>
           <span className="pomo-pill">
-            <span>🍅 {pomoMin}:{pomoRem}</span>
+            <Icon name="clock" size={12}/>
+            <span>{pomoMin}:{pomoRem}</span>
             <button type="button" className="inline-link" onClick={()=>setPomoRun(v=>!v)}>{pomoRun?"暂停":"专注"}</button>
             {pomoSec<25*60 && <button type="button" className="inline-link" onClick={()=>{setPomoRun(false);setPomoSec(25*60);}}>重置</button>}
           </span>
@@ -521,6 +522,7 @@ export function EventBlock({lesson,displayName,cardBg,tone,colorIdx,isSelected,o
       <strong className="ev-title">{displayName || lesson.Name}</strong>
       {tone==="live" && <span className="ev-live-dot" title="正在上课"/>}
       {lesson.IsExam && <span className="exam-pill">考</span>}
+      {lesson.IsDeadline && !lesson.IsExam && <span className="exam-pill">截止</span>}
       {noteText && <span className="note-dot" title={"备注："+noteText}>注</span>}
     </div>
     {subText && <div className="ev-sub">{subText}</div>}
@@ -549,11 +551,22 @@ export function DayAgenda({
         const start=lessonStartTime(l,calendar)||"";
         const end=lessonEndTime(l,calendar)||"";
         const p0=ps[0]||99;
-        const part=calendar.Bells?.[p0]?.Part || (p0<=5?"上午":p0<=9?"下午":"晚上");
+        let part=calendar.Bells?.[p0]?.Part;
+        if(!part) {
+          const pTxt=String(l.Period||"");
+          if(ps.length) part=p0<=5?"上午":p0<=9?"下午":"晚上";
+          else if(/全天/.test(pTxt)) part="全天";
+          else if(start) part=start<"08:00"?"早晨":(start<lunchBrk.start?"上午":(start<lunchBrk.end?"中午休息":(start<dinnerBrk.start?"下午":(start<dinnerBrk.end?"下午休息":(start<"22:00"?"晚上":"夜间")))));
+          else if(/午休|中午/.test(pTxt)) part="中午休息";
+          else if(/下午休|晚餐|傍晚/.test(pTxt)) part="下午休息";
+          else if(/早晨|早操|早读/.test(pTxt)) part="早晨";
+          else if(/夜间|晚点名|查寝/.test(pTxt)) part="夜间";
+          else part="全天";
+        }
         return {lesson:l,start,end,p0,part,tone:level(l,calendar,now,viewArg,nextInfo)};
       })
-      .sort((a,b)=>a.p0-b.p0 || a.start.localeCompare(b.start));
-  },[filtered,dayIndex,calendar,now,viewArg,nextInfo]);
+      .sort((a,b)=>(a.part==="全天"?-1:b.part==="全天"?1:0) || (a.start||"99:99").localeCompare(b.start||"99:99") || a.p0-b.p0);
+  },[filtered,dayIndex,calendar,now,viewArg,nextInfo,lunchBrk.start,lunchBrk.end,dinnerBrk.start,dinnerBrk.end]);
 
   const counts=useMemo(()=>{
     const arr=Array(7).fill(0);
@@ -567,6 +580,11 @@ export function DayAgenda({
     if(!lastG || lastG.part!==item.part) groups.push({part:item.part,items:[item]});
     else lastG.items.push(item);
   }
+
+  const lunchFree=lunchBrk.freeByDay?.[dayIndex] || [`${lunchBrk.start}–${lunchBrk.end}`];
+  const dinnerFree=dinnerBrk.freeByDay?.[dayIndex] || [`${dinnerBrk.start}–${dinnerBrk.end}`];
+  const hasLunchEv=groups.some(g=>g.part==="中午休息");
+  const hasDinnerEv=groups.some(g=>g.part==="下午休息");
 
   return <div className="agenda">
     {showStrip && <div className="ios-day-strip" role="tablist" aria-label="星期选择">
@@ -594,11 +612,13 @@ export function DayAgenda({
     ) : (
       <div className="agenda-list">
         {groups.map((g,gi)=><React.Fragment key={g.part+"-"+gi}>
-          {!hideBreaks && gi>0 && g.part==="下午" && <div className={"agenda-divider"+(lunchActive?" active":"")}>
-            <span/><em>{lunchActive?"正在午休":"午休"} {lunchBrk.start}–{lunchBrk.end}</em><span/>
+          {!hideBreaks && gi>0 && g.part==="下午" && !hasLunchEv && <div className={"agenda-break-row"+(lunchActive?" active":"")}>
+            <div className="ar-time"><b>{lunchBrk.start}</b><span>{lunchBrk.end}</span></div>
+            <div className="abr-card"><strong>{lunchActive?"正在中午休息":"中午休息"}</strong><span>空闲</span></div>
           </div>}
-          {!hideBreaks && gi>0 && g.part==="晚上" && <div className={"agenda-divider"+(dinnerActive?" active":"")}>
-            <span/><em>{dinnerActive?"正在休息 · 晚餐":"晚餐休息"} {dinnerBrk.start}–{dinnerBrk.end}</em><span/>
+          {!hideBreaks && gi>0 && g.part==="晚上" && !hasDinnerEv && <div className={"agenda-break-row"+(dinnerActive?" active":"")}>
+            <div className="ar-time"><b>{dinnerBrk.start}</b><span>{dinnerBrk.end}</span></div>
+            <div className="abr-card"><strong>{dinnerActive?"正在下午休息":"下午休息"}</strong><span>空闲</span></div>
           </div>}
           <div className="agenda-section-label">{g.part}</div>
           {g.items.map((item,idx)=>{
@@ -622,17 +642,26 @@ export function DayAgenda({
                     {item.tone==="live"&&<span className="ar-badge live">上课中</span>}
                     {item.tone==="next"&&<span className="ar-badge next">下节</span>}
                     {item.lesson.IsExam&&<span className="exam-pill">考试</span>}
+                    {item.lesson.IsDeadline&&!item.lesson.IsExam&&<span className="exam-pill">截止</span>}
                   </div>
                 </div>
                 <div className="ar-meta">
                   <span>{item.lesson.Room||"地点待定"}{floorB&&<em className="floor-tag">{floorB}</em>}</span>
                   {item.lesson.Teacher&&<span>· {item.lesson.Teacher}</span>}
-                  <span>· {item.lesson.Period}</span>
+                  {item.lesson.Period&&<span>· {item.lesson.Period}</span>}
                 </div>
                 {note && <div className="ar-note"><Icon name="note" size={11}/><span>{note}</span></div>}
               </div>
             </button>;
           })}
+          {!hideBreaks && g.part==="中午休息" && lunchFree.length>0 && <div className={"agenda-break-row"+(lunchActive?" active":"")}>
+            <div className="ar-time"><b>休息</b><span>剩余</span></div>
+            <div className="abr-card"><strong>中午休息</strong><span>{lunchFree.join(" · ")}</span></div>
+          </div>}
+          {!hideBreaks && g.part==="下午休息" && dinnerFree.length>0 && <div className={"agenda-break-row"+(dinnerActive?" active":"")}>
+            <div className="ar-time"><b>休息</b><span>剩余</span></div>
+            <div className="abr-card"><strong>下午休息</strong><span>{dinnerFree.join(" · ")}</span></div>
+          </div>}
         </React.Fragment>)}
       </div>
     )}
@@ -663,7 +692,7 @@ export function MobileWeekGrid({
       if(breakByGridRow.has(orig)) {
         if(!hideBreaks) {
           breakRows.push({...breakByGridRow.get(orig),mRow:r});
-          trackHeights.push(preset==="compact"?"20px":"24px");
+          trackHeights.push(preset==="compact"?"minmax(36px, auto)":"minmax(44px, auto)");
           r++;
         }
         orig++;
@@ -702,9 +731,32 @@ export function MobileWeekGrid({
       </React.Fragment>)}
       {rowIndexMap.breakRows.map(brk=>{
         const active=isCurrentWeekView && brk.start && brk.end && now.time>=brk.start && now.time<brk.end;
-        return <div key={brk.kind+"-"+brk.mRow} className={"mw-rest"+(active?" active":"")} style={{gridRow:brk.mRow,gridColumn:"1 / -1"}}>
-          <span>{active?"正在"+brk.label:brk.label} {brk.start}–{brk.end}</span>
-        </div>;
+        const shortLbl=brk.shortLabel || (brk.kind==="lunch" ? "中午休息" : brk.kind==="dinner" ? "下午休息" : "课间休息");
+        const compactLbl=brk.kind==="lunch" ? "午休" : (brk.kind==="dinner" ? "下午休" : "休息");
+        return <React.Fragment key={brk.kind+"-"+brk.mRow}>
+          <div className={"mw-period mw-break-period"+(active?" active":"")} style={{gridRow:brk.mRow,gridColumn:1}}>
+            <b>{compactLbl}</b>
+            {brk.start&&<span>{brk.start}</span>}
+          </div>
+          {visibleDays.map((d,colIdx)=>{
+            const isToday=d===now.day && isCurrentWeekView;
+            const dayEvs=brk.eventsByDay?.[d] || [];
+            const freeRanges=brk.freeByDay?.[d] || [];
+            return <div key={d} className={"mw-slot mw-break-cell"+(isToday?" today-col":"")+(active && isToday?" is-live":"")} style={{gridRow:brk.mRow,gridColumn:colIdx+2}}>
+              {dayEvs.length===0 ? (
+                <span className="mw-brk-empty">{compactLbl}</span>
+              ) : (
+                <>
+                  {dayEvs.map((ev,ei)=><button key={ei} type="button" className={"mw-brk-ev p-"+colorFor(ev)} onClick={()=>onOpen(ev)}>
+                    <strong>{displayNameFor ? displayNameFor(ev) : ev.Name}</strong>
+                    {ev.Starts&&<span>{ev.Starts}</span>}
+                  </button>)}
+                  {freeRanges.length>0 && <span className="mw-brk-free">{compactLbl}</span>}
+                </>
+              )}
+            </div>;
+          })}
+        </React.Fragment>;
       })}
       {visibleDays.map((d,colIdx)=>columns[d].map(g=>{
         const mStart=rowIndexMap.map.get(g.gridRow) || 2;

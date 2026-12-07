@@ -730,16 +730,22 @@ export function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
   const [room,setRoom]=useState("");
   const [teacher,setTeacher]=useState("");
   const [note,setNote]=useState("");
+  const [starts,setStarts]=useState("");
+  const [ends,setEnds]=useState("");
   const [err,setErr]=useState("");
+  const isBreakPeriod=period==="中午休息" || period==="午休" || period==="下午休息";
 
   function submit(e) {
     e.preventDefault();
     const n=name.trim();
     if(!n) { setErr("请输入课程或考试名称"); return; }
     const w=weeks.trim() || (defaultWeek>0?`${defaultWeek}周`:"1-16周");
+    const st=starts.trim() || (period==="中午休息" || period==="午休" ? "12:30" : period==="下午休息" ? "17:30" : "");
+    const en=ends.trim() || (period==="中午休息" || period==="午休" ? "13:10" : period==="下午休息" ? "18:10" : "");
     onAdd({
       id:"c_"+Date.now()+"_"+Math.random().toString(36).slice(2,6),
       Name:n, Day:fullDays[dayIdx]||"星期一", Period:period.trim()||"1-2节",
+      Starts:st, Ends:en,
       Weeks:w, Room:room.trim(), Teacher:teacher.trim(), Note:note.trim(),
       IsCustom:true, IsExam:isExam
     });
@@ -759,12 +765,21 @@ export function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
             {days.map((d,i)=><option key={d} value={i}>{d}</option>)}
           </select>
         </label>
-        <label className="field"><span>节次</span>
-          <select value={period} onChange={e=>setPeriod(e.target.value)}>
-            {["1-2节","3-4节","6-7节","8-9节","10-11节","12-13节","1-4节","6-9节"].map(p=><option key={p} value={p}>{p}</option>)}
+        <label className="field"><span>时段 / 节次</span>
+          <select value={period} onChange={e=>{
+            const v=e.target.value;
+            setPeriod(v);
+            if(v==="中午休息" && !starts) { setStarts("12:30"); setEnds("13:10"); }
+            else if(v==="下午休息" && !starts) { setStarts("17:30"); setEnds("18:10"); }
+          }}>
+            {["1-2节","3-4节","中午休息","6-7节","8-9节","下午休息","10-11节","12-13节","1-4节","6-9节"].map(p=><option key={p} value={p}>{p}</option>)}
           </select>
         </label>
       </div>
+      {isBreakPeriod && <div className="custom-grid-2">
+        <label className="field"><span>开始时间</span><input type="time" value={starts} onChange={e=>setStarts(e.target.value)}/></label>
+        <label className="field"><span>结束时间</span><input type="time" value={ends} onChange={e=>setEnds(e.target.value)}/></label>
+      </div>}
       <div className="custom-grid-2">
         <label className="field"><span>周次</span><input type="text" value={weeks} onChange={e=>setWeeks(e.target.value)}/></label>
         <label className="field"><span>教室 / 考场</span><input type="text" value={room} onChange={e=>setRoom(e.target.value)}/></label>

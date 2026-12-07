@@ -7,8 +7,42 @@ function sameLesson(a,b) {
 }
 
 function toMinutes(hhmm) {
-  const m=String(hhmm||"").match(/^(\d{2}):(\d{2})$/);
+  const m=String(hhmm||"").match(/^(\d{1,2})[:：](\d{2})$/);
   return m ? Number(m[1])*60+Number(m[2]) : null;
+}
+
+function fmtMinutes(min) {
+  const h=Math.floor(min/60), m=min%60;
+  return String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
+}
+
+export function computeBreakFreeRanges(winStart, winEnd, events) {
+  const ws=toMinutes(winStart), we=toMinutes(winEnd);
+  if(ws===null || we===null || we<=ws) return [];
+  const busy=[];
+  for(const ev of (events||[])) {
+    const s0=toMinutes(ev.Starts);
+    if(s0===null) continue;
+    const e0=toMinutes(ev.Ends);
+    const s=Math.max(ws,s0);
+    const e=Math.min(we, (e0!==null && e0>s0) ? e0 : s0+30);
+    if(e>s) busy.push([s,e]);
+  }
+  if(!busy.length) return [`${winStart}–${winEnd}`];
+  busy.sort((a,b)=>a[0]-b[0] || a[1]-b[1]);
+  const merged=[];
+  for(const iv of busy) {
+    if(!merged.length || iv[0]>merged[merged.length-1][1]) merged.push([...iv]);
+    else merged[merged.length-1][1]=Math.max(merged[merged.length-1][1],iv[1]);
+  }
+  const free=[];
+  let cursor=ws;
+  for(const [s,e] of merged) {
+    if(s-cursor>=10) free.push(`${fmtMinutes(cursor)}–${fmtMinutes(s)}`);
+    cursor=Math.max(cursor,e);
+  }
+  if(we-cursor>=10) free.push(`${fmtMinutes(cursor)}–${fmtMinutes(we)}`);
+  return free;
 }
 
 function buildSections(last,usedPeriods,bells) {
@@ -79,13 +113,13 @@ function breakInfo(prev,next) {
   const prevPart=prev.part||"", nextPart=next.part||"";
   const gap=(prev.endTime && next.startTime) ? (toMinutes(next.startTime)-toMinutes(prev.endTime)) : 0;
   if((prevPart==="上午" && nextPart==="下午") || (prev.endTime && next.startTime && prev.endTime<="12:30" && next.startTime>="13:30")) {
-    return {kind:"lunch",label:"午休时间",start:prev.endTime||"11:10",end:next.startTime||"14:00"};
+    return {kind:"lunch",label:"中午休息",shortLabel:"中午休息",start:prev.endTime||"11:10",end:next.startTime||"14:00"};
   }
   if((prevPart==="下午" && nextPart==="晚上") || (prev.endTime && next.startTime && prev.endTime>="16:30" && prev.endTime<="18:30" && next.startTime>="18:30")) {
-    return {kind:"dinner",label:"下午休息 · 晚餐",start:prev.endTime||"17:10",end:next.startTime||"19:00"};
+    return {kind:"dinner",label:"下午休息 · 晚餐",shortLabel:"下午休息",start:prev.endTime||"17:10",end:next.startTime||"19:00"};
   }
   if(prevPart && nextPart && prevPart!==nextPart && gap>=45) {
-    return {kind:"rest",label:"课间休息",start:prev.endTime,end:next.startTime};
+    return {kind:"rest",label:"课间休息",shortLabel:"休息",start:prev.endTime,end:next.startTime};
   }
   return null;
 }
@@ -184,6 +218,39 @@ export function timetable(lessons,bells={}) {
     });
   });
 
+  // Place non-period break-window events (e.g. 12:30 班会, 17:30 交材料) into matching 午休 / 下午休息 cells
+  for(const brk of breaks) {
+    brk.eventsByDay=Array.from({length:7},()=>[]);
+    brk.freeByDay=Array.from({length:7},()=>[`${brk.start}–${brk.end}`]);
+  }
+  const remainingExtra=[];
+  for(const item of extra) {
+    const day=weekday(item.Day);
+    if(day<0 || !breaks.length) { remainingExtra.push(item); continue; }
+    const sMin=toMinutes(item.Starts);
+    const pText=String(item.Period||"");
+    let targetBrk=null;
+    if(sMin!==null) {
+      targetBrk=breaks.find(b=>{
+        const bs=toMinutes(b.start), be=toMinutes(b.end);
+        return bs!==null && be!==null && sMin>=bs && sMin<be;
+      });
+    }
+    if(!targetBrk && /午休|中午/.test(pText)) targetBrk=breaks.find(b=>b.kind==="lunch");
+    if(!targetBrk && /下午休|晚餐|傍晚/.test(pText)) targetBrk=breaks.find(b=>b.kind==="dinner");
+    if(targetBrk) {
+      targetBrk.eventsByDay[day].push(item);
+    } else {
+      remainingExtra.push(item);
+    }
+  }
+  for(const brk of breaks) {
+    for(let d=0;d<7;d++) {
+      brk.eventsByDay[d].sort((a,b)=>(toMinutes(a.Starts)??9999)-(toMinutes(b.Starts)??9999));
+      brk.freeByDay[d]=computeBreakFreeRanges(brk.start,brk.end,brk.eventsByDay[d]);
+    }
+  }
+
   const gridTemplateRows="46px"+(trackHeights.length ? " "+trackHeights.join(" ") : "");
-  return {columns,extra,last,rows,breaks,gridTemplateRows};
+  return {columns,extra:remainingExtra,last,rows,breaks,gridTemplateRows};
 }

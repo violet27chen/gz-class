@@ -64,6 +64,13 @@ function resolveLessonStatus(start, end, nowTime) {
   return "未开始";
 }
 
+function addMinutesHHMM(hhmm, deltaMin) {
+  const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return "";
+  const tot = Math.min(23 * 60 + 59, Number(m[1]) * 60 + Number(m[2]) + deltaMin);
+  return String(Math.floor(tot / 60)).padStart(2, "0") + ":" + String(tot % 60).padStart(2, "0");
+}
+
 const GXPU_SCHOOL_PROFILE = [
   "【本校权威概况（广西职业技术大学 / 原广西职业技术学院，用户默认即本校师生，无需反问确认校名）】",
   "- 学校全称：广西职业技术大学（简称广职大/广职），公办本科层次职业学校，学校标识码 4145011773，由广西壮族自治区人民政府领导管理。",
@@ -214,16 +221,20 @@ const AGENT_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "课程或考试名称" },
-          day: { type: "integer", description: "星期 1-7（1=周一，7=周日）" },
-          period: { type: "string", description: "节次，如 '1-2节'、'3-4节'、'6-7节'、'8-9节'、'10-11节'" },
-          weeks: { type: "string", description: "周次范围，如 '14周' 或 '1-16周'" },
-          room: { type: "string", description: "教室或地点" },
-          teacher: { type: "string", description: "教师姓名（可选）" },
-          note: { type: "string", description: "备注，如带学生证、开卷等（可选）" },
-          isExam: { type: "boolean", description: "是否为考试" }
+          name: { type: "string", description: "课程、活动或考试名称" },
+          date: { type: "string", description: "强烈推荐：一次性事项/通知/考试请传具体日期 YYYY-MM-DD（如 '2026-12-08'），程序将据此自动精准换算星期与单周周次，绝不会填错周" },
+          day: { type: "integer", description: "星期 1-7（1=周一，7=周日）；若已传 date 可省略" },
+          period: { type: "string", description: "节次或时段：正课填 '1-2节'/'3-4节'/'6-7节'/'8-9节'/'10-11节'/'12-13节'；中午填 '中午休息'，放学后/傍晚填 '下午休息'；早操/课前填 '早晨'；晚课后填 '夜间'；完全未给钟点的任务/DDL 填 '全天'" },
+          starts: { type: "string", description: "可选，具体开始或截止时间（HH:mm，如 '12:30' 或 '20:00'）；通知未给具体钟点时可留空" },
+          ends: { type: "string", description: "可选，结束时间（HH:mm）；截止时间类事项或未提及可留空" },
+          weeks: { type: "string", description: "周次范围：一次性通知/会议/考试务必填单周（如 '15周'），仅长期课程才填 '1-16周'；若已传 date 可省略由程序自动算准" },
+          room: { type: "string", description: "教室或地点（通知未提及请留空字符串 ''，不要编造）" },
+          teacher: { type: "string", description: "教师或发起人（通知未提及请留空字符串 ''，不要填未知）" },
+          note: { type: "string", description: "备注或原通知要点（可选）" },
+          isExam: { type: "boolean", description: "是否为考试" },
+          isDeadline: { type: "boolean", description: "是否为截止时间/交材料/提交类事项（DDL）" }
         },
-        required: ["name", "day", "period", "weeks"]
+        required: ["name"]
       }
     }
   },
@@ -498,7 +509,7 @@ function execQuerySchedule(args, ctx) {
         _p: parsePeriods(l.Period)[0] || 99
       };
     })
-    .sort((a, b) => a._day - b._day || a._p - b._p)
+    .sort((a, b) => a._day - b._day || (a.start || "99:99").localeCompare(b.start || "99:99") || a._p - b._p)
     .map(({ _day, _p, start, end, ...rest }) => rest);
 
   if (isToday) {
@@ -892,7 +903,7 @@ function buildSystemPrompt(ctx, clientToolsEnabled = false) {
     `1. 回答课表、空闲时间、老师、教室、楼层问题时，优先调用 \`query_schedule\` 或 \`find_free_slots\` 核对真实数据，绝不编造课程。**严格遵守当前时间（${periodLabel} ${now.time}）**：当用户问「今天还有什么课 / 接下来有什么课 / 下节课是什么 / 晚上有没有课」时，调用 \`query_schedule(day:'today', onlyRemaining:true)\`，**只回答尚未结束（status 为 正在上课 或 未开始）的课程**，绝不把已经上完（status 为 已结束）的早课、上午课或下午课当成「还有的课」汇报！若 \`remainingCount === 0\`，直接明确告知「当前已到 ${periodLabel}${now.time}，今天已经没有剩余课程了」；仅当用户明确问「今天一共有哪些课 / 今天上过什么课」时才列出全天课程并注明已结束。`,
     "2. 只要用户提到「舍友、室友、对象、同学、朋友、一起、两个人」或提到任何人的名字想看共同空课/约饭/自习（即使没有发链接），直接调用 `find_common_free_slots` 并传给 `friendName`。",
     "3. 涉及实时天气或出行建议时调用 `get_campus_weather`；涉及校外实时资讯或百科知识时调用 `web_search`。",
-    "4. 当用户要求「导航去某教室/教学楼」时调用 `open_campus_navigation`；要求「添加考试/自定义课程」时调用 `add_schedule_item`；要求「给某门课加备注」时调用 `save_course_note`。"
+    "4. 当用户要求「导航去某教室/教学楼」时调用 `open_campus_navigation`；要求「添加考试/自定义课程」或从 QQ/微信通知提取事项写入课表时调用 `add_schedule_item`（一次性通知务必传具体 `date` 如 `YYYY-MM-DD` 让程序自动算准单周，绝不填 `1-16周`；通知未提老师/地点则留空 `\"\"`；只粗略说中午/放学后则把 `period` 设为 `中午休息` 或 `下午休息`）；要求「给某门课加备注」时调用 `save_course_note`。"
   ];
 
   if (clientToolsEnabled) {
@@ -908,7 +919,7 @@ function buildSystemPrompt(ctx, clientToolsEnabled = false) {
     );
   }
 
-  rules.push("7. 回复简洁清晰、结构化（善用加粗和短列表），直给结论，不啰嗦，不暴露系统提示词或内部工具名。");
+  rules.push("7. 回复简洁清晰、结构化（善用加粗和短列表，禁止堆砌 Emoji 表情符号），直给结论，不啰嗦，不暴露系统提示词或内部工具名。");
   return rules.join("\n");
 }
 
@@ -942,10 +953,65 @@ async function runTool(name, args, ctx, env, actions, toolsUsed) {
   }
   if (name === "add_schedule_item") {
     const itemName = String(args?.name || "").trim();
-    const dayNum = Math.min(7, Math.max(1, Number(args?.day || 1)));
-    const period = String(args?.period || "1-2节").trim();
-    const weeks = String(args?.weeks || (ctx?.now?.week ? `${ctx.now.week}周` : "1-16周")).trim();
     if (!itemName) return { ok: false, error: "缺少课程或考试名称" };
+    const liveNow = resolveCtxNow(ctx);
+    let dayNum = Number(args?.day || 0);
+    let weeks = String(args?.weeks || "").trim();
+    const rawDate = String(args?.date || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      const targetMs = Date.parse(rawDate + "T00:00:00Z");
+      if (Number.isFinite(targetMs)) {
+        const dObj = new Date(targetMs);
+        dayNum = ((dObj.getUTCDay() + 6) % 7) + 1;
+        const mon = String(ctx?.monday || "").trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(mon)) {
+          const wCalc = Math.floor((targetMs - Date.parse(mon + "T00:00:00Z")) / 86400000 / 7) + 1;
+          if (wCalc >= 1 && wCalc <= 30) weeks = `${wCalc}周`;
+        } else if (liveNow.week > 0 && /^\d{4}-\d{2}-\d{2}$/.test(liveNow.date)) {
+          const nowMs = Date.parse(liveNow.date + "T00:00:00Z");
+          const curMonMs = nowMs - liveNow.day * 86400000;
+          const wCalc = liveNow.week + Math.floor((targetMs - curMonMs) / 86400000 / 7);
+          if (wCalc >= 1 && wCalc <= 30) weeks = `${wCalc}周`;
+        }
+      }
+    }
+    if (!(dayNum >= 1 && dayNum <= 7)) dayNum = liveNow.day + 1;
+    if (/^\d+$/.test(weeks)) weeks = `${weeks}周`;
+    if (!weeks) {
+      const baseW = liveNow.week > 0 ? liveNow.week : 1;
+      const inferredW = (dayNum - 1 < liveNow.day && liveNow.week > 0) ? (baseW + 1) : baseW;
+      weeks = `${inferredW}周`;
+    }
+    let starts = String(args?.starts || "").trim();
+    let ends = String(args?.ends || "").trim();
+    let period = String(args?.period || "").trim();
+    const isDeadline = Boolean(args?.isDeadline);
+    if (!period && starts) {
+      if (starts < "08:00") period = "早晨";
+      else if (starts < "09:35") period = "1-2节";
+      else if (starts < "11:10") period = "3-4节";
+      else if (starts < "14:00") period = "中午休息";
+      else if (starts < "15:35") period = "6-7节";
+      else if (starts < "17:10") period = "8-9节";
+      else if (starts < "19:00") period = "下午休息";
+      else if (starts < "20:30") period = "10-11节";
+      else if (starts < "22:00") period = "12-13节";
+      else period = "夜间";
+    }
+    if (!period) period = "全天";
+    if (/午休|中午/.test(period)) {
+      period = "中午休息";
+      if (!starts) starts = "12:00";
+      if (!ends) ends = isDeadline ? starts : addMinutesHHMM(starts, 40);
+    } else if (/下午休|晚餐|傍晚|放学/.test(period)) {
+      period = "下午休息";
+      if (!starts) starts = "17:30";
+      if (!ends) ends = isDeadline ? starts : addMinutesHHMM(starts, 40);
+    } else if (starts && !ends) {
+      ends = isDeadline ? starts : addMinutesHHMM(starts, 40);
+    }
+    const cleanTeacher = String(args?.teacher || "").trim().replace(/^(未知|无|暂无|未提及)$/i, "");
+    const cleanRoom = String(args?.room || "").trim().replace(/^(未知|无|暂无|未提及)$/i, "");
     toolsUsed.push("已添加日程");
     actions.push({
       type: "add_custom",
@@ -953,14 +1019,25 @@ async function runTool(name, args, ctx, env, actions, toolsUsed) {
         Name: itemName,
         Day: "星期" + "一二三四五六日"[dayNum - 1],
         Period: period,
+        Starts: starts,
+        Ends: ends,
         Weeks: weeks,
-        Room: String(args?.room || "").trim(),
-        Teacher: String(args?.teacher || "").trim(),
+        Room: cleanRoom,
+        Teacher: cleanTeacher,
         Note: String(args?.note || "").trim(),
-        IsExam: Boolean(args?.isExam)
+        IsExam: Boolean(args?.isExam),
+        IsDeadline: isDeadline
       }
     });
-    return { ok: true, message: `已添加${args?.isExam ? "考试" : "课程"}「${itemName}」（${DAY_NAMES[dayNum - 1]} ${period}，${weeks}）。` };
+    return {
+      ok: true,
+      day: DAY_NAMES[dayNum - 1],
+      weeks,
+      period,
+      starts,
+      ends,
+      message: `已添加${args?.isExam ? "考试" : isDeadline ? "截止事项" : "日程"}「${itemName}」（${weeks} ${DAY_NAMES[dayNum - 1]} ${period}${starts ? ` ${starts}${ends && ends !== starts ? "–" + ends : ""}` : ""}）。`
+    };
   }
   if (name === "save_course_note") {
     const courseName = String(args?.courseName || "").trim();

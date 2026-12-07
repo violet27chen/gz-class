@@ -46,7 +46,7 @@ export function courseToneIndex(name,day=-1) {
   return h%PALETTE_COUNT;
 }
 export function lessonColorKey(lesson) {
-  return [weekday(lesson?.Day),periods(lesson?.Period)[0]||0,lesson?.Name||"",lesson?.Room||"",lesson?.Weeks||""].join("|");
+  return [weekday(lesson?.Day),periods(lesson?.Period)[0]||0,lesson?.Starts||"",lesson?.Name||"",lesson?.Room||"",lesson?.Weeks||""].join("|");
 }
 // Zero-repeat 14-hue allocator for visible week: guarantees every lesson in a normal week gets a unique vivid color.
 export function buildColorMap(lessons) {
@@ -225,7 +225,7 @@ export function periods(text) {
   return result;
 }
 export function lessonKey(lesson) {
-  return [weekday(lesson?.Day),periods(lesson?.Period).join(","),lesson?.Name||"",lesson?.Room||"",lesson?.Weeks||""].join("|");
+  return [weekday(lesson?.Day),periods(lesson?.Period).join(","),lesson?.Starts||"",lesson?.Name||"",lesson?.Room||"",lesson?.Weeks||""].join("|");
 }
 export function lessonStartTime(lesson,calendar) {
   const ps=periods(lesson?.Period);

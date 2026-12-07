@@ -206,7 +206,8 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
             return (
               <div key={f.id} className={"cmp-friend-chip" + (active ? " active" : "")}>
                 <button type="button" className="cfc-pick" onClick={() => toggleFriend(f.id)}>
-                  <span>{active ? "✓ " : ""}{lbl}</span>
+                  {active && <Icon name="check" size={11}/>}
+                  <span>{lbl}</span>
                 </button>
                 <button type="button" className="cfc-del" title="移除" onClick={() => removeFriend(f.id)}>
                   <Icon name="close" size={11}/>

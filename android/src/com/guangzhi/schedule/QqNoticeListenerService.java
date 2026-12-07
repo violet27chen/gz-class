@@ -78,6 +78,7 @@ public final class QqNoticeListenerService extends NotificationListenerService {
         String text = safeStr(extras.getCharSequence(Notification.EXTRA_TEXT));
         String subText = safeStr(extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
         String body = !bigText.isEmpty() ? bigText : text;
+        body = body.replaceFirst("^\\[\\d+条\\]\\s*", "").trim();
 
         if (title.isEmpty() && body.isEmpty()) return;
         if (("QQ".equals(title) || "微信".equals(title) || "WeChat".equalsIgnoreCase(title) || "企业微信".equals(title))
@@ -167,13 +168,13 @@ public final class QqNoticeListenerService extends NotificationListenerService {
     private static void appendMessage(Context ctx, String title, String body, String subText, String pkg, long ts) {
         synchronized (LOCK) {
             JSONArray cur = loadAllLocked(ctx);
-            // 15 秒内同标题同正文去重
-            if (cur.length() > 0) {
-                JSONObject top = cur.optJSONObject(0);
+            // 5 分钟内最近 10 条同正文去重（防止群内重复转发或系统重推刷屏）
+            int checkN = Math.min(cur.length(), 10);
+            for (int i = 0; i < checkN; i++) {
+                JSONObject top = cur.optJSONObject(i);
                 if (top != null
-                        && title.equals(top.optString("title", ""))
                         && body.equals(top.optString("text", ""))
-                        && Math.abs(ts - top.optLong("ts", 0L)) < 15000L) {
+                        && Math.abs(ts - top.optLong("ts", 0L)) < 300000L) {
                     return;
                 }
             }
