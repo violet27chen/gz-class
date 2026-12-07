@@ -3,6 +3,17 @@ import { CORS_HEADERS } from "./common.js";
 
 const LOGO_SVG = String.raw`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7cc4ff"/><stop offset="1" stop-color="#3a7bff"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#g)"/><path d="M32 10c7 10 12 16 12 23a12 12 0 0 1-24 0c0-7 5-13 12-23z" fill="#fff" fill-opacity=".92"/><path d="M26 34h12M26 39h8" stroke="#3a7bff" stroke-width="2.6" stroke-linecap="round"/></svg>`;
 
+// 立体水滴：实色蓝渐变 + 白色描边 + 高光与反光弧，亮暗背景下都清晰可辨
+function dropSvg(k) {
+  return '<svg class="drop" viewBox="0 0 200 240" aria-hidden="true"><defs>'
+    + '<linearGradient id="dg' + k + '" x1=".2" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#c4e8ff"/><stop offset=".5" stop-color="#4aa3ff"/><stop offset="1" stop-color="#1e56f5"/></linearGradient>'
+    + '<radialGradient id="dh' + k + '" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>'
+    + '<path d="M100 8C132 58 176 100 176 150a76 76 0 0 1-152 0C24 100 68 58 100 8z" fill="url(#dg' + k + ')" stroke="rgba(255,255,255,.95)" stroke-width="3"/>'
+    + '<ellipse cx="68" cy="138" rx="20" ry="36" fill="url(#dh' + k + ')" transform="rotate(18 68 138)"/>'
+    + '<path d="M54 170a52 52 0 0 0 76 32" stroke="rgba(255,255,255,.6)" stroke-width="5" fill="none" stroke-linecap="round"/>'
+    + '<circle cx="134" cy="96" r="6" fill="#fff" fill-opacity=".8"/></svg>';
+}
+
 const PAGE = String.raw`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -55,12 +66,20 @@ section{max-width:1080px;margin:0 auto;padding:0 20px}
 .cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .ver{margin-top:16px;font-size:13px;color:var(--sub)}
 .stage{position:relative;height:520px;display:grid;place-items:center}
-.drop{position:absolute;width:210px;height:210px;left:2%;top:4%;border-radius:52% 48% 55% 45%/58% 56% 44% 42%;background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.95) 0 8%,rgba(255,255,255,.25) 22%,transparent 40%),radial-gradient(circle at 60% 70%,rgba(120,200,255,.7),rgba(60,120,255,.35) 60%,rgba(255,255,255,.18));border:1px solid rgba(255,255,255,.7);box-shadow:inset 0 -14px 30px rgba(40,100,255,.35),inset 0 10px 24px rgba(255,255,255,.7),0 30px 60px rgba(47,123,255,.35);backdrop-filter:blur(6px);animation:morph 8s ease-in-out infinite,bob 6s ease-in-out infinite;z-index:3}
-.drop.d2{width:96px;height:96px;left:auto;right:4%;top:auto;bottom:6%;animation-delay:-3s;opacity:.95}
-@keyframes morph{50%{border-radius:46% 54% 42% 58%/50% 62% 38% 50%}}
-@keyframes bob{50%{transform:translateY(-16px) rotate(4deg)}}
-.win{width:100%;max-width:470px;border-radius:24px;transform:perspective(1100px) rotateY(-9deg) rotateX(4deg);transition:transform .4s}
-.win:hover{transform:perspective(1100px) rotateY(-3deg) rotateX(1deg)}
+.dw{position:absolute;z-index:4;will-change:transform}
+.dw.a{width:190px;left:-2%;top:0}
+.dw.b{width:96px;right:2%;bottom:2%}
+.drop{display:block;width:100%;height:auto;filter:drop-shadow(0 26px 30px rgba(30,91,255,.5)) drop-shadow(0 0 1px rgba(255,255,255,.9));animation:bob 6s ease-in-out infinite}
+.dw.b .drop{animation-delay:-3s;animation-duration:7s}
+@keyframes bob{50%{transform:translateY(-14px) rotate(3deg) scale(1.03)}}
+.ww{width:100%;max-width:470px;will-change:transform;position:relative;z-index:2}
+.win{width:100%;border-radius:24px}
+nav{transition:padding .3s,background .3s,box-shadow .3s,width .3s}
+nav.sc{padding:5px 8px 5px 12px;width:min(640px,calc(100% - 24px))}
+nav a.l.on{background:var(--chip);color:var(--ink)}
+#prog{position:fixed;top:0;left:0;height:3px;width:100%;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,var(--acc2),var(--acc),#a89bff);z-index:60;box-shadow:0 0 12px var(--acc)}
+.hero .tx{will-change:transform,opacity}
+.hd{will-change:filter}
 .win .bar{display:flex;gap:7px;padding:13px 16px}
 .win .bar b{width:11px;height:11px;border-radius:50%;background:#ff6159}
 .win .bar b:nth-child(2){background:#ffbd2e}.win .bar b:nth-child(3){background:#28c940}
@@ -100,8 +119,7 @@ footer a{color:var(--acc)}
 section.blk{padding-top:92px}
 .rip{position:fixed;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:2px solid rgba(120,190,255,.9);pointer-events:none;z-index:50;animation:rip .9s ease-out forwards}
 @keyframes rip{to{transform:scale(11);opacity:0}}
-.rv{opacity:0;transform:translateY(28px) scale(.97);transition:opacity .8s,transform .8s cubic-bezier(.2,.8,.2,1)}
-.rv.in{opacity:1;transform:none}
+.rv{will-change:transform,opacity;transition:transform .14s linear,opacity .14s linear,filter .14s linear}
 @media(max-width:860px){
   .hero{grid-template-columns:1fr;text-align:center;padding-top:110px}
   .hero p.lead{margin-left:auto;margin-right:auto}.cta{justify-content:center}
@@ -110,11 +128,12 @@ section.blk{padding-top:92px}
   .priv{grid-template-columns:1fr}
   nav a.l.hide{display:none}
 }
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div class="blobs"><i></i><i></i><i></i></div>
+<div id="prog"></div>
+<div class="blobs" id="blobs"><i></i><i></i><i></i></div>
 <nav class="glass">
   <a class="brand" href="/">__LOGO__<span>广职课表</span></a>
   <a class="l hide" href="#features">功能</a>
@@ -124,7 +143,7 @@ section.blk{padding-top:92px}
 </nav>
 
 <section class="hero">
-  <div>
+  <div class="tx" id="tx">
     <h1>你的课表，<br>清澈而简单。</h1>
     <p class="lead">教务直连登录，周视图一目了然。AI 助手能查课表、写日程，校园步行导航和多人空课雷达一并带上。Windows、macOS、Linux、Android 全平台可用。</p>
     <div class="cta">
@@ -134,8 +153,8 @@ section.blk{padding-top:92px}
     <div class="ver" id="ver">正在获取最新版本…</div>
   </div>
   <div class="stage">
-    <div class="drop"></div><div class="drop d2"></div>
-    <div class="glass win" id="win">
+    <div class="dw a" id="da">__DROP1__</div><div class="dw b" id="db">__DROP2__</div>
+    <div class="ww" id="ww"><div class="glass win" id="win">
       <div class="bar"><b></b><b></b><b></b></div>
       <div class="body">
         <div class="side"><span class="on">课表</span><span>AI 助手</span><span>校园导航</span><span>空课雷达</span><span>学习通</span><span>导出</span></div>
@@ -146,12 +165,12 @@ section.blk{padding-top:92px}
           <div class="e"></div><div class="c5">数据库</div><div class="e"></div><div class="e"></div><div class="c3">计算机网络</div>
         </div>
       </div>
-    </div>
+    </div></div>
   </div>
 </section>
 
 <section class="blk" id="features">
-  <h2 class="rv">一个软件，装下整个学期</h2>
+  <h2 class="rv hd">一个软件，装下整个学期</h2>
   <p class="sec-sub rv">界面是液态玻璃，背后是实打实的功能。</p>
   <div class="bento">
     <div class="glass card w4 rv"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg></div><h3>教务直连与周视图</h3><p>登录后自动同步课表，周视图、日视图、全部周三种看法。休息时段按「中午休息」「下午休息」独立显示，下节课倒计时一眼可见。</p></div>
@@ -165,7 +184,7 @@ section.blk{padding-top:92px}
 </section>
 
 <section class="blk" id="download">
-  <h2 class="rv">下载</h2>
+  <h2 class="rv hd">下载</h2>
   <p class="sec-sub rv">国内网络优先走 CNB 高速镜像，自动选择最近的线路。</p>
   <div class="glass dl rv">
     <div class="tabs" id="tabs"></div>
@@ -175,7 +194,7 @@ section.blk{padding-top:92px}
 </section>
 
 <section class="blk" id="privacy">
-  <h2 class="rv">你的数据，留在你手里</h2>
+  <h2 class="rv hd">你的数据，留在你手里</h2>
   <p class="sec-sub rv">需要权限的功能都是可选的，默认关闭。</p>
   <div class="glass priv rv">
     <div><h3>本地加密</h3><p>教务与学习通凭据只在本机加密保存，不上传到我们的服务器。</p></div>
@@ -185,7 +204,7 @@ section.blk{padding-top:92px}
 </section>
 
 <section class="blk" id="changelog">
-  <h2 class="rv">最近更新</h2>
+  <h2 class="rv hd">最近更新</h2>
   <p class="sec-sub rv" id="clv"></p>
   <div class="glass rv"><pre class="cl" id="cl">加载中…</pre></div>
 </section>
@@ -209,15 +228,57 @@ section.blk{padding-top:92px}
     var d=document.createElement("div");d.className="rip";d.style.left=e.clientX+"px";d.style.top=e.clientY+"px";
     document.body.appendChild(d);setTimeout(function(){d.remove()},950);
   });
-  // 水滴视差
+  // 水滴鼠标视差
   var drops=document.querySelectorAll(".drop");
   document.addEventListener("pointermove",function(e){
     var x=(e.clientX/innerWidth-.5),y=(e.clientY/innerHeight-.5);
     drops.forEach(function(d,i){var k=i?-40:28;d.style.translate=(x*k)+"px "+(y*k)+"px"});
   });
-  // 滚动出现
-  var io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){en.target.classList.add("in");io.unobserve(en.target)}})},{threshold:.12});
-  document.querySelectorAll(".rv").forEach(function(n){io.observe(n)});
+
+  // 滚动联动：进度条、首屏视差与变形、元素随滚动渐入渐出、导航高亮
+  var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var rvs=[].slice.call(document.querySelectorAll(".rv"));
+  rvs.forEach(function(el){
+    var sib=[].slice.call(el.parentNode.children).filter(function(c){return c.classList.contains("rv")});
+    el._off=(sib.indexOf(el)%3)*46;el._rx=0;el._ry=0;
+  });
+  function ease(t){return 1-Math.pow(1-t,3)}
+  function clamp(v){return v<0?0:v>1?1:v}
+  function applyRv(el){
+    var r=el.getBoundingClientRect(),vh=innerHeight;
+    var t=reduce?1:ease(clamp((vh-r.top-el._off-vh*.06)/(vh*.42)));
+    var out=reduce?0:clamp((vh*.16-r.bottom)/(vh*.2));
+    var p=t*(1-out*.6);
+    el.style.opacity=p;
+    el.style.transform="perspective(900px) translateY("+((1-t)*54-out*20)+"px) scale("+(.92+.08*t)+") rotateX("+((1-t)*10+el._rx)+"deg) rotateY("+el._ry+"deg)";
+    if(el.classList.contains("hd"))el.style.filter="blur("+((1-t)*10)+"px)";
+  }
+  var secs=[].slice.call(document.querySelectorAll("section[id]")),links=[].slice.call(document.querySelectorAll("nav a.l"));
+  var navEl=qs("nav"),prog=qs("#prog"),tx=qs("#tx"),ww=qs("#ww"),da=qs("#da"),db=qs("#db"),bl=qs("#blobs");
+  var tick=false;
+  function onScroll(){
+    var y=scrollY,vh=innerHeight,max=document.documentElement.scrollHeight-vh;
+    prog.style.transform="scaleX("+(max>0?y/max:0)+")";
+    navEl.classList.toggle("sc",y>40);
+    var hp=reduce?0:clamp(y/vh);
+    tx.style.transform="translateY("+(-hp*70)+"px)";tx.style.opacity=1-hp*1.3;
+    ww.style.transform="perspective(1100px) rotateY("+(-9+hp*9)+"deg) rotateX("+(4-hp*4)+"deg) translateY("+(-hp*50)+"px) scale("+(1-hp*.1)+")";
+    da.style.transform="translateY("+(hp*vh*.55)+"px) scale("+(1-hp*.25)+") rotate("+(hp*40)+"deg)";
+    db.style.transform="translateY("+(-hp*90)+"px) scale("+(1+hp*.3)+")";
+    bl.style.transform="translateY("+(-y*.12)+"px) scale("+(1+y/vh*.04)+")";
+    rvs.forEach(applyRv);
+    var cur="";secs.forEach(function(s){var r=s.getBoundingClientRect();if(r.top<vh*.45&&r.bottom>vh*.3)cur=s.id});
+    links.forEach(function(a){a.classList.toggle("on",a.getAttribute("href")==="#"+cur)});
+  }
+  function req(){if(!tick){tick=true;requestAnimationFrame(function(){tick=false;onScroll()})}}
+  addEventListener("scroll",req,{passive:true});addEventListener("resize",req);
+  // 卡片 3D 倾斜
+  document.querySelectorAll(".card").forEach(function(c){
+    c.addEventListener("pointermove",function(e){var r=c.getBoundingClientRect();
+      c._ry=((e.clientX-r.left)/r.width-.5)*10;c._rx=-((e.clientY-r.top)/r.height-.5)*10;applyRv(c)});
+    c.addEventListener("pointerleave",function(){c._rx=0;c._ry=0;applyRv(c)});
+  });
+  onScroll();
 
   var G=[
     {id:"windows",name:"Windows",items:[
@@ -225,8 +286,7 @@ section.blk{padding-top:92px}
       ["windows","windows","便携版 x64","免安装，双击即用"],
       ["windowsMsi","windows-msi","MSI 安装包 x64","适合批量部署"],
       ["windowsArm64Setup","windows-arm64-setup","安装程序 ARM64","骁龙等 ARM 设备"],
-      ["windowsArm64","windows-arm64","便携版 ARM64","免安装"],
-      ["windowsIa32","windows-ia32","便携版 32 位","旧设备"]]},
+      ["windowsArm64","windows-arm64","便携版 ARM64","免安装"]]},
     {id:"mac",name:"macOS",items:[
       ["macArm64","mac-arm64","DMG Apple 芯片","M1 / M2 / M3 / M4"],
       ["macX64","mac-x64","DMG Intel 芯片","Intel 处理器"],
@@ -307,7 +367,8 @@ export function handleSite(pathname, method) {
       headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400", ...CORS_HEADERS }
     });
   }
-  return new Response(method === "HEAD" ? null : PAGE.replace("__LOGO__", LOGO_SVG), {
+  const page = PAGE.replace("__LOGO__", LOGO_SVG).replace("__DROP1__", dropSvg("1")).replace("__DROP2__", dropSvg("2"));
+  return new Response(method === "HEAD" ? null : page, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",

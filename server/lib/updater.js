@@ -279,7 +279,6 @@ export const DOWNLOAD_PLATFORMS = {
   "windows-msi": { field: "windowsMsi", fallback: "windowsSetup", mime: "application/x-msi", ext: "win-x64.msi", friendly: (v) => `广职课表-${v}-win-x64.msi` },
   "windows-arm64": { field: "windowsArm64", fallback: "windows", mime: "application/octet-stream", ext: "win-arm64-portable.exe", friendly: (v) => `广职课表-${v}-win-arm64-Portable.exe` },
   "windows-arm64-setup": { field: "windowsArm64Setup", fallback: "windowsArm64", mime: "application/octet-stream", ext: "win-arm64-setup.exe", friendly: (v) => `广职课表-${v}-win-arm64-Setup.exe` },
-  "windows-ia32": { field: "windowsIa32", mime: "application/octet-stream", ext: "win-ia32-portable.exe", friendly: (v) => `广职课表-${v}-win-ia32-Portable.exe` },
   "mac-arm64": { field: "macArm64", mime: "application/x-apple-diskimage", ext: "mac-arm64.dmg", friendly: (v) => `广职课表-${v}-mac-arm64.dmg` },
   "mac-x64": { field: "macX64", mime: "application/x-apple-diskimage", ext: "mac-x64.dmg", friendly: (v) => `广职课表-${v}-mac-x64.dmg` },
   "mac-arm64-zip": { field: "macArm64Zip", fallback: "macArm64", mime: "application/zip", ext: "mac-arm64.zip", friendly: (v) => `广职课表-${v}-mac-arm64.zip` },

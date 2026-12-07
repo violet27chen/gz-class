@@ -37,7 +37,6 @@
   - `guangzhi-schedule-v0.0.8-win-x64.msi`：Windows 64 位 MSI 安装包
   - `guangzhi-schedule-v0.0.8-win-x64-portable.exe`：Windows 64 位便携绿色版（免安装）
   - `guangzhi-schedule-v0.0.8-win-arm64-setup.exe` / `win-arm64-portable.exe`：Windows ARM64（骁龙笔记本 / Surface Pro X 等）安装版与便携版
-  - `guangzhi-schedule-v0.0.8-win-ia32-portable.exe`：Windows 32 位旧设备便携版
 - **macOS**：
   - `guangzhi-schedule-v0.0.8-mac-arm64.dmg` / `mac-arm64.zip`：Apple Silicon（M1 / M2 / M3 / M4）镜像与免挂载压缩包
   - `guangzhi-schedule-v0.0.8-mac-x64.dmg` / `mac-x64.zip`：Intel 芯片镜像与免挂载压缩包
