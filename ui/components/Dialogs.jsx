@@ -303,10 +303,14 @@ export function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
       <div className="pref-copy"><strong>下次后台唤醒</strong></div>
       <span className="perm-val">{n.nextAlarm}</span>
     </div>}
-    <div className="pref-row">
-      <div className="pref-copy"><strong>顶部灵动岛悬浮窗</strong></div>
+    {n.islandSupported && <div className="pref-row">
+      <div className="pref-copy"><strong>系统原生灵动岛（实时更新）</strong></div>
+      {n.islandOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("promoted")}>去开启</button>}
+    </div>}
+    {(!n.islandSupported || !n.islandOk) && <div className="pref-row">
+      <div className="pref-copy"><strong>{n.islandSupported ? "兼容悬浮窗胶囊（备用）" : "顶部灵动岛悬浮窗"}</strong></div>
       {n.overlayOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("overlay")}>去授权</button>}
-    </div>
+    </div>}
     <div className="pref-row">
       <div className="pref-copy"><strong>系统通知权限</strong></div>
       {n.notifPermOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("notifPerm")}>去授权</button>}
@@ -328,7 +332,8 @@ export function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
 
 export function PermissionGuideDialog({model,api,onSkip}) {
   const n=model.notify||{};
-  const allCoreOk=Boolean(n.overlayOk && n.notifPermOk && n.batteryOk && n.exactAlarmOk);
+  const islandReady=Boolean(n.islandSupported ? (n.islandOk || n.overlayOk) : n.overlayOk);
+  const allCoreOk=Boolean(islandReady && n.notifPermOk && n.batteryOk && n.exactAlarmOk);
   return <Dialog title="开启提醒与灵动岛权限" close={onSkip} className="notify-dialog">
     <div className="notify-box">
       <AndroidPermissionChecklist n={n} api={api} showNextAlarm={false}/>

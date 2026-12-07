@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -20,8 +21,10 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
@@ -187,6 +190,54 @@ public final class DynamicIslandService extends Service {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
+    /**
+     * 获取顶部系统状态栏 + 挖孔安全区高度（用于展开态大卡片完整避让系统信息栏）。
+     */
+    private int getTopSafeOffsetPx() {
+        int top = 0;
+        if (Build.VERSION.SDK_INT >= 30 && wm != null) {
+            try {
+                WindowInsets insets = wm.getCurrentWindowMetrics().getWindowInsets();
+                top = insets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+            } catch (Exception ignored) { }
+        }
+        if (top <= 0) {
+            try {
+                int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+                if (resId > 0) top = getResources().getDimensionPixelSize(resId);
+            } catch (Exception ignored) { }
+        }
+        return Math.max(top, dp(32));
+    }
+
+    /**
+     * 读取前置挖孔摄像头真实物理矩形（Android 11+），让紧凑胶囊精准贴合挖孔居中，
+     * 同时把总宽严格收窄在左右系统时间与信号/电量图标之间的空白区域内，避免被状态栏文字挡住。
+     */
+    private Rect getTopCutoutRect() {
+        if (Build.VERSION.SDK_INT >= 30 && wm != null) {
+            try {
+                DisplayCutout cutout = wm.getCurrentWindowMetrics().getWindowInsets().getDisplayCutout();
+                if (cutout != null) {
+                    Rect topRect = cutout.getBoundingRectTop();
+                    if (topRect != null && !topRect.isEmpty() && topRect.width() < dp(140)) {
+                        return topRect;
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    private int getCompactPillY() {
+        Rect cut = getTopCutoutRect();
+        if (cut != null && cut.height() > 0) {
+            return Math.max(dp(2), cut.top - dp(2));
+        }
+        return dp(5);
+    }
+
     private GradientDrawable pillBg(int fillColor, int strokeColor, float radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fillColor);
@@ -204,39 +255,46 @@ public final class DynamicIslandService extends Service {
         rootWrap.setClipChildren(false);
         rootWrap.setClipToPadding(false);
 
-        // 1. 紧凑黑药丸胶囊（左右留出顶部居中挖孔摄像头避让区）
+        // 1. 紧凑黑药丸胶囊：精准贴合顶部居中挖孔，左右严格收窄以避开左侧时间与右侧信号/电量图标
+        Rect cutRect = getTopCutoutRect();
+        int holeGapW = (cutRect != null && cutRect.width() > 0)
+                ? Math.max(dp(22), Math.min(dp(40), cutRect.width() + dp(6)))
+                : dp(26);
+        int pillPadV = (cutRect != null && cutRect.height() >= dp(24)) ? dp(4) : dp(5);
+
         compactView = new LinearLayout(this);
         compactView.setOrientation(LinearLayout.HORIZONTAL);
         compactView.setGravity(Gravity.CENTER_VERTICAL);
-        compactView.setPadding(dp(12), dp(6), dp(12), dp(6));
+        compactView.setPadding(dp(9), pillPadV, dp(9), pillPadV);
         compactView.setBackground(pillBg(0xFF070A12, 0xFF283347, 999));
         compactView.setElevation(dp(10));
 
         compactDot = new TextView(this);
         compactDot.setText("●");
-        compactDot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        compactDot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8);
         compactDot.setTextColor(0xFFFACC15);
-        compactDot.setPadding(0, 0, dp(5), 0);
+        compactDot.setPadding(0, 0, dp(4), 0);
         compactView.addView(compactDot);
 
         compactLeft = new TextView(this);
         compactLeft.setTextColor(0xFFF8FAFC);
-        compactLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        compactLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         compactLeft.setTypeface(Typeface.DEFAULT_BOLD);
         compactLeft.setSingleLine(true);
         compactLeft.setEllipsize(TextUtils.TruncateAt.END);
-        compactLeft.setMaxWidth(dp(84));
+        compactLeft.setMaxWidth(dp(54));
         compactView.addView(compactLeft);
 
-        // 中间挖孔摄像头避让空白（让文字自然分布在镜头左右两侧，不被挖孔挡住）
+        // 精准贴合前置挖孔摄像头宽度（文字分居镜头左右，总宽约 145–165dp，不撞两侧状态栏图标）
         View cameraGap = new View(this);
-        compactView.addView(cameraGap, new LinearLayout.LayoutParams(dp(34), dp(18)));
+        compactView.addView(cameraGap, new LinearLayout.LayoutParams(holeGapW, dp(16)));
 
         compactTimer = new TextView(this);
         compactTimer.setTextColor(0xFFFACC15);
-        compactTimer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        compactTimer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         compactTimer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         compactTimer.setSingleLine(true);
+        compactTimer.setMaxWidth(dp(56));
         compactView.addView(compactTimer);
 
         compactView.setOnClickListener(v -> setExpanded(true, true));
@@ -329,7 +387,7 @@ public final class DynamicIslandService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lp.y = dp(6);
+        lp.y = getCompactPillY();
         if (Build.VERSION.SDK_INT >= 28) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
@@ -371,7 +429,7 @@ public final class DynamicIslandService extends Service {
         compactView.setVisibility(exp ? View.GONE : View.VISIBLE);
         expandedView.setVisibility(exp ? View.VISIBLE : View.GONE);
         if (lp != null && wm != null && rootWrap != null) {
-            lp.y = exp ? dp(34) : dp(6);
+            lp.y = exp ? (getTopSafeOffsetPx() + dp(6)) : getCompactPillY();
             try { wm.updateViewLayout(rootWrap, lp); } catch (Exception ignored) { }
         }
         if (animate) animatePopIn();

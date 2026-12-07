@@ -120,6 +120,15 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         }
     }
 
+    /**
+     * Android 16/17+ 已开启系统原生「实时更新」上岛权限时，直接由系统状态栏原生渲染灵动岛，
+     * 不再叠一层会被系统状态栏遮挡的第三方悬浮窗。
+     */
+    static boolean shouldUseOverlayFallback(Context ctx) {
+        if (canPostPromotedNotifications(ctx)) return false;
+        return DynamicIslandService.canDraw(ctx);
+    }
+
     private static PendingIntent openAppIntent(Context ctx, int reqCode) {
         Intent open = new Intent(ctx, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -183,6 +192,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         b.setSmallIcon(R.drawable.ic_launcher)
          .setContentTitle(title)
          .setContentText(body)
+         .setStyle(new Notification.BigTextStyle().bigText(body))
          .setSubText(inClass ? "下课倒计时" : "上课倒计时")
          .setOngoing(true)
          .setOnlyAlertOnce(true)
@@ -252,8 +262,10 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
             long fakeStart = now + 15L * 60L * 1000L;
             long fakeEnd = fakeStart + 90L * 60L * 1000L;
             showLiveIsland(ctx, n, r, p, s, e, fakeStart, false);
-            if (DynamicIslandService.canDraw(ctx)) {
+            if (shouldUseOverlayFallback(ctx)) {
                 DynamicIslandService.show(ctx, n, r, p, s, e, fakeStart, fakeEnd, true);
+            } else if (canPostPromotedNotifications(ctx)) {
+                DynamicIslandService.stop(ctx);
             }
         }
     }
@@ -312,9 +324,11 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
             if (liveIsland) {
                 showLiveIsland(ctx, currentLive.name, currentLive.room, currentLive.period,
                         currentLive.start, currentLive.end, currentLive.endMs, true);
-                if (DynamicIslandService.canDraw(ctx)) {
+                if (shouldUseOverlayFallback(ctx)) {
                     DynamicIslandService.show(ctx, currentLive.name, currentLive.room, currentLive.period,
                             currentLive.start, currentLive.end, currentLive.startMs, currentLive.endMs, false);
+                } else if (canPostPromotedNotifications(ctx)) {
+                    DynamicIslandService.stop(ctx);
                 }
                 armLifecycleAlarm(ctx, ACTION_CLASS_END, ALARM_END_CODE, currentLive.endMs, currentLive);
             }
@@ -340,8 +354,10 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
                 }
                 if (liveIsland && currentLive == null) {
                     showLiveIsland(ctx, u.name, u.room, u.period, u.start, u.end, u.startMs, false);
-                    if (DynamicIslandService.canDraw(ctx)) {
+                    if (shouldUseOverlayFallback(ctx)) {
                         DynamicIslandService.show(ctx, u.name, u.room, u.period, u.start, u.end, u.startMs, u.endMs, false);
+                    } else if (canPostPromotedNotifications(ctx)) {
+                        DynamicIslandService.stop(ctx);
                     }
                     armLifecycleAlarm(ctx, ACTION_CLASS_START, ALARM_START_CODE, u.startMs, u);
                     armLifecycleAlarm(ctx, ACTION_CLASS_END, ALARM_END_CODE, u.endMs, u);
@@ -470,8 +486,10 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
             if (ACTION_CLASS_START.equals(action)) {
                 if (liveIsland && endMs > System.currentTimeMillis()) {
                     showLiveIsland(ctx, name, room, period, start, end, endMs, true);
-                    if (DynamicIslandService.canDraw(ctx)) {
+                    if (shouldUseOverlayFallback(ctx)) {
                         DynamicIslandService.show(ctx, name, room, period, start, end, startMs, endMs, false);
+                    } else if (canPostPromotedNotifications(ctx)) {
+                        DynamicIslandService.stop(ctx);
                     }
                 }
                 return;
@@ -492,8 +510,10 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
             if (liveIsland && startMs > System.currentTimeMillis()) {
                 showLiveIsland(ctx, name, room, period, start, end, startMs, false);
                 long resolvedEnd = endMs > startMs ? endMs : (startMs + 90L * 60L * 1000L);
-                if (DynamicIslandService.canDraw(ctx)) {
+                if (shouldUseOverlayFallback(ctx)) {
                     DynamicIslandService.show(ctx, name, room, period, start, end, startMs, resolvedEnd, false);
+                } else if (canPostPromotedNotifications(ctx)) {
+                    DynamicIslandService.stop(ctx);
                 }
                 Upcoming u = new Upcoming();
                 u.key = key == null ? "" : key;

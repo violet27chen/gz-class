@@ -1956,7 +1956,11 @@ public final class MainActivity extends Activity {
             mainHandler.post(() -> {
                 requestNotificationPermissionIfNeeded();
                 ClassReminderReceiver.sendTest(MainActivity.this, saved, liveIslandEnabled);
-                if (liveIslandEnabled && !DynamicIslandService.canDraw(MainActivity.this)) {
+                if (liveIslandEnabled && ClassReminderReceiver.canPostPromotedNotifications(MainActivity.this)) {
+                    emitToast("ok", "已推送 Android 原生实时更新灵动岛，请查看手机顶部状态栏胶囊！");
+                } else if (liveIslandEnabled && Build.VERSION.SDK_INT >= 36 && !ClassReminderReceiver.canPostPromotedNotifications(MainActivity.this)) {
+                    emitToast("warn", "已发测试通知；你的手机支持原生灵动岛，请点上方「系统原生灵动岛（实时更新）→ 去开启」即可直接原生上岛！");
+                } else if (liveIslandEnabled && !DynamicIslandService.canDraw(MainActivity.this)) {
                     emitToast("warn", "已发测试通知；要显示顶部黑色灵动岛胶囊，请先开启「悬浮窗（灵动岛）」权限。");
                 } else {
                     emitToast("ok", liveIslandEnabled ? "已弹出顶部黑色灵动岛胶囊与测试通知，点击胶囊可展开！" : "已发送系统测试通知，请查看手机通知栏。");
@@ -1978,7 +1982,10 @@ public final class MainActivity extends Activity {
                         k = "notification";
                     }
                     Intent i;
-                    if ("overlay".equals(k) && Build.VERSION.SDK_INT >= 23) {
+                    if ("promoted".equals(k) && Build.VERSION.SDK_INT >= 36) {
+                        i = new Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS");
+                        i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else if ("overlay".equals(k) && Build.VERSION.SDK_INT >= 23) {
                         i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
                         i.setData(Uri.parse("package:" + getPackageName()));
                     } else if ("battery".equals(k) && Build.VERSION.SDK_INT >= 23) {
