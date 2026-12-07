@@ -62,6 +62,7 @@ public final class ScheduleWidgetProvider extends AppWidgetProvider {
                 updateOne(context, mgr, id);
             }
         } catch (Exception ignored) { }
+        NextClassWidgetProvider.refreshAll(context);
     }
 
     private static void updateOne(Context ctx, AppWidgetManager mgr, int widgetId) {

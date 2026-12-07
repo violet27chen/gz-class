@@ -304,7 +304,7 @@ export function buildLocalSystemPrompt(ctx) {
   } else {
     lines.push("【学习通状态】尚未登录学习通。若用户询问学习通作业、任务点进度或课程资料，请调用 open_chaoxing_login 工具引导登录。");
   }
-  lines.push("【QQ 班级群通知（Android 选配）】若用户询问 QQ 群消息、班级群通知、辅导员通知、调课/放假/活动通知等，主动调用 `get_qq_notices` 读取本机已归档的 QQ / TIM 通知并提炼要点；若尚未开启权限则温和引导用户在「设置 → 提醒与通知使用权」中开启。");
+  lines.push("【QQ / 微信班级群通知（Android 选配）】若用户询问 QQ 群消息、微信群消息、班级群通知、辅导员通知、调课/放假/活动通知等，主动调用 `get_qq_notices` 读取本机已归档的 QQ / TIM / 微信 / 企业微信通知并提炼要点；若尚未开启权限则温和引导用户在「设置 → 提醒与通知使用权」中开启。");
   return lines.join("\n\n");
 }
 
@@ -503,7 +503,7 @@ const CLIENT_AGENT_TOOLS = [
     type: "function",
     function: {
       name: "get_qq_notices",
-      description: "读取 Android 本机通过「设备和应用通知」归档的 QQ / TIM 班级群通知，支持按关键词过滤，用于总结辅导员通知、作业提醒、调停课或活动安排",
+      description: "读取 Android 本机通过「设备和应用通知」归档的 QQ / TIM / 微信 / 企业微信班级群通知，支持按关键词过滤，用于总结辅导员通知、作业提醒、调停课或活动安排",
       parameters: {
         type: "object",
         properties: {
@@ -535,7 +535,7 @@ export const TOOL_LABEL = {
   read_chaoxing_file: "读取学习通文件",
   generate_or_edit_docx: "生成 Word 文档",
   open_chaoxing_login: "登录学习通",
-  get_qq_notices: "QQ 群通知"
+  get_qq_notices: "QQ/微信群通知"
 };
 
 export const CLIENT_TOOL_STATUS = {
@@ -546,7 +546,7 @@ export const CLIENT_TOOL_STATUS = {
   read_chaoxing_file: "正在读取学习通文件内容…",
   generate_or_edit_docx: "正在生成/编辑 Word 文档…",
   open_chaoxing_login: "正在准备学习通登录入口…",
-  get_qq_notices: "正在读取 QQ 班级群通知…"
+  get_qq_notices: "正在读取 QQ / 微信班级群通知…"
 };
 
 export async function executeClientTool(name, args, actions, toolsUsed, runtime = {}) {

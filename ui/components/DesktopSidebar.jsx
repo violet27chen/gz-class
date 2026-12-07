@@ -101,7 +101,7 @@ export function DesktopSidebar({
           <Icon name="plus" size={15} /><span>添加课程 / 考试</span>
         </button>
         <button type="button" className="sb-item" onClick={onOpenCompare}>
-          <Icon name="users" size={15} /><span>双人课表对比</span>
+          <Icon name="users" size={15} /><span>多人空课雷达</span>
         </button>
         <button type="button" className={"sb-item" + (cxLoggedIn ? " active-accent" : "")} onClick={onOpenCx}>
           <Icon name="book" size={15} />
@@ -110,12 +110,12 @@ export function DesktopSidebar({
         </button>
         {hasLessons && (
           <button type="button" className="sb-item" onClick={onOpenStats}>
-            <Icon name="chart" size={15} /><span>学期课时统计</span>
+            <Icon name="chart" size={15} /><span>考试与课时统计</span>
           </button>
         )}
         {hasLessons && (
           <button type="button" className="sb-item" onClick={onOpenPoster}>
-            <Icon name="image" size={15} /><span>导出课表图片</span>
+            <Icon name="image" size={15} /><span>导出图片 / PDF</span>
           </button>
         )}
         {hasLessons && (
@@ -125,7 +125,7 @@ export function DesktopSidebar({
         )}
         <button type="button" id="theme-btn" className="sb-item" onClick={onOpenTheme}>
           <Icon name="palette" size={15} />
-          <span>主题与布局</span>
+          <span>主题与图标</span>
           <em className="sb-tag">{activePalette.name}</em>
         </button>
       </nav>

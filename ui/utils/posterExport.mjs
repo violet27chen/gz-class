@@ -220,8 +220,9 @@ export async function renderTimetablePoster({
   cardStyle = "stripe"
 }) {
   const isLock = mode === "lockscreen";
-  const W = isLock ? 1080 : 1600;
-  const H = isLock ? 2160 : 1040;
+  const isA4 = mode === "a4";
+  const W = isLock ? 1080 : isA4 ? 1754 : 1600;
+  const H = isLock ? 2160 : isA4 ? 1240 : 1040;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -229,13 +230,13 @@ export async function renderTimetablePoster({
 
   const cs = getComputedStyle(document.documentElement);
   const ds = document.documentElement.dataset;
-  const bg = (cs.getPropertyValue("--canvas") || "#FFFFFF").trim();
-  const sidebar = (cs.getPropertyValue("--sidebar") || "#F5F5F7").trim();
+  const isDark = isA4 ? false : ds.theme === "dark";
+  const bg = isA4 ? "#FFFFFF" : (cs.getPropertyValue("--canvas") || "#FFFFFF").trim();
+  const sidebar = isA4 ? "#F6F8FA" : (cs.getPropertyValue("--sidebar") || "#F5F5F7").trim();
   const accent = (cs.getPropertyValue("--accent") || "#007AFF").trim();
-  const label = (cs.getPropertyValue("--label") || "#1D1D1F").trim();
-  const label2 = (cs.getPropertyValue("--label-2") || "#6E6E73").trim();
-  const hairline = (cs.getPropertyValue("--hairline") || "rgba(60,60,67,0.14)").trim();
-  const isDark = ds.theme === "dark";
+  const label = isA4 ? "#111827" : (cs.getPropertyValue("--label") || "#1D1D1F").trim();
+  const label2 = isA4 ? "#4B5563" : (cs.getPropertyValue("--label-2") || "#6E6E73").trim();
+  const hairline = isA4 ? "rgba(17,24,39,0.18)" : (cs.getPropertyValue("--hairline") || "rgba(60,60,67,0.14)").trim();
   const paletteId = ds.palette || "apple";
   const effectiveCardStyle = layout?.cardStyle || cardStyle || ds.cardStyle || "stripe";
   const isLiquidGlass = Boolean(layout?.liquidGlass ?? (ds.liquidGlass === "1"));
@@ -251,12 +252,14 @@ export async function renderTimetablePoster({
   const palObj = THEME_PALETTES.find((p) => p.id === paletteId) || THEME_PALETTES[THEME_PALETTES.length - 1];
   const toneSet = isDark ? CARD_TONES_DARK : CARD_TONES_LIGHT;
 
-  // 1. 背景底色 + 主题氛围光影/装饰 + 自定义图片/视频壁纸
+  // 1. 背景底色 + 主题氛围光影/装饰 + 自定义图片/视频壁纸（A4 打印模式保持纯白省墨）
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
-  drawThemeAtmosphere(ctx, W, H, paletteId, palObj?.swatch || accent, palObj?.swatch2 || accent, isDark, isLiquidGlass);
+  if (!isA4) {
+    drawThemeAtmosphere(ctx, W, H, paletteId, palObj?.swatch || accent, palObj?.swatch2 || accent, isDark, isLiquidGlass);
+  }
 
-  if (wallpaper?.image) {
+  if (!isA4 && wallpaper?.image) {
     const wpMedia = await loadMediaDrawable(wallpaper.image);
     if (wpMedia) {
       ctx.save();

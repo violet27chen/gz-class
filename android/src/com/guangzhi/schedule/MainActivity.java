@@ -75,7 +75,9 @@ public final class MainActivity extends Activity {
     private volatile JSONObject toast = null;
     private volatile int toastSeq = 0;
     private volatile boolean notifyEnabled = true;
+    private volatile boolean dailyBriefingEnabled = false;
     private volatile boolean calendarSyncEnabled = false;
+    private volatile String pendingShareJson = null;
     private volatile int calendarSyncedCount = 0;
     private volatile String calendarSyncNote = "";
     private volatile int lastCalendarHash = 0;
@@ -261,6 +263,7 @@ public final class MainActivity extends Activity {
         client = new SchoolClient(store);
         SharedPreferences np = getSharedPreferences("gz_notify_prefs", MODE_PRIVATE);
         notifyEnabled = np.getBoolean("enabled", true);
+        dailyBriefingEnabled = np.getBoolean("daily_briefing", false);
         calendarSyncEnabled = np.getBoolean("calendar_sync", false);
         calendarSyncedCount = np.getInt("calendar_synced_count", 0);
         ClassReminderReceiver.ensureChannel(this);
@@ -374,7 +377,71 @@ public final class MainActivity extends Activity {
             }
         });
         webView.loadUrl("file:///android_asset/ui.html");
+        handleIncomingShareIntent(getIntent());
         mainHandler.postDelayed(() -> checkUpdateAsync(false), 6000L);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        String type = intent.getType() == null ? "" : intent.getType().toLowerCase(Locale.ROOT);
+        if (type.startsWith("text/")) {
+            String txt = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (txt != null && !txt.trim().isEmpty()) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("kind", "text");
+                    o.put("text", txt.trim());
+                    deliverSharedPayload(o.toString());
+                } catch (Exception ignored) { }
+            }
+        } else if (type.startsWith("image/")) {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (uri != null) {
+                io.execute(() -> {
+                    try (java.io.InputStream is = getContentResolver().openInputStream(uri)) {
+                        if (is == null) return;
+                        android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeStream(is);
+                        if (src == null) return;
+                        int maxSide = 1080;
+                        int w = src.getWidth(), h = src.getHeight();
+                        android.graphics.Bitmap bmp = src;
+                        if (Math.max(w, h) > maxSide) {
+                            float sc = (float) maxSide / Math.max(w, h);
+                            bmp = android.graphics.Bitmap.createScaledBitmap(src, Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)), true);
+                            src.recycle();
+                        }
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, bos);
+                        bmp.recycle();
+                        String b64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
+                        JSONObject o = new JSONObject();
+                        o.put("kind", "image");
+                        o.put("dataUrl", "data:image/jpeg;base64," + b64);
+                        deliverSharedPayload(o.toString());
+                    } catch (Exception ignored) { }
+                });
+            }
+        }
+    }
+
+    private void deliverSharedPayload(String jsonStr) {
+        if (jsonStr == null || jsonStr.isEmpty()) return;
+        if (!pageReady || webView == null) {
+            pendingShareJson = jsonStr;
+            return;
+        }
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("window.__gzOnSharedToAi && window.__gzOnSharedToAi(" + jsonStr + ");", null);
+            }
+        });
     }
 
     private final Runnable viewportSyncTask = () -> {
@@ -1227,6 +1294,7 @@ public final class MainActivity extends Activity {
             state.put("toast", toast == null ? JSONObject.NULL : toast);
             JSONObject notifyObj = new JSONObject();
             notifyObj.put("enabled", notifyEnabled);
+            notifyObj.put("dailyBriefing", dailyBriefingEnabled);
             notifyObj.put("calendarSync", calendarSyncEnabled);
             notifyObj.put("calendarPermOk", CalendarSync.hasPermission(this));
             notifyObj.put("calendarSyncedCount", calendarSyncedCount);
@@ -1625,6 +1693,11 @@ public final class MainActivity extends Activity {
         public void ready() {
             pageReady = true;
             publish();
+            if (pendingShareJson != null) {
+                String p = pendingShareJson;
+                pendingShareJson = null;
+                deliverSharedPayload(p);
+            }
             if (!"shared".equals(shareMode)) checkIntranetAsync();
             syncAsync();
         }
@@ -1877,6 +1950,7 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject o = new JSONObject(json);
                 if (o.has("enabled")) notifyEnabled = o.optBoolean("enabled", true);
+                if (o.has("dailyBriefing")) dailyBriefingEnabled = o.optBoolean("dailyBriefing", false);
                 if (o.has("calendarSync")) {
                     boolean wantCal = o.optBoolean("calendarSync", false);
                     if (wantCal && !CalendarSync.hasPermission(MainActivity.this)) {
@@ -1905,9 +1979,11 @@ public final class MainActivity extends Activity {
                 }
                 getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit()
                         .putBoolean("enabled", notifyEnabled)
+                        .putBoolean("daily_briefing", dailyBriefingEnabled)
                         .apply();
                 if (notifyEnabled) mainHandler.post(() -> requestNotificationPermissionIfNeeded());
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
+                ClassReminderReceiver.scheduleDailyBriefing(MainActivity.this, notifyEnabled && dailyBriefingEnabled);
                 publish();
             } catch (Exception ignored) { }
         }
@@ -2251,6 +2327,104 @@ public final class MainActivity extends Activity {
         public void clearToast() {
             toast = null;
             publish();
+        }
+
+        @JavascriptInterface
+        public void setAppIcon(String presetId, String customDataUrl) {
+            final String id = presetId == null ? "default" : presetId.trim().toLowerCase(Locale.ROOT);
+            mainHandler.post(() -> {
+                String targetAlias;
+                if ("obsidian".equals(id)) targetAlias = ".IconObsidian";
+                else if ("sakura".equals(id)) targetAlias = ".IconSakura";
+                else if ("matcha".equals(id)) targetAlias = ".IconMatcha";
+                else if ("sunset".equals(id)) targetAlias = ".IconSunset";
+                else if ("cyber".equals(id)) targetAlias = ".IconCyber";
+                else targetAlias = ".IconDefault";
+
+                String[] allAliases = new String[] {
+                    ".IconDefault", ".IconObsidian", ".IconSakura", ".IconMatcha", ".IconSunset", ".IconCyber"
+                };
+                try {
+                    PackageManager pm = getPackageManager();
+                    String pkg = getPackageName();
+                    android.content.ComponentName targetComp = new android.content.ComponentName(pkg, pkg + targetAlias);
+                    pm.setComponentEnabledSetting(
+                        targetComp,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP
+                    );
+                    for (String a : allAliases) {
+                        if (a.equals(targetAlias)) continue;
+                        android.content.ComponentName other = new android.content.ComponentName(pkg, pkg + a);
+                        pm.setComponentEnabledSetting(
+                            other,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP
+                        );
+                    }
+                    getSharedPreferences("gz_icon_prefs", MODE_PRIVATE).edit().putString("preset", id).apply();
+                    emitToast("ok", "桌面图标已切换，系统桌面将在几秒内刷新。");
+                } catch (Exception e) {
+                    emitToast("error", "切换桌面图标失败：" + (e.getMessage() == null ? "系统不支持" : e.getMessage()));
+                }
+                publish();
+            });
+        }
+
+        @JavascriptInterface
+        public void pinCustomShortcut(String label, String dataUrl) {
+            final String title = (label == null || label.trim().isEmpty()) ? "广职课表" : label.trim();
+            final String raw = dataUrl == null ? "" : dataUrl.trim();
+            mainHandler.post(() -> {
+                if (Build.VERSION.SDK_INT < 26) {
+                    emitToast("warn", "当前 Android 版本过低，暂不支持自定义图片桌面快捷方式。");
+                    publish();
+                    return;
+                }
+                try {
+                    int comma = raw.indexOf(',');
+                    String b64 = comma >= 0 ? raw.substring(comma + 1) : raw;
+                    byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                    android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    if (src == null) throw new IOException("无法解码自定义图标图片");
+                    int sz = 192;
+                    android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(src, sz, sz, true);
+                    android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas c = new android.graphics.Canvas(out);
+                    android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    android.graphics.RectF rect = new android.graphics.RectF(0, 0, sz, sz);
+                    android.graphics.Path clip = new android.graphics.Path();
+                    clip.addRoundRect(rect, sz * 0.22f, sz * 0.22f, android.graphics.Path.Direction.CW);
+                    c.clipPath(clip);
+                    c.drawBitmap(scaled, 0, 0, paint);
+                    if (scaled != src) scaled.recycle();
+                    src.recycle();
+
+                    android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
+                    if (sm == null || !sm.isRequestPinShortcutSupported()) {
+                        out.recycle();
+                        emitToast("warn", "当前手机桌面不支持应用内创建快捷方式，请检查系统「桌面快捷方式」权限。");
+                        publish();
+                        return;
+                    }
+                    Intent launch = new Intent(MainActivity.this, MainActivity.class);
+                    launch.setAction(Intent.ACTION_MAIN);
+                    android.content.pm.ShortcutInfo info = new android.content.pm.ShortcutInfo.Builder(
+                            MainActivity.this, "gz_custom_icon_" + (System.currentTimeMillis() % 100000L))
+                        .setShortLabel(title)
+                        .setLongLabel(title)
+                        .setIcon(android.graphics.drawable.Icon.createWithBitmap(out))
+                        .setIntent(launch)
+                        .build();
+                    boolean ok = sm.requestPinShortcut(info, null);
+                    emitToast(ok ? "ok" : "warn", ok
+                        ? "已发起添加到桌面，请在系统弹窗中确认（如未弹出请检查「桌面快捷方式」权限）。"
+                        : "系统桌面暂未响应添加请求，请检查「桌面快捷方式」权限。");
+                } catch (Exception e) {
+                    emitToast("error", "创建自定义桌面图标失败：" + (e.getMessage() == null ? "图片无效" : e.getMessage()));
+                }
+                publish();
+            });
         }
     }
 

@@ -41,7 +41,9 @@ let reminderTimer = null;
 let isQuitting = false;
 let dataDir = "";
 
-let notifyConfig = { enabled: true, closeToTray: true, closeAction: "ask", autoStart: false };
+let notifyConfig = { enabled: true, closeToTray: true, closeAction: "ask", autoStart: false, desktopWidget: false };
+let widgetWin = null;
+let widgetTimer = null;
 let notifiedSet = new Set();
 let updateConfig = { lastAutoCheckAt: 0, ignoredVersion: "", cachedRemote: null };
 let cxStoreCache = null; // { byAccount: { [acct]: { phone, password, uid, cookies, courses, updatedAt } } }
@@ -312,7 +314,8 @@ function loadNotifyConfig() {
       enabled: loaded.enabled !== false,
       closeToTray: loaded.closeToTray !== false,
       closeAction: validAction,
-      autoStart: typeof loaded.autoStart === "boolean" ? loaded.autoStart : sysAuto
+      autoStart: typeof loaded.autoStart === "boolean" ? loaded.autoStart : sysAuto,
+      desktopWidget: Boolean(loaded.desktopWidget)
     };
   } else {
     notifyConfig.autoStart = sysAuto;
@@ -626,14 +629,160 @@ function checkReminders() {
   persistNotified();
 }
 
+function getSavedAppIconPath() {
+  return path.join(app.getPath("userData"), "app-icon.png");
+}
+
+function getActiveAppIconImage() {
+  try {
+    const customPath = getSavedAppIconPath();
+    if (fs.existsSync(customPath)) {
+      const img = nativeImage.createFromPath(customPath);
+      if (img && !img.isEmpty()) return img;
+    }
+  } catch {}
+  const fallbackFile = process.platform === "win32" ? "icon.ico" : "icon.png";
+  const fallbackPath = path.join(__dirname, "..", "assets", fallbackFile);
+  if (fs.existsSync(fallbackPath)) {
+    const img = nativeImage.createFromPath(fallbackPath);
+    if (img && !img.isEmpty()) return img;
+  }
+  return null;
+}
+
+function applyDesktopAppIcon(img) {
+  if (!img || img.isEmpty()) return;
+  try {
+    if (win && !win.isDestroyed() && process.platform !== "darwin") {
+      win.setIcon(img);
+    }
+  } catch {}
+  try {
+    if (tray) {
+      const sz = process.platform === "darwin" ? 18 : 32;
+      tray.setImage(img.resize({ width: sz, height: sz }));
+    }
+  } catch {}
+  try {
+    if (process.platform === "darwin" && app.dock && typeof app.dock.setIcon === "function") {
+      app.dock.setIcon(img);
+    }
+  } catch {}
+}
+
+function buildDesktopWidgetHtml(snapshot) {
+  const esc = (s) => String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+  const dNow = new Date(Date.now() + 8 * 3600000);
+  const todayIso = dNow.toISOString().slice(0, 10);
+  const nowHm = dNow.toISOString().slice(11, 16);
+  const dow = (dNow.getUTCDay() + 6) % 7;
+  const dayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  const items = [];
+  let title = `广职课表 · ${dayNames[dow]}`;
+  if (snapshot && Array.isArray(snapshot.Lessons)) {
+    const mon = snapshot?.Clock?.Monday || (/^2026\s*[-–—]\s*2027/.test(String(snapshot.Term || "")) ? "2026-08-31" : "");
+    const w = mon ? Math.floor((Date.parse(todayIso + "T00:00:00Z") - Date.parse(mon + "T00:00:00Z")) / 86400000 / 7) + 1 : 0;
+    if (w > 0) title = `广职课表 · ${dayNames[dow]} 第${w}周`;
+    const bells = snapshot?.Clock?.Bells || {};
+    const defBells = {
+      1: ["08:00", "08:40"], 2: ["08:45", "09:25"], 3: ["09:45", "10:25"], 4: ["10:30", "11:10"], 5: ["11:20", "12:00"],
+      6: ["14:00", "14:40"], 7: ["14:45", "15:25"], 8: ["15:45", "16:25"], 9: ["16:30", "17:10"],
+      10: ["19:00", "19:40"], 11: ["19:45", "20:25"], 12: ["20:35", "21:15"], 13: ["21:20", "22:00"]
+    };
+    for (const l of snapshot.Lessons) {
+      if (!l || parseWeekday(l.Day) !== dow) continue;
+      if (w > 0 && !occursInWeek(l.Weeks, w)) continue;
+      const ps = parsePeriods(l.Period);
+      const b1 = ps.length ? (bells[ps[0]] || defBells[ps[0]]) : null;
+      const b2 = ps.length ? (bells[ps[ps.length - 1]] || defBells[ps[ps.length - 1]]) : null;
+      const start = l.Starts || b1?.Start || (Array.isArray(b1) ? b1[0] : "") || "";
+      const end = l.Ends || b2?.End || (Array.isArray(b2) ? b2[1] : "") || "";
+      items.push({ start, end, name: l.Name || "课程", room: l.Room || "地点待定", done: Boolean(end && nowHm >= end), live: Boolean(start && end && nowHm >= start && nowHm < end) });
+    }
+    items.sort((a, b) => (a.start || "99:99").localeCompare(b.start || "99:99"));
+  }
+  const rowsHtml = items.length
+    ? items.slice(0, 6).map((it) => `<div class="row${it.live ? " live" : it.done ? " done" : ""}"><div class="tm">${esc(it.start || "--:--")}</div><div class="info"><b>${esc(it.name)}</b><span>${esc(it.room)}${it.end ? " · " + esc(it.start + "–" + it.end) : ""}</span></div></div>`).join("")
+    : `<div class="empty">今日无课，安心自习或休息～</div>`;
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box;margin:0;padding:0;font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;}
+    html,body{width:100%;height:100%;background:transparent;overflow:hidden;user-select:none;}
+    .card{width:100%;height:100%;border-radius:16px;padding:12px;background:rgba(18,22,34,0.80);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,0.16);color:#F8FAFC;display:flex;flex-direction:column;gap:8px;}
+    .hd{display:flex;align-items:center;justify-content:space-between;-webkit-app-region:drag;cursor:move;}
+    .hd strong{font-size:12.5px;letter-spacing:0.2px;}
+    .hd span{font-size:11px;color:#93C5FD;font-variant-numeric:tabular-nums;}
+    .list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;}
+    .row{display:flex;gap:8px;padding:7px 8px;border-radius:10px;background:rgba(255,255,255,0.08);align-items:center;}
+    .row.live{background:rgba(59,130,246,0.28);border:1px solid rgba(96,165,250,0.55);}
+    .row.done{opacity:0.48;}
+    .tm{font-size:11.5px;font-weight:700;color:#60A5FA;width:38px;flex:none;font-variant-numeric:tabular-nums;}
+    .info{min-width:0;display:flex;flex-direction:column;gap:2px;}
+    .info b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .info span{font-size:10.5px;color:#CBD5E1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .empty{flex:1;display:flex;align-items:center;justify-content:center;font-size:12px;color:#CBD5E1;}
+  </style></head><body><div class="card"><div class="hd"><strong>${esc(title)}</strong><span>${esc(nowHm)}</span></div><div class="list">${rowsHtml}</div></div></body></html>`;
+}
+
+function refreshDesktopWidget() {
+  if (!widgetWin || widgetWin.isDestroyed()) return;
+  try {
+    const html = buildDesktopWidgetHtml(saved);
+    widgetWin.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+  } catch {}
+}
+
+function toggleDesktopWidget(enable) {
+  const want = Boolean(enable);
+  notifyConfig.desktopWidget = want;
+  persistNotifyConfig();
+  if (!want) {
+    if (widgetTimer) { clearInterval(widgetTimer); widgetTimer = null; }
+    if (widgetWin && !widgetWin.isDestroyed()) { try { widgetWin.close(); } catch {} }
+    widgetWin = null;
+    publish();
+    return;
+  }
+  if (headlessTest) return;
+  if (!widgetWin || widgetWin.isDestroyed()) {
+    widgetWin = new BrowserWindow({
+      width: 280,
+      height: 310,
+      minWidth: 220,
+      minHeight: 180,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: true,
+      hasShadow: false,
+      webPreferences: { contextIsolation: true, nodeIntegration: false }
+    });
+    widgetWin.on("closed", () => {
+      widgetWin = null;
+      if (widgetTimer) { clearInterval(widgetTimer); widgetTimer = null; }
+    });
+    refreshDesktopWidget();
+    if (widgetTimer) clearInterval(widgetTimer);
+    widgetTimer = setInterval(refreshDesktopWidget, 60000);
+  } else {
+    refreshDesktopWidget();
+    widgetWin.show();
+  }
+  publish();
+}
+
 function setupTray() {
   if (headlessTest || tray) return;
+  const activeImg = getActiveAppIconImage();
   const iconFile = process.platform === "win32" ? "icon.ico" : "icon.png";
   const iconPath = path.join(__dirname, "..", "assets", iconFile);
-  if (!fs.existsSync(iconPath)) return;
+  if (!activeImg && !fs.existsSync(iconPath)) return;
   try {
-    let trayImg = iconPath;
-    if (process.platform === "darwin") {
+    let trayImg = activeImg || iconPath;
+    if (activeImg && !activeImg.isEmpty()) {
+      const sz = process.platform === "darwin" ? 18 : 32;
+      trayImg = activeImg.resize({ width: sz, height: sz });
+    } else if (process.platform === "darwin") {
       trayImg = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
     }
     tray = new Tray(trayImg);
@@ -641,6 +790,7 @@ function setupTray() {
     const menu = Menu.buildFromTemplate([
       { label: "打开广职课表", click: () => showMainWindow() },
       { label: "立即同步课表", click: () => sync().catch(() => {}) },
+      { label: "桌面悬浮小课表", type: "checkbox", checked: Boolean(notifyConfig.desktopWidget), click: (item) => toggleDesktopWidget(item.checked) },
       { label: "发送测试通知", click: () => sendTestNotification() },
       { type: "separator" },
       { label: "退出广职课表", click: () => { isQuitting = true; app.quit(); } }
@@ -708,6 +858,7 @@ function buildState() {
       closeToTray: notifyConfig.closeToTray,
       closeAction: notifyConfig.closeAction || "ask",
       autoStart: notifyConfig.autoStart,
+      desktopWidget: Boolean(widgetWin && !widgetWin.isDestroyed()),
       platform: "desktop"
     },
     update: buildUpdateState(),
@@ -1201,7 +1352,11 @@ function createWindow() {
   } else {
     Menu.setApplicationMenu(null);
   }
-  const iconPath = path.join(__dirname, "..", "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
+  const savedIconImg = getActiveAppIconImage();
+  const iconPath = savedIconImg || path.join(__dirname, "..", "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
+  if (process.platform === "darwin" && savedIconImg && app.dock && typeof app.dock.setIcon === "function") {
+    try { app.dock.setIcon(savedIconImg); } catch {}
+  }
   win = new BrowserWindow({
     width: 1060,
     height: 740,
@@ -1369,7 +1524,34 @@ app.whenReady().then(() => {
   ipcMain.on("gz:copyText", safeRun((_, text) => {
     try { clipboard.writeText(String(text || "")); } catch {}
   }));
+  ipcMain.on("gz:toggleDesktopWidget", safeRun((_, on) => { toggleDesktopWidget(Boolean(on)); }));
   ipcMain.on("gz:clearToast", safeRun(() => { toast = null; publish(); }));
+  ipcMain.on("gz:setAppIcon", safeRun((_, payload) => {
+    const presetId = String(payload?.presetId || "default").trim();
+    const dataUrl = String(payload?.dataUrl || "").trim();
+    const savePath = getSavedAppIconPath();
+    if (presetId === "default" && !dataUrl) {
+      try { if (fs.existsSync(savePath)) fs.unlinkSync(savePath); } catch {}
+      applyDesktopAppIcon(getActiveAppIconImage());
+      emitToast("ok", "已恢复默认应用图标。");
+      publish();
+      return;
+    }
+    if (dataUrl.startsWith("data:image/")) {
+      try {
+        const img = nativeImage.createFromDataURL(dataUrl);
+        if (!img || img.isEmpty()) throw new Error("无效图标数据");
+        const pngBuf = img.resize({ width: 256, height: 256 }).toPNG();
+        fs.writeFileSync(savePath, pngBuf);
+        applyDesktopAppIcon(nativeImage.createFromBuffer(pngBuf));
+        emitToast("ok", "应用图标已即时切换（任务栏与托盘已更新）。");
+        publish();
+      } catch {
+        emitToast("error", "应用图标切换失败，请换一张图片重试。");
+        publish();
+      }
+    }
+  }));
 
   ipcMain.handle("gz:cxGetState", async () => ({ ok: true, state: publicCxState() }));
   ipcMain.handle("gz:cxLogin", async (_, payload) => {

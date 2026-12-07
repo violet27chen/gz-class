@@ -7,6 +7,33 @@ import {
 import { Dialog, Icon } from "./Primitives.jsx";
 import { ThemeEmblem } from "./ThemeDecor.jsx";
 import { deleteVideoMedia, isVideoFile, saveVideoMedia, useResolvedMedia } from "../utils/mediaStore.mjs";
+import { APP_ICON_PRESETS, DEFAULT_APP_ICON, cropAppIconFile, renderPresetIconPng } from "../utils/appIcons.mjs";
+
+export function PresetIconSvg({ preset, size = 48 }) {
+  const p = preset || APP_ICON_PRESETS[0];
+  const gid = `icg-${p.id}-${size}`;
+  return (
+    <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true" style={{ display: "block", flex: "none" }}>
+      <defs>
+        <linearGradient id={gid} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={p.c1}/>
+          <stop offset="52%" stopColor={p.c2}/>
+          <stop offset="100%" stopColor={p.c3}/>
+        </linearGradient>
+      </defs>
+      <rect x="18" y="18" width="476" height="476" rx="114" fill={`url(#${gid})`}/>
+      <rect x="21" y="21" width="470" height="470" rx="111" fill="none" stroke="rgba(255,255,255,0.34)" strokeWidth="6"/>
+      <rect x="96" y="108" width="320" height="296" rx="56" fill="rgba(255,255,255,0.28)" stroke="rgba(255,255,255,0.58)" strokeWidth="5"/>
+      <rect x="166" y="84" width="30" height="54" rx="15" fill="rgba(255,255,255,0.92)"/>
+      <rect x="316" y="84" width="30" height="54" rx="15" fill="rgba(255,255,255,0.92)"/>
+      <line x1="126" y1="184" x2="386" y2="184" stroke="rgba(255,255,255,0.38)" strokeWidth="5" strokeLinecap="round"/>
+      <rect x="132" y="212" width="114" height="68" rx="22" fill={p.pill}/>
+      <rect x="266" y="212" width="114" height="68" rx="22" fill="rgba(255,255,255,0.38)"/>
+      <rect x="132" y="298" width="166" height="64" rx="22" fill="rgba(255,255,255,0.48)"/>
+      <circle cx="348" cy="330" r="28" fill={p.dot} stroke="rgba(255,255,255,0.9)" strokeWidth="6"/>
+    </svg>
+  );
+}
 
 function LayoutWireframe({ id }) {
   if (id === "topbar") {
@@ -46,16 +73,35 @@ function LayoutWireframe({ id }) {
 
 export function ThemeDialog({
   themeMode,setThemeMode,palette,setPalette,layout,updateLayout,
-  wallpaper,updateWallpaper,isMobile=false,onPreviewSplash,onNotify,close
+  wallpaper,updateWallpaper,appIcon,onUpdateAppIcon,onPinCustomIcon,isAndroid=false,isMobile=false,onPreviewSplash,onNotify,close
 }) {
-  const [tab,setTab]=useState("theme"); // "theme" | "layout" | "bg"
+  const [tab,setTab]=useState("theme"); // "theme" | "layout" | "bg" | "icon"
   const [cat,setCat]=useState("all");
   const wpInputRef=useRef(null);
   const cardBgInputRef=useRef(null);
+  const iconInputRef=useRef(null);
   const curLayout=layout || DEFAULT_LAYOUT;
   const curWp=wallpaper || DEFAULT_WALLPAPER;
+  const curIcon=appIcon || DEFAULT_APP_ICON;
+  const activePresetObj=APP_ICON_PRESETS.find(p=>p.id===curIcon.presetId) || APP_ICON_PRESETS[0];
   const wpMedia=useResolvedMedia(curWp.image);
   const cardBgMedia=useResolvedMedia(curWp.cardBgImage);
+
+  async function onPickCustomIcon(e) {
+    const file=e.target?.files?.[0];
+    if(e.target) e.target.value="";
+    if(!file) return;
+    try {
+      const dataUrl=await cropAppIconFile(file);
+      onUpdateAppIcon?.({mode:"custom",presetId:curIcon.presetId||"default",customImage:dataUrl}, dataUrl);
+    } catch(ex) {
+      onNotify?.("error",ex?.message||"设置自定义图标失败，请换一张图片重试。");
+    }
+  }
+  function onPickPresetIcon(presetId) {
+    const png=presetId==="default" ? "" : renderPresetIconPng(presetId, 256);
+    onUpdateAppIcon?.({mode:"preset",presetId,customImage:curIcon.customImage||""}, png);
+  }
 
   async function onPickWallpaper(e) {
     const file=e.target?.files?.[0];
@@ -146,19 +192,23 @@ export function ThemeDialog({
     );
   };
 
-  return <Dialog title="主题、布局与背景" close={close} className="theme-dialog">
+  return <Dialog title="主题、布局与图标" close={close} className="theme-dialog">
     <input ref={wpInputRef} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" style={{display:"none"}} onChange={onPickWallpaper}/>
     <input ref={cardBgInputRef} type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" style={{display:"none"}} onChange={onPickCardBg}/>
+    <input ref={iconInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/*" style={{display:"none"}} onChange={onPickCustomIcon}/>
     <div className="theme-box">
-      <div className="theme-top-tabs three-cols" role="tablist" aria-label="外观分类">
+      <div className="theme-top-tabs four-cols" role="tablist" aria-label="外观分类">
         <button type="button" role="tab" aria-selected={tab==="theme"} className={tab==="theme"?"active":""} onClick={()=>setTab("theme")}>
-          <Icon name="palette" size={14}/><span>配色主题</span>
+          <Icon name="palette" size={14}/><span>配色</span>
         </button>
         <button type="button" role="tab" aria-selected={tab==="layout"} className={tab==="layout"?"active":""} onClick={()=>setTab("layout")}>
-          <Icon name="grid" size={14}/><span>排版布局</span>
+          <Icon name="grid" size={14}/><span>布局</span>
         </button>
         <button type="button" role="tab" aria-selected={tab==="bg"} className={tab==="bg"?"active":""} onClick={()=>setTab("bg")}>
-          <Icon name="image" size={14}/><span>壁纸卡片</span>
+          <Icon name="image" size={14}/><span>壁纸</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab==="icon"} className={tab==="icon"?"active":""} onClick={()=>setTab("icon")}>
+          <Icon name="sparkle" size={14}/><span>图标</span>
         </button>
       </div>
 
@@ -498,7 +548,7 @@ export function ThemeDialog({
             </div>
           </div>
         </div>
-      ) : (
+      ) : tab==="bg" ? (
         <div key="tab-bg" className="theme-box">
           <div className="theme-sec">
             <span className="theme-sec-label">动态背景</span>
@@ -594,6 +644,61 @@ export function ThemeDialog({
             )}
           </div>
         </div>
+      ) : (
+        <div className="icon-studio-pane">
+          <div className="icon-current-card">
+            <div className="icon-current-preview">
+              {curIcon.mode==="custom" && curIcon.customImage
+                ? <img src={curIcon.customImage} alt="当前自定义图标"/>
+                : <PresetIconSvg preset={activePresetObj} size={58}/>}
+            </div>
+            <div className="icon-current-meta">
+              <strong>{curIcon.mode==="custom" ? "自定义图片图标" : `${activePresetObj.name} · 预设图标`}</strong>
+              <span>{isAndroid ? "预设直切桌面图标 · 自定义可添加到桌面" : "实时同步窗口、任务栏与托盘图标"}</span>
+            </div>
+          </div>
+
+          <div className="theme-section">
+            <div className="theme-section-head"><span>预设图标（6 款）</span></div>
+            <div className="icon-preset-grid" role="radiogroup" aria-label="应用预设图标">
+              {APP_ICON_PRESETS.map(p=>{
+                const active=curIcon.mode==="preset" && curIcon.presetId===p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={"icon-preset-card"+(active?" active":"")}
+                    onClick={()=>onPickPresetIcon(p.id)}
+                  >
+                    <PresetIconSvg preset={p} size={50}/>
+                    <strong>{p.name}</strong>
+                    <small>{p.desc}</small>
+                    {active && <span className="tc-check" aria-hidden="true"><Icon name="check" size={11}/></span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="theme-section">
+            <div className="theme-section-head"><span>自定义图片图标</span></div>
+            <div className="icon-custom-bar">
+              <button type="button" className="btn-primary sm" onClick={()=>iconInputRef.current?.click()}>
+                <Icon name="image" size={13}/><span>{curIcon.customImage ? "更换自定义图片" : "上传自定义图片"}</span>
+              </button>
+              {isAndroid && curIcon.customImage && (
+                <button type="button" className="btn-ghost sm" onClick={()=>onPinCustomIcon?.("广职课表", curIcon.customImage)}>
+                  <Icon name="plus" size={13}/><span>添加到手机桌面</span>
+                </button>
+              )}
+              {(curIcon.mode==="custom" || curIcon.presetId!=="default") && (
+                <button type="button" className="btn-ghost sm" onClick={()=>onPickPresetIcon("default")}>恢复默认</button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
     <footer>
@@ -602,6 +707,9 @@ export function ThemeDialog({
       )}
       {tab==="bg" && (curWp.image || curWp.cardBgImage || curWp.cardOpacity!==92 || curWp.bgMotion!=="none" || curLayout.cardMotion!=="none") && (
         <button type="button" className="btn-ghost" style={{marginRight:"auto"}} onClick={()=>{deleteVideoMedia("wallpaper");deleteVideoMedia("cardbg");updateWallpaper?.({...DEFAULT_WALLPAPER});updateLayout?.({cardMotion:"none"});}}>恢复默认背景</button>
+      )}
+      {tab==="icon" && (curIcon.mode==="custom" || curIcon.presetId!=="default") && (
+        <button type="button" className="btn-ghost" style={{marginRight:"auto"}} onClick={()=>onPickPresetIcon("default")}>恢复默认图标</button>
       )}
       <button type="button" className="btn-primary" onClick={close}>完成</button>
     </footer>

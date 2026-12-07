@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld("gzSchedule", {
   openUpdateUrl(url) { ipcRenderer.send("gz:openUpdateUrl", String(url || "")); },
   copyText(text) { ipcRenderer.send("gz:copyText", String(text || "")); },
   clearToast() { ipcRenderer.send("gz:clearToast"); },
+  setAppIcon(presetId, dataUrl) { ipcRenderer.send("gz:setAppIcon", { presetId: String(presetId || "default"), dataUrl: String(dataUrl || "") }); },
+  toggleDesktopWidget(on) { ipcRenderer.send("gz:toggleDesktopWidget", Boolean(on)); },
   cxGetState() { return ipcRenderer.invoke("gz:cxGetState"); },
   cxLogin(payload) { return ipcRenderer.invoke("gz:cxLogin", payload); },
   cxLogout() { return ipcRenderer.invoke("gz:cxLogout"); },

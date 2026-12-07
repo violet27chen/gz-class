@@ -35,6 +35,7 @@ import { ImportCurtain } from "./components/ImportCurtain.jsx";
 import { DesktopSidebar } from "./components/DesktopSidebar.jsx";
 import { MobileMeView } from "./components/MobileMeView.jsx";
 import { playWaterSplash, removeBootSplashCurtain } from "./utils/splashAnim.mjs";
+import { readSavedAppIcon, saveAppIconConfig } from "./utils/appIcons.mjs";
 import { initLiquidDroplets } from "./utils/liquidDroplet.mjs";
 import { useResolvedMedia } from "./utils/mediaStore.mjs";
 
@@ -67,13 +68,55 @@ function App() {
   const [desktopMode,setDesktopMode]=useState("week"); // "week" | "day"
   const [mobileTab,setMobileTab]=useState("day"); // "day" | "week" | "ai" | "all" | "me"
   const [aiOpen,setAiOpen]=useState(false);
+  const [sharedAiPayload,setSharedAiPayload]=useState(null);
+  useEffect(()=>{
+    window.__gzOnSharedToAi=(payload)=>{
+      if(!payload || typeof payload!=="object") return;
+      setSharedAiPayload({...payload, _ts:Date.now()});
+      if(window.innerWidth<760) setMobileTab("ai");
+      else setAiOpen(true);
+    };
+    return ()=>{ try{ delete window.__gzOnSharedToAi; }catch{} };
+  },[]);
   const [layout,setLayout]=useState(()=>readSavedLayout());
   const [sidebarOpen,setSidebarOpen]=useState(()=>{const p=readSavedLayout().preset;return p!=="focus"&&p!=="topbar";});
   const [selectedDay,setSelectedDay]=useState(()=>campusTime().day);
   const [themeMode,setThemeMode]=useState(()=>readSavedTheme());
   const [palette,setPalette]=useState(()=>readSavedPalette());
   const [wallpaper,setWallpaper]=useState(()=>readSavedWallpaper());
+  const [appIcon,setAppIcon]=useState(()=>readSavedAppIcon());
+  const updateAppIcon=(nextCfg, pngDataUrl)=>{
+    setAppIcon(nextCfg);
+    saveAppIconConfig(nextCfg);
+    const isAnd=(model.notify?.platform==="android");
+    if(nextCfg.mode==="custom") {
+      if(isAnd) {
+        notifyUi("ok","自定义图标已保存！点击「添加到手机桌面」即可生成专属桌面图标。");
+      } else {
+        api.setAppIcon?.("custom", pngDataUrl || nextCfg.customImage || "");
+      }
+    } else {
+      api.setAppIcon?.(nextCfg.presetId || "default", pngDataUrl || "");
+    }
+  };
   const [courseOverrides,setCourseOverrides]=useState(()=>{const o=readLocalJson(COURSE_OVERRIDES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
+  const [holidaySwaps,setHolidaySwaps]=useState(()=>{const a=readLocalJson("gz_holiday_swaps_v1",[]);return Array.isArray(a)?a:[];});
+  const addHolidaySwap=sw=>{
+    setHolidaySwaps(prev=>{
+      const next=[sw,...prev.filter(x=>!(x.week===sw.week && x.fromDay===sw.fromDay))].slice(0,20);
+      try { localStorage.setItem("gz_holiday_swaps_v1",JSON.stringify(next)); } catch {}
+      return next;
+    });
+    notifyUi("ok",`已应用第 ${sw.week} 周调休：${days[sw.fromDay]}课程已调至${days[sw.toDay]}。`);
+  };
+  const removeHolidaySwap=id=>{
+    setHolidaySwaps(prev=>{
+      const next=prev.filter(x=>x.id!==id);
+      try { localStorage.setItem("gz_holiday_swaps_v1",JSON.stringify(next)); } catch {}
+      return next;
+    });
+    notifyUi("info","已撤销该条调休补课设置。");
+  };
   const [themeOpen,setThemeOpen]=useState(false);
   const [compareOpen,setCompareOpen]=useState(false);
   const [cxOpen,setCxOpen]=useState(false);
@@ -430,16 +473,30 @@ function App() {
   const {filtered,hiddenCountThisWeek}=useMemo(()=>{
     if(!activeViewWeek || activeViewWeek<=0) return {filtered:rawFiltered,hiddenCountThisWeek:0};
     let hidden=0;
-    const kept=rawFiltered.filter(l=>{
+    const swapsThisWeek=Array.isArray(holidaySwaps) ? holidaySwaps.filter(s=>Number(s?.week)===activeViewWeek) : [];
+    const kept=[];
+    for(const l of rawFiltered) {
       const ov=courseOverrides[courseOvKey(l)] || courseOverrides[lessonColorKey(l)];
       if(Array.isArray(ov?.hiddenWeeks) && ov.hiddenWeeks.includes(activeViewWeek)) {
         hidden++;
-        return false;
+        continue;
       }
-      return true;
-    });
+      let item=l;
+      const mv=ov?.weekMoves?.[activeViewWeek];
+      if(mv && (mv.Day || mv.Period || mv.Room!==undefined)) {
+        item={...item,Day:mv.Day||item.Day,Period:mv.Period||item.Period,Room:mv.Room!==undefined?mv.Room:item.Room,_movedThisWeek:true};
+      }
+      if(swapsThisWeek.length) {
+        const dIdx=weekday(item.Day);
+        const sw=swapsThisWeek.find(s=>s.fromDay===dIdx);
+        if(sw) {
+          item={...item,Day:fullDays[sw.toDay]||item.Day,_holidaySwap:true};
+        }
+      }
+      kept.push(item);
+    }
     return {filtered:kept,hiddenCountThisWeek:hidden};
-  },[rawFiltered,courseOverrides,activeViewWeek]);
+  },[rawFiltered,courseOverrides,holidaySwaps,activeViewWeek]);
   const waitingForWeek=!!snap && view==="current" && week===null;
   const nextInfo=useMemo(()=>findNextLesson(lessons,calendar,now),[lessons,calendar,now.date,now.time]);
   const liveLesson=useMemo(()=>lessons.find(l=>level(l,calendar,now,0)==="live")||null,[lessons,calendar,now.date,now.time]);
@@ -1202,6 +1259,8 @@ function App() {
               cxState={cxState}
               accountScope={avatarIdentity?.id || "local"}
               contextPayload={aiContextPayload}
+              sharedPayload={sharedAiPayload}
+              onConsumeShared={()=>setSharedAiPayload(null)}
               onNavigate={room=>setMapState({room})}
               onOpenCompare={()=>setCompareOpen(true)}
               onOpenCx={()=>setCxOpen(true)}
@@ -1403,6 +1462,8 @@ function App() {
             cxState={cxState}
             accountScope={avatarIdentity?.id || "local"}
             contextPayload={aiContextPayload}
+            sharedPayload={sharedAiPayload}
+            onConsumeShared={()=>setSharedAiPayload(null)}
             onNavigate={room=>setMapState({room})}
             onOpenCompare={()=>setCompareOpen(true)}
             onOpenCx={()=>setCxOpen(true)}
@@ -1501,10 +1562,10 @@ function App() {
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
     {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
-    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} isMobile={isMobile} onPreviewSplash={()=>{setThemeOpen(false);playWaterSplash({force:true,motion:layout});}} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
+    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} appIcon={appIcon} onUpdateAppIcon={updateAppIcon} onPinCustomIcon={(label,dataUrl)=>api.pinCustomShortcut?.(label,dataUrl)} isAndroid={model.notify?.platform==="android"} isMobile={isMobile} onPreviewSplash={()=>{setThemeOpen(false);playWaterSplash({force:true,motion:layout});}} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
     {compareOpen&&<CompareDialog myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}
     {cxOpen&&<ChaoxingDialog cxState={cxState} api={api} onStateChange={setCxState} onNotify={notifyUi} close={()=>setCxOpen(false)}/>}
-    {statsOpen&&<StatsDialog lessons={lessons} currentWeek={week||activeViewWeek||1} nowDay={now.day} displayNameFor={displayNameFor} close={()=>setStatsOpen(false)}/>}
+    {statsOpen&&<StatsDialog lessons={lessons} currentWeek={week||activeViewWeek||1} nowDay={now.day} nowDate={now.date} calendar={calendar} holidaySwaps={holidaySwaps} onAddHolidaySwap={addHolidaySwap} onRemoveHolidaySwap={removeHolidaySwap} onAddExam={()=>{setStatsOpen(false);setAddCustomOpen(true);}} displayNameFor={displayNameFor} close={()=>setStatsOpen(false)}/>}
     {posterOpen&&<PosterDialog weekTitle={weekTitleText} subtitle={[student?.ClassName||snap?.Term||"",monthHeading].filter(Boolean).join(" · ")} visibleDayIndices={visibleDayIndices} dates={dates} rows={rows} columns={columns} breaks={breaks} nowDate={now.date} colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor} roomInfoFor={roomInfoFor} wallpaper={wallpaper} layout={layout} palette={palette} themeMode={themeMode} cardStyle={layout.cardStyle} api={api} onNotify={notifyUi} close={()=>setPosterOpen(false)}/>}
     {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} platform={model.notify?.platform||"desktop"} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}

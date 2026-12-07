@@ -492,6 +492,8 @@ export function AiAssistantPanel({
   cxState,
   accountScope = "local",
   contextPayload,
+  sharedPayload = null,
+  onConsumeShared,
   onNavigate,
   onOpenCompare,
   onOpenCx,
@@ -512,7 +514,21 @@ export function AiAssistantPanel({
 
   const [input, setInput] = useState("");
   const [attachedDoc, setAttachedDoc] = useState(null);
+  const [attachedImage, setAttachedImage] = useState("");
   const [docLoading, setDocLoading] = useState(false);
+
+  useEffect(() => {
+    if (!sharedPayload) return;
+    if (sharedPayload.kind === "text" && sharedPayload.text) {
+      setInput(`请帮我总结下面这条通知，如有课程/考试/截止时间请提取出来：\n${sharedPayload.text}`);
+      onNotify?.("ok", "已接收分享文本，点发送即可让 AI 总结！");
+    } else if (sharedPayload.kind === "image" && sharedPayload.dataUrl) {
+      setAttachedImage(sharedPayload.dataUrl);
+      setInput((prev) => prev || "请识别这张图片里的通知或课表信息，提取关键时间和事项。");
+      onNotify?.("ok", "已接收分享图片，点发送即可让 AI 识图（需使用支持视觉的模型）！");
+    }
+    onConsumeShared?.();
+  }, [sharedPayload?._ts]);
   // 独立的流式输出态（RAF 节流渲染 + 期间零 localStorage 写入，彻底杜绝卡顿）
   const [liveStream, setLiveStream] = useState(null);
   const sending = Boolean(liveStream);
@@ -699,6 +715,15 @@ export function AiAssistantPanel({
         .filter((m) => m.role === "user" || m.role === "assistant")
         .slice(-12)
         .map((m) => {
+          if (m.role === "user" && m.imageUrl) {
+            return {
+              role: "user",
+              content: [
+                { type: "text", text: m.content || "请识别并总结这张图片的内容" },
+                { type: "image_url", image_url: { url: m.imageUrl } }
+              ]
+            };
+          }
           if (m.role === "user" && m.docText) {
             const name = m.attachment?.name || "附件文档";
             const cnt = m.attachment?.charCount || m.docText.length;
@@ -1004,21 +1029,25 @@ export function AiAssistantPanel({
   const sendMessage = async (rawText) => {
     const typed = String(rawText !== undefined ? rawText : input).trim();
     const doc = rawText !== undefined ? null : attachedDoc;
-    if ((!typed && !doc) || sending) return;
-    const text = typed || "请阅读并总结这份文档的核心内容";
+    const img = rawText !== undefined ? "" : attachedImage;
+    if ((!typed && !doc && !img) || sending) return;
+    const text = typed || (img ? "请识别并总结这张图片里的关键通知或时间安排" : "请阅读并总结这份文档的核心内容");
     setEditingId(null);
     setHistoryOpen(false);
-    const userMsg = doc
-      ? {
-          id: "u-" + Date.now(),
-          role: "user",
-          content: text,
-          attachment: { name: doc.name, ext: doc.ext, charCount: doc.charCount, truncated: doc.truncated },
-          docText: doc.text
-        }
-      : { id: "u-" + Date.now(), role: "user", content: text };
+    const userMsg = img
+      ? { id: "u-" + Date.now(), role: "user", content: text, imageUrl: img }
+      : doc
+        ? {
+            id: "u-" + Date.now(),
+            role: "user",
+            content: text,
+            attachment: { name: doc.name, ext: doc.ext, charCount: doc.charCount, truncated: doc.truncated },
+            docText: doc.text
+          }
+        : { id: "u-" + Date.now(), role: "user", content: text };
     setInput("");
     if (doc) setAttachedDoc(null);
+    if (img) setAttachedImage("");
     await runAgentStream(activeSession.id, [...messages, userMsg]);
   };
 
@@ -1378,21 +1407,37 @@ export function AiAssistantPanel({
           )}
         </div>
 
-        {attachedDoc && (
+        {(attachedDoc || attachedImage) && (
           <div className="ai-doc-bar">
-            <div className="ai-doc-chip">
-              <Icon name="note" size={13}/>
-              <strong>{attachedDoc.name}</strong>
-              <span>{attachedDoc.charCount} 字{attachedDoc.truncated ? "（已截取）" : ""}</span>
-              <button
-                type="button"
-                className="ai-doc-remove"
-                aria-label="移除文档"
-                onClick={() => setAttachedDoc(null)}
-              >
-                <Icon name="close" size={12}/>
-              </button>
-            </div>
+            {attachedImage && (
+              <div className="ai-doc-chip">
+                <img src={attachedImage} alt="待识别图片" style={{ width: 28, height: 28, borderRadius: 6, objectFit: "cover" }}/>
+                <strong>已附带图片</strong>
+                <button
+                  type="button"
+                  className="ai-doc-remove"
+                  aria-label="移除图片"
+                  onClick={() => setAttachedImage("")}
+                >
+                  <Icon name="close" size={12}/>
+                </button>
+              </div>
+            )}
+            {attachedDoc && (
+              <div className="ai-doc-chip">
+                <Icon name="note" size={13}/>
+                <strong>{attachedDoc.name}</strong>
+                <span>{attachedDoc.charCount} 字{attachedDoc.truncated ? "（已截取）" : ""}</span>
+                <button
+                  type="button"
+                  className="ai-doc-remove"
+                  aria-label="移除文档"
+                  onClick={() => setAttachedDoc(null)}
+                >
+                  <Icon name="close" size={12}/>
+                </button>
+              </div>
+            )}
           </div>
         )}
 

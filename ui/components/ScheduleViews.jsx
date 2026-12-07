@@ -1,9 +1,9 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   courseToneIndex, lessonColorKey, lessonEndTime, lessonStartTime,
   level, occurs, periods, weekDates, weekday, weekNumber
 } from "../clock.mjs";
-import { compressImageFile, days, fullDays, sha256HexSync, shortDays } from "../utils/platform.mjs";
+import { compressImageFile, days, fullDays, readLocalJson, sha256HexSync, shortDays } from "../utils/platform.mjs";
 import { deleteVideoMedia, isIdbMediaRef, isVideoFile, saveVideoMedia, useResolvedMedia } from "../utils/mediaStore.mjs";
 
 function CardBgVideo({src}) {
@@ -104,8 +104,77 @@ export function LessonInspectorBody({
 }) {
   const [customOpen,setCustomOpen]=useState(false);
   const [aliasDraft,setAliasDraft]=useState("");
+  const [moveOpen,setMoveOpen]=useState(false);
+  const [moveDay,setMoveDay]=useState(()=>Math.max(0,weekday(lesson?.Day)));
+  const [movePeriod,setMovePeriod]=useState(()=>String(lesson?.Period||"1-2节"));
+  const [moveRoom,setMoveRoom]=useState(()=>String(lesson?.Room||""));
+  const [todoDraft,setTodoDraft]=useState("");
+  const [todos,setTodos]=useState(()=>{
+    const map=readLocalJson("gz_course_todos_v1",{});
+    return Array.isArray(map?.[lesson?.Name||""]) ? map[lesson.Name] : [];
+  });
+  const [pomoSec,setPomoSec]=useState(25*60);
+  const [pomoRun,setPomoRun]=useState(false);
   const bgInputRef=useRef(null);
+
+  useEffect(()=>{
+    const map=readLocalJson("gz_course_todos_v1",{});
+    setTodos(Array.isArray(map?.[lesson?.Name||""]) ? map[lesson.Name] : []);
+    setMoveOpen(false);
+    setMoveDay(Math.max(0,weekday(lesson?.Day)));
+    setMovePeriod(String(lesson?.Period||"1-2节"));
+    setMoveRoom(String(lesson?.Room||""));
+  },[lesson?.Name,lesson?.Day,lesson?.Period,lesson?.Room]);
+
+  useEffect(()=>{
+    if(!pomoRun) return;
+    const id=setInterval(()=>{
+      setPomoSec(s=>{
+        if(s<=1) {
+          setPomoRun(false);
+          onNotify?.("ok",`「${(courseOverride?.alias||"").trim()||lesson?.Name||"课程"}」25 分钟番茄专注已完成！休息一下吧～`);
+          return 25*60;
+        }
+        return s-1;
+      });
+    },1000);
+    return ()=>clearInterval(id);
+  },[pomoRun]);
+
   if(!lesson) return null;
+  const persistTodos=nextList=>{
+    setTodos(nextList);
+    try {
+      const map=readLocalJson("gz_course_todos_v1",{});
+      map[lesson.Name||""]=nextList;
+      localStorage.setItem("gz_course_todos_v1",JSON.stringify(map));
+    } catch {}
+  };
+  const addTodo=()=>{
+    const t=todoDraft.trim();
+    if(!t) return;
+    persistTodos([{id:"td_"+Date.now(),text:t,done:false},...todos].slice(0,30));
+    setTodoDraft("");
+  };
+  const weekMoveEntry=(activeViewWeek>0 && courseOverride?.weekMoves?.[activeViewWeek]) || null;
+  const saveSingleWeekMove=()=>{
+    if(!activeViewWeek || activeViewWeek<=0) return;
+    const prevMoves=(courseOverride?.weekMoves && typeof courseOverride.weekMoves==="object") ? courseOverride.weekMoves : {};
+    const nextMoves={...prevMoves,[activeViewWeek]:{Day:fullDays[moveDay]||"星期一",Period:movePeriod.trim()||lesson.Period,Room:moveRoom.trim()}};
+    onUpdateOverride?.(lesson,{weekMoves:nextMoves});
+    setMoveOpen(false);
+    onNotify?.("ok",`已将第 ${activeViewWeek} 周的「${displayName}」临时调至 ${days[moveDay]} ${movePeriod.trim()||lesson.Period}。`);
+  };
+  const clearSingleWeekMove=()=>{
+    if(!activeViewWeek || activeViewWeek<=0) return;
+    const prevMoves={...(courseOverride?.weekMoves||{})};
+    delete prevMoves[activeViewWeek];
+    onUpdateOverride?.(lesson,{weekMoves:prevMoves});
+    setMoveOpen(false);
+    onNotify?.("info",`已恢复第 ${activeViewWeek} 周的「${displayName}」原定时间。`);
+  };
+  const pomoMin=String(Math.floor(pomoSec/60)).padStart(2,"0");
+  const pomoRem=String(pomoSec%60).padStart(2,"0");
   const start=lessonStartTime(lesson,calendar);
   const end=lessonEndTime(lesson,calendar);
   const timeText=[lesson.Day,lesson.Period,start?`${start}–${end||""}`:""].filter(Boolean).join(" · ");
@@ -153,6 +222,8 @@ export function LessonInspectorBody({
           <div className="inspector-tags">
             {lesson.IsExam && <span className="exam-pill">考试</span>}
             {lesson.IsCustom && !lesson.IsExam && <span className="custom-pill">自定义</span>}
+            {lesson._movedThisWeek && <span className="custom-pill">本周调课</span>}
+            {lesson._holidaySwap && <span className="custom-pill">调休补课</span>}
             {courseOverride?.alias && <span className="custom-pill">已设简称</span>}
           </div>
           <h3>{displayName}</h3>
@@ -224,6 +295,58 @@ export function LessonInspectorBody({
           <button type="button" className="btn-ghost sm" onClick={()=>{if(noteDraft.trim()){saveNote(lesson,noteDraft);setNoteDraft("");}}}>保存</button>
         </div>
       </div>
+
+      <div className="detail-note-box">
+        <div className="detail-note-label" style={{justifyContent:"space-between"}}>
+          <span style={{display:"inline-flex",alignItems:"center",gap:5}}><Icon name="check" size={13}/><span>课程待办（{todos.filter(x=>!x.done).length} 项未完成）</span></span>
+          <span className="pomo-pill">
+            <span>🍅 {pomoMin}:{pomoRem}</span>
+            <button type="button" className="inline-link" onClick={()=>setPomoRun(v=>!v)}>{pomoRun?"暂停":"专注"}</button>
+            {pomoSec<25*60 && <button type="button" className="inline-link" onClick={()=>{setPomoRun(false);setPomoSec(25*60);}}>重置</button>}
+          </span>
+        </div>
+        <div className="detail-note-row">
+          <input
+            type="text"
+            value={todoDraft}
+            onChange={e=>setTodoDraft(e.target.value)}
+            onKeyDown={e=>{if(e.key==="Enter") addTodo();}}
+            placeholder="添加待办"
+          />
+          <button type="button" className="btn-ghost sm" onClick={addTodo}>添加</button>
+        </div>
+        {todos.length>0 && <div className="course-todo-list">
+          {todos.map(td=><div key={td.id} className={"ctd-row"+(td.done?" is-done":"")}>
+            <label className="ctd-check">
+              <input type="checkbox" checked={Boolean(td.done)} onChange={()=>persistTodos(todos.map(x=>x.id===td.id?{...x,done:!x.done}:x))}/>
+              <span>{td.text}</span>
+            </label>
+            <button type="button" className="ctd-del" aria-label="删除待办" onClick={()=>persistTodos(todos.filter(x=>x.id!==td.id))}><Icon name="close" size={11}/></button>
+          </div>)}
+        </div>}
+      </div>
+
+      {onUpdateOverride && activeViewWeek>0 && (
+        <div className="detail-note-box">
+          <div className="detail-note-label" style={{justifyContent:"space-between"}}>
+            <span style={{display:"inline-flex",alignItems:"center",gap:5}}><Icon name="calendar" size={13}/><span>第 {activeViewWeek} 周临时调课</span></span>
+            <button type="button" className="inline-link" onClick={()=>setMoveOpen(v=>!v)}>{moveOpen?"收起":(weekMoveEntry?"修改调课":"仅调本周")}</button>
+          </div>
+          {moveOpen && <div className="week-move-form">
+            <div className="wm-row">
+              <select value={moveDay} onChange={e=>setMoveDay(Number(e.target.value))} aria-label="调课星期">
+                {days.map((d,i)=><option key={i} value={i}>{d}</option>)}
+              </select>
+              <input type="text" value={movePeriod} onChange={e=>setMovePeriod(e.target.value)} placeholder="节次"/>
+              <input type="text" value={moveRoom} onChange={e=>setMoveRoom(e.target.value)} placeholder="教室"/>
+            </div>
+            <div className="wm-acts">
+              <button type="button" className="btn-primary sm" onClick={saveSingleWeekMove}>保存本周调课</button>
+              {weekMoveEntry && <button type="button" className="btn-ghost sm" onClick={clearSingleWeekMove}>恢复原时间</button>}
+            </div>
+          </div>}
+        </div>
+      )}
 
       {api && <ChaoxingCourseCard lesson={lesson} cxState={cxState} api={api} onOpenLogin={onOpenCxLogin}/>}
 

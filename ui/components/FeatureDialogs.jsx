@@ -42,10 +42,10 @@ function persistSavedFriends(list) {
   } catch {}
 }
 
-// ==================== 1. 双人 / 情侣 / 室友课表对比 ====================
+// ==================== 1. 宿舍 / 小组多人空课雷达（支持 2–6 人） ====================
 export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, onNotify }) {
   const [friends, setFriends] = useState(() => loadSavedFriends());
-  const [activeId, setActiveId] = useState(() => loadSavedFriends()[0]?.id || "");
+  const [selectedIds, setSelectedIds] = useState(() => loadSavedFriends().slice(0, 5).map((f) => f.id));
   const [inputUrl, setInputUrl] = useState("");
   const [nickInput, setNickInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -54,15 +54,34 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
   const [onlyFree, setOnlyFree] = useState(false);
   const [picked, setPicked] = useState(null);
 
-  const friend = useMemo(() => {
-    return friends.find((f) => f.id === activeId) || friends[0] || null;
-  }, [friends, activeId]);
+  const selectedFriends = useMemo(() => {
+    const pickedList = friends.filter((f) => selectedIds.includes(f.id));
+    if (pickedList.length) return pickedList;
+    return friends.length ? [friends[0]] : [];
+  }, [friends, selectedIds]);
 
-  const friendDisplayName = friend ? String(friend.nickname || friend.name || "TA").trim() : "";
+  const totalPeople = 1 + selectedFriends.length;
+  const isGroupMode = selectedFriends.length > 1;
+
+  function toggleFriend(id) {
+    setPicked(null);
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) {
+        const next = prev.filter((x) => x !== id);
+        return next.length ? next : prev;
+      }
+      return [...prev, id].slice(-5);
+    });
+  }
+
+  function selectAllFriends() {
+    setPicked(null);
+    setSelectedIds(friends.slice(0, 5).map((f) => f.id));
+  }
 
   async function importFriend(e) {
     e?.preventDefault?.();
-    const targetUrl = extractShareUrl(inputUrl || friend?.url || "");
+    const targetUrl = extractShareUrl(inputUrl || selectedFriends[0]?.url || "");
     if (!targetUrl) {
       setErr("请输入有效的广职课表公网共享链接或 6 位短码（如 class.violet27chen.com/xxxxxx）");
       return;
@@ -89,12 +108,12 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
       };
       const nextList = [saved, ...friends.filter((f) => f.id !== id)].slice(0, 8);
       setFriends(nextList);
-      setActiveId(id);
+      setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id].slice(-5)));
       setInputUrl("");
       setNickInput("");
       setPicked(null);
       persistSavedFriends(nextList);
-      onNotify?.("ok", `已保存「${nick || saved.name}」的课表，后续直接跟 AI 提 TA 的称呼即可查共同空课！`);
+      onNotify?.("ok", `已加入「${nick || saved.name}」的课表，支持多人空课雷达与 AI 共同空课查询！`);
     } catch (ex) {
       setErr(ex?.message || "无法连接共享服务，请检查网络或确认链接有效");
     } finally {
@@ -105,20 +124,21 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
   function removeFriend(id) {
     const nextList = friends.filter((f) => f.id !== id);
     setFriends(nextList);
-    setActiveId(nextList[0]?.id || "");
+    setSelectedIds((prev) => {
+      const filtered = prev.filter((x) => x !== id);
+      return filtered.length ? filtered : (nextList[0] ? [nextList[0].id] : []);
+    });
     setPicked(null);
-    persistSavedFriends(nextList);
-  }
-
-  function renameFriend(id, nextNick) {
-    const nextList = friends.map((f) => (f.id === id ? { ...f, nickname: nextNick.trim() } : f));
-    setFriends(nextList);
     persistSavedFriends(nextList);
   }
 
   const matrix = useMemo(() => {
     const myWeek = lessonsForView(myLessons || [], String(cmpWeek), cmpWeek);
-    const taWeek = friend ? lessonsForView(friend.lessons || [], String(cmpWeek), cmpWeek) : [];
+    const peerWeeks = selectedFriends.map((f) => ({
+      id: f.id,
+      label: String(f.nickname || f.name || "TA").trim(),
+      lessons: lessonsForView(f.lessons || [], String(cmpWeek), cmpWeek)
+    }));
     const hit = (list, dayIdx, slotNums) => list.filter((l) => {
       if (weekday(l.Day) !== dayIdx) return false;
       const ps = periods(l.Period);
@@ -129,20 +149,27 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
       const row = [];
       for (let d = 0; d < 7; d++) {
         const mine = hit(myWeek, d, slot.nums);
-        const theirs = hit(taWeek, d, slot.nums);
-        const state = !mine.length && !theirs.length
-          ? "free"
-          : (mine.length && theirs.length ? "both" : (mine.length ? "me" : "ta"));
+        const peers = peerWeeks.map((pw) => ({
+          id: pw.id,
+          label: pw.label,
+          lessons: hit(pw.lessons, d, slot.nums)
+        }));
+        const busyPeople = (mine.length ? 1 : 0) + peers.filter((p) => p.lessons.length > 0).length;
+        const freePeople = totalPeople - busyPeople;
+        let state = "partial";
+        if (busyPeople === 0) state = "free";
+        else if (busyPeople === totalPeople) state = "both";
+        else if (!isGroupMode) state = mine.length ? "me" : "ta";
         if (state === "free") freeCount++;
-        row.push({ day: d, slot: slot.label, state, mine, theirs });
+        row.push({ day: d, slot: slot.label, state, mine, peers, busyPeople, freePeople });
       }
       return { slot: slot.label, cells: row };
     });
     return { grid, freeCount };
-  }, [myLessons, friend, cmpWeek]);
+  }, [myLessons, selectedFriends, cmpWeek, totalPeople, isGroupMode]);
 
   return (
-    <Dialog title="双人课表对比 · 找共同空课" close={close} className="feature-dialog compare-dialog">
+    <Dialog title="宿舍 / 小组多人空课雷达" close={close} className="feature-dialog compare-dialog">
       <form className="cmp-import-form" onSubmit={importFriend}>
         <div className="cmp-import-row">
           <input
@@ -170,13 +197,16 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
 
       {friends.length > 0 && (
         <div className="cmp-friend-bar">
+          {friends.length > 1 && (
+            <button type="button" className="cmp-all-btn" onClick={selectAllFriends}>全选({Math.min(5, friends.length)})</button>
+          )}
           {friends.map((f) => {
             const lbl = String(f.nickname || f.name || "TA").trim();
-            const active = friend && f.id === friend.id;
+            const active = selectedFriends.some((x) => x.id === f.id);
             return (
               <div key={f.id} className={"cmp-friend-chip" + (active ? " active" : "")}>
-                <button type="button" className="cfc-pick" onClick={() => { setActiveId(f.id); setPicked(null); }}>
-                  <span>{lbl}</span>
+                <button type="button" className="cfc-pick" onClick={() => toggleFriend(f.id)}>
+                  <span>{active ? "✓ " : ""}{lbl}</span>
                 </button>
                 <button type="button" className="cfc-del" title="移除" onClick={() => removeFriend(f.id)}>
                   <Icon name="close" size={11}/>
@@ -187,33 +217,39 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
         </div>
       )}
 
-      {!friend ? (
+      {!selectedFriends.length ? (
         <div className="cmp-empty">
           <div className="agenda-empty-icon"><Icon name="user" size={22}/></div>
-          <strong>输入舍友或对象的共享短链</strong>
+          <strong>输入舍友或同学的共享短链</strong>
         </div>
       ) : (
         <div className="cmp-body">
           <div className="cmp-toolbar">
             <div className="cmp-summary">
-              <span className="cmp-peer-badge">{friendDisplayName}</span>
-              <span className="cmp-free-pill">共同空课 <b>{matrix.freeCount}</b> 节</span>
+              <span className="cmp-peer-badge">{isGroupMode ? `${totalPeople} 人小组` : selectedFriends[0]?.nickname || selectedFriends[0]?.name}</span>
+              <span className="cmp-free-pill">全员空课 <b>{matrix.freeCount}</b> 节</span>
             </div>
             <div className="cmp-controls">
               <select value={cmpWeek} onChange={(e) => { setCmpWeek(Number(e.target.value)); setPicked(null); }} aria-label="选择对比周次">
                 {Array.from({ length: 20 }, (_, i) => <option key={i} value={i + 1}>第 {i + 1} 周</option>)}
               </select>
               <button type="button" className={"btn-ghost sm" + (onlyFree ? " is-on" : "")} onClick={() => setOnlyFree((v) => !v)}>
-                {onlyFree ? "显示全部" : "只看共同空课"}
+                {onlyFree ? "显示全部" : "只看全员空课"}
               </button>
             </div>
           </div>
 
           <div className="cmp-legend">
-            <span className="lg-free"><i/>共同空课</span>
-            <span className="lg-me"><i/>仅我有课</span>
-            <span className="lg-ta"><i/>仅 TA 有课</span>
-            <span className="lg-both"><i/>双方有课</span>
+            <span className="lg-free"><i/>全员空课</span>
+            {isGroupMode ? (
+              <span className="lg-ta"><i/>部分人空</span>
+            ) : (
+              <>
+                <span className="lg-me"><i/>仅我有课</span>
+                <span className="lg-ta"><i/>仅 TA 有课</span>
+              </>
+            )}
+            <span className="lg-both"><i/>全员有课</span>
           </div>
 
           <div className="cmp-grid-wrap">
@@ -226,12 +262,15 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
                   {row.cells.map((c) => {
                     const dim = onlyFree && c.state !== "free";
                     const sel = picked && picked.day === c.day && picked.slot === c.slot;
-                    const txt = c.state === "free" ? "空" : c.state === "both" ? "双" : c.state === "me" ? "我" : "TA";
+                    const txt = isGroupMode
+                      ? (c.state === "free" ? "全空" : c.state === "both" ? "全满" : `${c.freePeople}空`)
+                      : (c.state === "free" ? "空" : c.state === "both" ? "双" : c.state === "me" ? "我" : "TA");
+                    const cls = c.state === "partial" ? "ta" : c.state;
                     return (
                       <button
                         key={c.day}
                         type="button"
-                        className={"cg-cell st-" + c.state + (dim ? " dim" : "") + (sel ? " sel" : "")}
+                        className={"cg-cell st-" + cls + (dim ? " dim" : "") + (sel ? " sel" : "")}
                         onClick={() => setPicked(c)}
                       >
                         {txt}
@@ -247,7 +286,7 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
             <div className="cmp-detail-card">
               <div className="cdc-head">
                 <strong>{days[picked.day]} · {picked.slot}</strong>
-                <span>{picked.state === "free" ? "双方都空闲，适合约饭/自习！" : ""}</span>
+                <span>{picked.state === "free" ? `全员 ${totalPeople} 人都空闲，适合约饭/开会/自习！` : `${picked.freePeople}/${totalPeople} 人空闲`}</span>
               </div>
               {picked.state !== "free" && (
                 <div className="cdc-cols">
@@ -257,12 +296,14 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
                       <p key={i}><b>{displayNameFor ? displayNameFor(l) : l.Name}</b>{l.Room ? ` · ${l.Room}` : ""}</p>
                     )) : <p className="cdc-free">空闲</p>}
                   </div>
-                  <div>
-                    <small>{friendDisplayName}</small>
-                    {picked.theirs.length ? picked.theirs.map((l, i) => (
-                      <p key={i}><b>{l.Name}</b>{l.Room ? ` · ${l.Room}` : ""}</p>
-                    )) : <p className="cdc-free">空闲</p>}
-                  </div>
+                  {picked.peers.map((peer) => (
+                    <div key={peer.id}>
+                      <small>{peer.label}</small>
+                      {peer.lessons.length ? peer.lessons.map((l, i) => (
+                        <p key={i}><b>{l.Name}</b>{l.Room ? ` · ${l.Room}` : ""}</p>
+                      )) : <p className="cdc-free">空闲</p>}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -276,10 +317,53 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
   );
 }
 
-// ==================== 2. 学期进度与课时统计仪表盘 ====================
-export function StatsDialog({ lessons, currentWeek, nowDay = 0, displayNameFor, close }) {
+// ==================== 2. 学期进度、考试倒计时与调休补课 ====================
+export function StatsDialog({
+  lessons, currentWeek, nowDay = 0, nowDate = "", calendar = null,
+  holidaySwaps = [], onAddHolidaySwap, onRemoveHolidaySwap, onAddExam,
+  displayNameFor, close
+}) {
   const TOTAL_WEEKS = 20;
   const curW = Math.max(1, Math.min(TOTAL_WEEKS, currentWeek || 1));
+  const [swapOpen, setSwapOpen] = useState(false);
+  const [swapWeek, setSwapWeek] = useState(curW);
+  const [swapFrom, setSwapFrom] = useState(2);
+  const [swapTo, setSwapTo] = useState(5);
+
+  const examCountdowns = useMemo(() => {
+    const all = Array.isArray(lessons) ? lessons : [];
+    const monMs = calendar?.Monday ? Date.parse(calendar.Monday + "T00:00:00Z") : NaN;
+    const todayMs = nowDate ? Date.parse(nowDate + "T00:00:00Z") : Date.now();
+    const out = [];
+    for (const l of all) {
+      if (!l || (!l.IsExam && !/考试|测验|答辩/.test(String(l.Name || "")))) continue;
+      const d = weekday(l.Day);
+      let targetW = 0;
+      for (let w = 1; w <= 30; w++) {
+        if (occurs(l.Weeks, w) === true) {
+          if (w >= curW) { targetW = w; break; }
+          targetW = w;
+        }
+      }
+      let dateStr = "";
+      let daysLeft = null;
+      if (Number.isFinite(monMs) && targetW > 0 && d >= 0) {
+        const examMs = monMs + ((targetW - 1) * 7 + d) * 86400000;
+        dateStr = new Date(examMs).toISOString().slice(0, 10);
+        daysLeft = Math.round((examMs - todayMs) / 86400000);
+      }
+      out.push({
+        name: displayNameFor ? displayNameFor(l) : l.Name,
+        room: l.Room || "地点待定",
+        period: l.Period || "",
+        day: l.Day || "",
+        week: targetW,
+        dateStr,
+        daysLeft
+      });
+    }
+    return out.sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
+  }, [lessons, calendar?.Monday, nowDate, curW, displayNameFor]);
 
   const stats = useMemo(() => {
     const all = Array.isArray(lessons) ? lessons : [];
@@ -358,7 +442,7 @@ export function StatsDialog({ lessons, currentWeek, nowDay = 0, displayNameFor, 
   }, [lessons, curW, nowDay, displayNameFor]);
 
   return (
-    <Dialog title="学期进度与课时统计" close={close} className="feature-dialog stats-dialog">
+    <Dialog title="考试倒计时与课时统计" close={close} className="feature-dialog stats-dialog">
       <div className="stats-box">
         <div className="stats-progress-card">
           <div className="spc-head">
@@ -375,6 +459,74 @@ export function StatsDialog({ lessons, currentWeek, nowDay = 0, displayNameFor, 
           <div className="kpi-card"><b>{stats.weekCourses}</b><span>本周课程数</span></div>
           <div className="kpi-card"><b>{stats.early8Count}</b><span>本周早八</span></div>
           <div className="kpi-card"><b className="kpi-sm">{stats.busiestLabel}</b><span>最忙的一天</span></div>
+        </div>
+
+        <div className="stats-sec">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span className="theme-sec-label">考试倒计时（{examCountdowns.length} 场）</span>
+            {onAddExam && <button type="button" className="inline-link" onClick={onAddExam}>+ 添加考试</button>}
+          </div>
+          {examCountdowns.length > 0 ? (
+            <div className="exam-cd-list">
+              {examCountdowns.map((ex, i) => (
+                <div key={i} className={"exam-cd-row" + (ex.daysLeft !== null && ex.daysLeft <= 3 && ex.daysLeft >= 0 ? " urgent" : "")}>
+                  <div className="exam-cd-main">
+                    <strong>{ex.name}</strong>
+                    <span>{ex.dateStr ? `${ex.dateStr} ` : (ex.week ? `第${ex.week}周 ` : "")}{ex.day} {ex.period} · {ex.room}</span>
+                  </div>
+                  <span className="exam-cd-badge">
+                    {ex.daysLeft === null ? (ex.week ? `第${ex.week}周` : "待定")
+                      : ex.daysLeft < 0 ? "已结束"
+                        : ex.daysLeft === 0 ? "今天开考"
+                          : `剩 ${ex.daysLeft} 天`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="stats-muted">暂无考试日程</p>
+          )}
+        </div>
+
+        <div className="stats-sec">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span className="theme-sec-label">法定节假日调休补课（{holidaySwaps.length} 条）</span>
+            {onAddHolidaySwap && <button type="button" className="inline-link" onClick={() => setSwapOpen((v) => !v)}>{swapOpen ? "收起" : "+ 添加调休"}</button>}
+          </div>
+          {swapOpen && (
+            <div className="week-move-form">
+              <div className="wm-row">
+                <select value={swapWeek} onChange={(e) => setSwapWeek(Number(e.target.value))} aria-label="调休周次">
+                  {Array.from({ length: 20 }, (_, i) => <option key={i} value={i + 1}>第 {i + 1} 周</option>)}
+                </select>
+                <select value={swapFrom} onChange={(e) => setSwapFrom(Number(e.target.value))} aria-label="原星期">
+                  {days.map((d, i) => <option key={i} value={i}>把{d}课</option>)}
+                </select>
+                <select value={swapTo} onChange={(e) => setSwapTo(Number(e.target.value))} aria-label="补课星期">
+                  {days.map((d, i) => <option key={i} value={i}>调至{d}</option>)}
+                </select>
+              </div>
+              <div className="wm-acts">
+                <button type="button" className="btn-primary sm" onClick={() => {
+                  if (swapFrom === swapTo) return;
+                  onAddHolidaySwap?.({ id: "sw_" + Date.now(), week: swapWeek, fromDay: swapFrom, toDay: swapTo });
+                  setSwapOpen(false);
+                }}>应用调休</button>
+              </div>
+            </div>
+          )}
+          {holidaySwaps.length > 0 && (
+            <div className="exam-cd-list">
+              {holidaySwaps.map((sw) => (
+                <div key={sw.id} className="exam-cd-row">
+                  <div className="exam-cd-main">
+                    <strong>第 {sw.week} 周：{days[sw.fromDay]} → {days[sw.toDay]} 补课</strong>
+                  </div>
+                  <button type="button" className="inline-link" onClick={() => onRemoveHolidaySwap?.(sw.id)}>撤销</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="stats-sec">
@@ -460,7 +612,8 @@ export function PosterDialog({
 
   function handleSave() {
     if (!previewUrl) return;
-    const filename = `广职课表-${weekTitle.replace(/\s+/g, "")}-${mode === "lockscreen" ? "锁屏壁纸" : "高清周表"}.png`;
+    const suffix = mode === "lockscreen" ? "锁屏壁纸" : mode === "a4" ? "A4打印版" : "高清周表";
+    const filename = `广职课表-${weekTitle.replace(/\s+/g, "")}-${suffix}.png`;
     if (typeof api?.savePngFile === "function") {
       api.savePngFile(filename, previewUrl);
       onNotify?.("ok", "正在保存高清课表图片到相册/下载目录…");
@@ -479,15 +632,36 @@ export function PosterDialog({
     }
   }
 
+  function handlePrintPdf() {
+    if (!previewUrl) return;
+    try {
+      const iframe = document.createElement("iframe");
+      iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+      document.body.appendChild(iframe);
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc) { iframe.remove(); onNotify?.("warn", "当前环境不支持直接打印，请先保存高清 PNG。"); return; }
+      doc.open();
+      doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>广职课表 - ${weekTitle}</title><style>@page{size:A4 landscape;margin:6mm;}html,body{margin:0;padding:0;background:#fff;width:100%;height:100%;display:flex;align-items:center;justify-content:center;}img{max-width:100%;max-height:100vh;object-fit:contain;display:block;}</style></head><body><img src="${previewUrl}" onload="window.focus();window.print();"/></body></html>`);
+      doc.close();
+      setTimeout(() => { try { iframe.remove(); } catch {} }, 15000);
+      onNotify?.("ok", "已唤起系统打印对话框，可在打印机列表中选择「另存为 PDF」导出 A4 美化 PDF！");
+    } catch {
+      onNotify?.("warn", "当前设备暂不支持打印对话框，建议直接保存高清 A4 图片。");
+    }
+  }
+
   return (
-    <Dialog title="生成课表图片 / 锁屏壁纸" close={close} className="feature-dialog poster-dialog">
+    <Dialog title="课表导出 · 图片 / 锁屏 / A4 PDF" close={close} className="feature-dialog poster-dialog">
       <div className="poster-box">
-        <div className="theme-mode-seg two-col" role="radiogroup" aria-label="图片比例">
+        <div className="theme-mode-seg" role="radiogroup" aria-label="导出样式" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
           <button type="button" role="radio" aria-checked={mode === "sheet"} className={mode === "sheet" ? "active" : ""} onClick={() => setMode("sheet")}>
             <span>横版周表</span>
           </button>
           <button type="button" role="radio" aria-checked={mode === "lockscreen"} className={mode === "lockscreen" ? "active" : ""} onClick={() => setMode("lockscreen")}>
             <span>竖版锁屏</span>
+          </button>
+          <button type="button" role="radio" aria-checked={mode === "a4"} className={mode === "a4" ? "active" : ""} onClick={() => setMode("a4")}>
+            <span>A4 打印 / PDF</span>
           </button>
         </div>
 
@@ -503,6 +677,11 @@ export function PosterDialog({
       </div>
       <footer>
         <button type="button" className="btn-ghost" onClick={close}>关闭</button>
+        {mode === "a4" && (
+          <button type="button" className="btn-ghost" disabled={busy || !previewUrl} onClick={handlePrintPdf}>
+            <Icon name="print" size={14}/><span>打印 / 存为 PDF</span>
+          </button>
+        )}
         <button type="button" className="btn-primary" disabled={busy || !previewUrl} onClick={handleSave}>
           <Icon name="download" size={14}/><span>保存高清 PNG</span>
         </button>

@@ -39,15 +39,17 @@ public final class QqNoticeListenerService extends NotificationListenerService {
     private static final String STORE_FILE = "gz_qq_notices_v1.json";
     private static final int MAX_MESSAGES = 120;
 
-    private static final Set<String> QQ_PACKAGES = new HashSet<String>();
+    private static final Set<String> WATCHED_PACKAGES = new HashSet<String>();
     static {
-        QQ_PACKAGES.add("com.tencent.mobileqq");
-        QQ_PACKAGES.add("com.tencent.tim");
-        QQ_PACKAGES.add("com.tencent.qqlite");
+        WATCHED_PACKAGES.add("com.tencent.mobileqq");
+        WATCHED_PACKAGES.add("com.tencent.tim");
+        WATCHED_PACKAGES.add("com.tencent.qqlite");
+        WATCHED_PACKAGES.add("com.tencent.mm");
+        WATCHED_PACKAGES.add("com.tencent.wework");
     }
 
     private static final Pattern SENSITIVE_RE = Pattern.compile(
-            "(验证码|校验码|动态码|安全码|支付密码|银行卡|转账|收款|扣款|余额|账单|密码重置|登录保护|红包)",
+            "(验证码|校验码|动态码|安全码|支付密码|银行卡|转账|收款|扣款|余额|账单|密码重置|登录保护|红包|微信支付|付款成功|收款通知)",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -57,7 +59,7 @@ public final class QqNoticeListenerService extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null) return;
         String pkg = sbn.getPackageName();
-        if (pkg == null || !QQ_PACKAGES.contains(pkg)) return;
+        if (pkg == null || !WATCHED_PACKAGES.contains(pkg)) return;
 
         SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
         if (!sp.getBoolean(KEY_ENABLED, false)) return;
@@ -78,7 +80,10 @@ public final class QqNoticeListenerService extends NotificationListenerService {
         String body = !bigText.isEmpty() ? bigText : text;
 
         if (title.isEmpty() && body.isEmpty()) return;
-        if ("QQ".equals(title) && (body.contains("正在运行") || body.contains("条新消息"))) return;
+        if (("QQ".equals(title) || "微信".equals(title) || "WeChat".equalsIgnoreCase(title) || "企业微信".equals(title))
+                && (body.contains("正在运行") || body.contains("条新消息") || body.contains("语音通话") || body.contains("视频通话"))) {
+            return;
+        }
 
         String combined = title + " " + subText + " " + body;
         if (SENSITIVE_RE.matcher(combined).find()) return;
@@ -178,7 +183,11 @@ public final class QqNoticeListenerService extends NotificationListenerService {
                 item.put("title", title.length() > 80 ? title.substring(0, 80) : title);
                 item.put("text", body.length() > 500 ? body.substring(0, 500) : body);
                 if (!subText.isEmpty()) item.put("sub", subText.length() > 60 ? subText.substring(0, 60) : subText);
-                item.put("app", "com.tencent.tim".equals(pkg) ? "TIM" : "QQ");
+                String appName = "QQ";
+                if ("com.tencent.tim".equals(pkg)) appName = "TIM";
+                else if ("com.tencent.mm".equals(pkg)) appName = "微信";
+                else if ("com.tencent.wework".equals(pkg)) appName = "企业微信";
+                item.put("app", appName);
                 item.put("ts", ts);
                 item.put("time", formatBeijingTime(ts));
             } catch (Exception ignored) { }

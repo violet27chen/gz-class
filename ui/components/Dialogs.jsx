@@ -46,7 +46,7 @@ export function LegalDialog({close}) {
         <h3>五、校园导航、后台提醒与版本更新</h3>
         <ul>
           <li><strong>位置权限</strong>：校园地图导航仅在您主动开启定位时读取位置，且仅用于本机实时路线规划与语音提示，不上传、不记录行踪轨迹。</li>
-          <li><strong>通知使用权（Android 选配）</strong>：仅在您手动开启系统「设备和应用通知」授权及应用内开关后，才会在本机私有目录中归档 QQ/TIM 班级群通知（默认屏蔽验证码、支付与红包，支持按群名关键词白名单过滤），绝不接触 QQ 账号密码，您可随时关闭或一键清空。</li>
+          <li><strong>通知使用权（Android 选配）</strong>：仅在您手动开启系统「设备和应用通知」授权及应用内开关后，才会在本机私有目录中归档 QQ / TIM / 微信 / 企业微信班级群通知（默认屏蔽验证码、支付与红包，支持按群名关键词白名单过滤），绝不接触账号密码，您可随时关闭或一键清空。</li>
           <li><strong>通知与更新</strong>：课前提醒与桌面端托盘后台运行完全由您在设置中自主控制；应用仅向公开代码仓库检查版本更新，不收集设备识别码或行为画像。</li>
         </ul>
       </div>
@@ -307,8 +307,7 @@ export function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
     </div>}
     <div className="pref-row">
       <div className="pref-copy">
-        <strong>通知使用权（设备和应用通知）</strong>
-        <span>用于本地归档 QQ 班级群通知，供 AI 助手总结</span>
+        <strong>通知使用权（QQ / 微信）</strong>
       </div>
       {notifListenerOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("notifListener")}>去开启</button>}
     </div>
@@ -395,6 +394,12 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
         {isAndroid ? <>
           <label className="pref-row">
             <div className="pref-copy">
+              <strong>每日早报与睡前预览</strong>
+            </div>
+            <input type="checkbox" className="ios-switch" checked={Boolean(n.dailyBriefing)} disabled={n.enabled===false} onChange={e=>update({dailyBriefing:e.target.checked})}/>
+          </label>
+          <label className="pref-row">
+            <div className="pref-copy">
               <strong>同步到系统日历</strong>
             </div>
             <input type="checkbox" className="ios-switch" checked={Boolean(n.calendarSync)} onChange={e=>update({calendarSync:e.target.checked})}/>
@@ -421,6 +426,12 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
             </div>
             <input type="checkbox" className="ios-switch" checked={Boolean(n.autoStart)} onChange={e=>update({autoStart:e.target.checked})}/>
           </label>
+          <label className="pref-row">
+            <div className="pref-copy">
+              <strong>桌面悬浮透明小课表</strong>
+            </div>
+            <input type="checkbox" className="ios-switch" checked={Boolean(n.desktopWidget)} onChange={e=>api.toggleDesktopWidget?.(e.target.checked)}/>
+          </label>
         </>}
       </div>
 
@@ -428,8 +439,7 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
         <div className="pref-group">
           <label className="pref-row">
             <div className="pref-copy">
-              <strong>QQ 群通知监听（供 AI 总结）</strong>
-              <span>仅本地归档 QQ / TIM 通知，自动屏蔽验证码与支付</span>
+              <strong>QQ / 微信群通知监听</strong>
             </div>
             <input type="checkbox" className="ios-switch" checked={qqEnabled} onChange={e=>toggleQq(e.target.checked)}/>
           </label>
@@ -437,7 +447,7 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
             <input
               type="text"
               className="qq-kw-input"
-              placeholder="群名或关键词，逗号隔开（留空归档全部 QQ）"
+              placeholder="群名或关键词，逗号隔开"
               value={qqKw}
               onChange={e=>setQqKw(e.target.value)}
             />
@@ -446,7 +456,7 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           <div className="pref-row" style={{cursor:"default"}}>
             <div className="pref-copy">
               <strong>本地归档：{qqCount} 条</strong>
-              <span>{qqPermOk ? (qqEnabled ? "监听中 · 可直接向 AI 询问班级群最新通知" : "已授权 · 打开上方开关即可开始归档") : "需先在「设备和应用通知」中开启广职课表"}</span>
+              <span>{qqPermOk ? (qqEnabled ? "监听中" : "已授权") : "未开启通知使用权"}</span>
             </div>
             <div className="qq-row-actions">
               {qqCount>0 && <button type="button" className="diag-btn" onClick={()=>setQqPreviewOpen(v=>!v)}>{qqPreviewOpen?"收起":"查看"}</button>}
@@ -456,7 +466,7 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           {qqPreviewOpen && qqRecent.length>0 && <div className="qq-recent-list">
             {qqRecent.slice(0,10).map((m,idx)=><div key={m.id||idx} className="qq-recent-item">
               <div className="qq-recent-head">
-                <strong>{m.title||"QQ 通知"}</strong>
+                <strong>[{m.app||"QQ"}] {m.title||"群通知"}</strong>
                 <span>{m.time||""}</span>
               </div>
               <p>{m.text||""}</p>

@@ -308,6 +308,9 @@ export function safeApi() {
     qqUpdateConfig:()=>Promise.resolve({ok:false,supported:false}),
     qqGetMessages:()=>Promise.resolve({ok:false,supported:false,messages:[],error:"当前设备非 Android 端，无法读取系统 QQ 通知"}),
     qqClearMessages:()=>Promise.resolve({ok:false,supported:false}),
+    setAppIcon:noop,
+    pinCustomShortcut:noop,
+    toggleDesktopWidget:noop,
     saveBinaryFile:null
   };
 }

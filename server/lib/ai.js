@@ -359,7 +359,7 @@ const CLIENT_DELEGATED_TOOLS = [
     type: "function",
     function: {
       name: "get_qq_notices",
-      description: "读取 Android 本机通过「设备和应用通知（通知使用权）」本地归档的 QQ / TIM 班级群通知，支持按关键词过滤，用于总结辅导员通知、作业提醒、调停课或活动安排",
+      description: "读取 Android 本机通过「设备和应用通知（通知使用权）」本地归档的 QQ / TIM / 微信 / 企业微信班级群通知，支持按关键词过滤，用于总结辅导员通知、作业提醒、调停课或活动安排",
       parameters: {
         type: "object",
         properties: {
@@ -904,7 +904,7 @@ function buildSystemPrompt(ctx, clientToolsEnabled = false) {
       "   - 当需要按时间找「今天」对应的任务或素材包时，对比今日日期（如 " + (now.date || "今日") + "）与任务的 `time` 字段，锁定今日对应专题后，主动继续调用 `list_chaoxing_folder` 逐级展开该专题目录（含其下的研讨素材包/基础案例等子目录），直接给出具体文件列表，不要只停留在根目录！",
       "   - 当用户询问某项任务/分组活动的具体要求、分组名单或组长时，调用 `get_chaoxing_task_detail`。",
       "   - 当用户要求阅读、总结或修改学习通中的文件（DOCX/PPTX/PDF/TXT）时，先调用 `read_chaoxing_file` 拉取正文；若要求修改或生成 Word 文档，再调用 `generate_or_edit_docx`（修改已有 .docx 优先传 `sourceCourseName` / `sourceFileName` / `sourceUrl` / `sourceObjectId` 和 `replacements` 保留原排版，或传完整 `content` 生成新文档）。",
-      "6. 【QQ 班级群通知规则】当用户询问 QQ 群消息、班级群通知、辅导员通知、最新群通知或有没有调课/放假/交材料消息时，主动调用 `get_qq_notices` 检索 Android 本机已归档的 QQ/TIM 通知并按时间整理要点；若返回未授权或未开启开关，简明提示用户在「提醒与通知使用权」设置中开启。"
+      "6. 【QQ / 微信班级群通知规则】当用户询问 QQ 群消息、微信群消息、班级群通知、辅导员通知、最新群通知或有没有调课/放假/交材料消息时，主动调用 `get_qq_notices` 检索 Android 本机已归档的 QQ/TIM/微信/企业微信通知并按时间整理要点；若返回未授权或未开启开关，简明提示用户在「提醒与通知使用权」设置中开启。"
     );
   }
 
@@ -1298,7 +1298,15 @@ function sanitizeAiMessages(rawMessages, clientToolsEnabled) {
   const out = [];
   for (const m of rawMessages.slice(-MAX_TOOL_HISTORY_MESSAGES)) {
     if (!m || typeof m !== "object") continue;
-    if (m.role === "user" && typeof m.content === "string" && m.content.trim()) {
+    if (m.role === "user" && Array.isArray(m.content)) {
+      const parts = m.content
+        .filter((p) => p && (p.type === "text" || (p.type === "image_url" && p.image_url?.url)))
+        .slice(0, 4)
+        .map((p) => (p.type === "text"
+          ? { type: "text", text: String(p.text || "").trim().slice(0, 8000) }
+          : { type: "image_url", image_url: { url: String(p.image_url.url).slice(0, 2200000) } }));
+      if (parts.length) out.push({ role: "user", content: parts });
+    } else if (m.role === "user" && typeof m.content === "string" && m.content.trim()) {
       out.push({ role: "user", content: m.content.trim().slice(0, 16000) });
     } else if (m.role === "assistant") {
       const content = typeof m.content === "string" ? m.content.slice(0, 12000) : "";

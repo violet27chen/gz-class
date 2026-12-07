@@ -43,15 +43,15 @@ export function MobileMeView({
           <em>{isSharedMode ? "已订阅" : share.publishEnabled ? "共享中" : ""}<Icon name="right" size={14} /></em>
         </button>
         <button type="button" className="pref-action" onClick={onOpenNotify}>
-          <span><Icon name="bell" size={16} />提醒与偏好</span>
+          <span><Icon name="bell" size={16} />提醒与通知监听</span>
           <em>{notifyEnabled ? "已开启" : "已关闭"}<Icon name="right" size={14} /></em>
         </button>
         <button type="button" className="pref-action" onClick={onOpenTheme}>
-          <span><Icon name="palette" size={16} />主题、布局与壁纸</span>
+          <span><Icon name="palette" size={16} />主题、布局与图标</span>
           <em>{themeSummary}<Icon name="right" size={14} /></em>
         </button>
         <button type="button" className="pref-action" onClick={onOpenCompare}>
-          <span><Icon name="users" size={16} />双人课表对比</span>
+          <span><Icon name="users" size={16} />多人空课雷达</span>
           <Icon name="right" size={14} />
         </button>
         <button type="button" className="pref-action" onClick={onOpenCx}>
@@ -60,13 +60,13 @@ export function MobileMeView({
         </button>
         {hasLessons && (
           <button type="button" className="pref-action" onClick={onOpenStats}>
-            <span><Icon name="chart" size={16} />学期课时统计</span>
+            <span><Icon name="chart" size={16} />考试与课时统计</span>
             <Icon name="right" size={14} />
           </button>
         )}
         {hasLessons && (
           <button type="button" className="pref-action" onClick={onOpenPoster}>
-            <span><Icon name="image" size={16} />导出课表图片</span>
+            <span><Icon name="image" size={16} />导出图片 / A4 PDF</span>
             <Icon name="right" size={14} />
           </button>
         )}

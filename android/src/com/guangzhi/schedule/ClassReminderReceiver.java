@@ -34,10 +34,14 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
     private static final String CHANNEL_ALERT = "gz_class_reminder_v2";
 
     private static final String ACTION_PRE_CLASS = "com.guangzhi.schedule.ACTION_PRE_CLASS";
+    private static final String ACTION_DAILY_BRIEFING = "com.guangzhi.schedule.ACTION_DAILY_BRIEFING";
 
     private static final int ALARM_PRE_BASE = 2701;   // 2701..2705 (pre-arm next 5 classes)
     private static final int ALARM_MAX_SLOTS = 5;
+    private static final int ALARM_BRIEFING_MORNING = 2720;
+    private static final int ALARM_BRIEFING_NIGHT = 2721;
     private static final int NOTIF_ALERT_ID = 3001;
+    private static final int NOTIF_BRIEFING_ID = 3008;
     private static final int NOTIF_TEST_ID = 9001;
 
     private static final long LEAD_MS = 30L * 60L * 1000L;
@@ -137,6 +141,95 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         for (int i = 0; i < ALARM_MAX_SLOTS; i++) {
             cancelCode(ctx, am, ALARM_PRE_BASE + i, ACTION_PRE_CLASS);
         }
+        cancelCode(ctx, am, ALARM_BRIEFING_MORNING, ACTION_DAILY_BRIEFING);
+        cancelCode(ctx, am, ALARM_BRIEFING_NIGHT, ACTION_DAILY_BRIEFING);
+    }
+
+    static void scheduleDailyBriefing(Context ctx, boolean briefingEnabled) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        cancelCode(ctx, am, ALARM_BRIEFING_MORNING, ACTION_DAILY_BRIEFING);
+        cancelCode(ctx, am, ALARM_BRIEFING_NIGHT, ACTION_DAILY_BRIEFING);
+        if (!briefingEnabled) return;
+        armBriefingAt(ctx, am, ALARM_BRIEFING_MORNING, "morning", 7, 20);
+        armBriefingAt(ctx, am, ALARM_BRIEFING_NIGHT, "night", 21, 30);
+    }
+
+    private static void armBriefingAt(Context ctx, AlarmManager am, int reqCode, String slot, int hour, int minute) {
+        TimeZone tz = TimeZone.getTimeZone("GMT+8");
+        Calendar target = Calendar.getInstance(tz);
+        target.set(Calendar.HOUR_OF_DAY, hour);
+        target.set(Calendar.MINUTE, minute);
+        target.set(Calendar.SECOND, 0);
+        target.set(Calendar.MILLISECOND, 0);
+        if (target.getTimeInMillis() <= System.currentTimeMillis() + 30000L) {
+            target.add(Calendar.DAY_OF_YEAR, 1);
+        }
+        Intent i = new Intent(ctx, ClassReminderReceiver.class);
+        i.setAction(ACTION_DAILY_BRIEFING);
+        i.putExtra("slot", slot);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, reqCode, i, flags);
+        scheduleAt(ctx, am, target.getTimeInMillis(), pi, false);
+    }
+
+    private static void fireDailyBriefing(Context ctx, String slot) {
+        JSONObject snap = loadCachedSnapshot(ctx);
+        if (snap == null) return;
+        boolean isNight = "night".equals(slot);
+        TimeZone tz = TimeZone.getTimeZone("GMT+8");
+        Calendar dayCal = Calendar.getInstance(tz);
+        if (isNight) dayCal.add(Calendar.DAY_OF_YEAR, 1);
+        dayCal.set(Calendar.HOUR_OF_DAY, 0);
+        dayCal.set(Calendar.MINUTE, 0);
+        dayCal.set(Calendar.SECOND, 0);
+        dayCal.set(Calendar.MILLISECOND, 0);
+        String monday = resolveMonday(snap);
+        Calendar monCal = monday.isEmpty() ? null : parseDate(monday, tz);
+        if (monCal == null) return;
+        long diffDays = Math.round((dayCal.getTimeInMillis() - monCal.getTimeInMillis()) / 86400000.0);
+        int week = (int) Math.floor(diffDays / 7.0) + 1;
+        if (week < 1) return;
+        int dow = (dayCal.get(Calendar.DAY_OF_WEEK) + 5) % 7;
+        SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        df.setTimeZone(tz);
+        String dateStr = df.format(dayCal.getTime());
+        Map<Integer, String[]> bells = buildBells(snap);
+        JSONArray lessons = snap.optJSONArray("Lessons");
+        List<Upcoming> hits = new ArrayList<>();
+        if (lessons != null) {
+            for (int i = 0; i < lessons.length(); i++) {
+                JSONObject l = lessons.optJSONObject(i);
+                if (l == null || parseWeekday(l.optString("Day", "")) != dow) continue;
+                if (!occursInWeek(l.optString("Weeks", ""), week)) continue;
+                Upcoming u = buildUpcoming(l, bells, dayCal, dateStr, isNight ? "明天" : "今天");
+                if (u != null) hits.add(u);
+            }
+        }
+        Collections.sort(hits, (a, b) -> Long.compare(a.startMs, b.startMs));
+        String title = isNight ? "睡前预览 · 明日课表" : "早安 · 今日课表速览";
+        StringBuilder sb = new StringBuilder();
+        if (hits.isEmpty()) {
+            sb.append(isNight ? "明天全天无课，安心休息吧～" : "今天全天无课，适合自习或放松！");
+        } else {
+            Upcoming first = hits.get(0);
+            sb.append(isNight ? "明天共 " : "今天共 ").append(hits.size()).append(" 节课，首节 ")
+              .append(first.start).append(" ").append(first.name)
+              .append(first.room.isEmpty() ? "" : (" @ " + first.room));
+            for (int i = 1; i < Math.min(3, hits.size()); i++) {
+                Upcoming u = hits.get(i);
+                sb.append("\n· ").append(u.start).append(" ").append(u.name)
+                  .append(u.room.isEmpty() ? "" : (" @ " + u.room));
+            }
+        }
+        try {
+            JSONObject qq = QqNoticeListenerService.getState(ctx);
+            int qqCnt = qq.optInt("count", 0);
+            if (qq.optBoolean("enabled", false) && qqCnt > 0) {
+                sb.append("\nQQ 群已本地归档 ").append(qqCnt).append(" 条通知，点开 AI 助手可一键总结。");
+            }
+        } catch (Exception ignored) { }
+        showNotification(ctx, NOTIF_BRIEFING_ID, title, sb.toString());
     }
 
     private static void cancelCode(Context ctx, AlarmManager am, int code, String action) {
@@ -172,6 +265,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
             return;
         }
         SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        scheduleDailyBriefing(ctx, prefs.getBoolean("daily_briefing", false));
         String lastKey = prefs.getString("last_notified_key", "");
         long now = System.currentTimeMillis();
 
@@ -276,6 +370,14 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
             }
 
             if (!enabled) {
+                return;
+            }
+
+            if (ACTION_DAILY_BRIEFING.equals(action)) {
+                if (prefs.getBoolean("daily_briefing", false)) {
+                    fireDailyBriefing(ctx, intent.getStringExtra("slot"));
+                    scheduleDailyBriefing(ctx, true);
+                }
                 return;
             }
 
