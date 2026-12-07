@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
@@ -351,7 +351,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.0.6";
+  const cur = app.getVersion ? app.getVersion() : "0.0.7";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
@@ -1209,7 +1209,7 @@ function createWindow() {
     minHeight: 480,
     title: "广职课表",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    backgroundColor: "#f4f6fb",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0d12" : "#f4f6fb",
     show: !headlessTest && !startHidden,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),

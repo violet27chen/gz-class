@@ -532,7 +532,7 @@ export function UpdateDialog({update,pending,platform="desktop",api,close,onRetr
   const checking=Boolean(u.checking || pending);
   const sizeLabel=formatBytes(u.assetSize);
   const resStatus=u.lastResult?.status || "";
-  const curVer=u.currentVersion || "0.0.6";
+  const curVer=u.currentVersion || "0.0.7";
   const plat=u.platform || platform;
   const isAndroid=plat==="android";
   const isWindows=plat==="windows" || plat==="desktop";

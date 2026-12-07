@@ -20,7 +20,13 @@ export const DEFAULT_LAYOUT={
   showTime:true,
   hideBreaks:false,
   liquidGlass:false,
-  cardMotion:"none"
+  cardMotion:"none",
+  splashAnim:true,
+  reduceMotion:false,
+  motionSpeed:1,
+  motionSmoothness:65,
+  motionIntensity:100,
+  motionTrail:35
 };
 export const LAYOUT_PRESETS=[
   {id:"apple",name:"极简苹果",desc:"经典侧栏 + 均衡网格"},
@@ -386,7 +392,13 @@ export function readSavedLayout() {
       showTime:o.showTime!==false,
       hideBreaks:Boolean(o.hideBreaks),
       liquidGlass:Boolean(o.liquidGlass),
-      cardMotion:CARD_MOTIONS.some(x=>x.id===o.cardMotion) ? o.cardMotion : DEFAULT_LAYOUT.cardMotion
+      cardMotion:CARD_MOTIONS.some(x=>x.id===o.cardMotion) ? o.cardMotion : DEFAULT_LAYOUT.cardMotion,
+      splashAnim:o.splashAnim!==false,
+      reduceMotion:Boolean(o.reduceMotion),
+      motionSpeed:Math.max(0.5,Math.min(2,Number(o.motionSpeed)||1)),
+      motionSmoothness:Math.max(0,Math.min(100,Number.isFinite(Number(o.motionSmoothness)) ? Number(o.motionSmoothness) : 65)),
+      motionIntensity:Math.max(20,Math.min(150,Number.isFinite(Number(o.motionIntensity)) ? Number(o.motionIntensity) : 100)),
+      motionTrail:Math.max(0,Math.min(100,Number.isFinite(Number(o.motionTrail)) ? Number(o.motionTrail) : 35))
     };
   } catch { return {...DEFAULT_LAYOUT}; }
 }

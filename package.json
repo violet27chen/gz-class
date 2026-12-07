@@ -1,6 +1,6 @@
 {
   "name": "guangzhi-schedule",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "广职课表桌面端（React + Electron）",
   "homepage": "https://github.com/violet27chen/gz-class",
   "author": "violet27chen",

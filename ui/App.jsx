@@ -34,6 +34,7 @@ import { DynamicBg } from "./components/DynamicBg.jsx";
 import { ImportCurtain } from "./components/ImportCurtain.jsx";
 import { DesktopSidebar } from "./components/DesktopSidebar.jsx";
 import { MobileMeView } from "./components/MobileMeView.jsx";
+import { playWaterSplash, removeBootSplashCurtain } from "./utils/splashAnim.mjs";
 import { initLiquidDroplets } from "./utils/liquidDroplet.mjs";
 import { useResolvedMedia } from "./utils/mediaStore.mjs";
 
@@ -178,7 +179,21 @@ function App() {
     if(layout.showTime===false) d.showTime="0"; else delete d.showTime;
     if(layout.liquidGlass) d.liquidGlass="1"; else delete d.liquidGlass;
     if(layout.cardMotion && layout.cardMotion!=="none") d.cardMotion=layout.cardMotion; else delete d.cardMotion;
+    if(layout.reduceMotion) d.reduceMotion="1"; else delete d.reduceMotion;
+    const rs=document.documentElement.style;
+    rs.setProperty("--motion-speed",String(Math.max(0.5,Math.min(2,Number(layout.motionSpeed)||1))));
+    rs.setProperty("--motion-smooth",String(Math.max(0,Math.min(100,Number.isFinite(Number(layout.motionSmoothness)) ? Number(layout.motionSmoothness) : 65))));
+    rs.setProperty("--motion-intensity",String(Math.max(20,Math.min(150,Number.isFinite(Number(layout.motionIntensity)) ? Number(layout.motionIntensity) : 100))));
+    rs.setProperty("--motion-trail",String(Math.max(0,Math.min(100,Number.isFinite(Number(layout.motionTrail)) ? Number(layout.motionTrail) : 35))));
   },[layout]);
+
+  useEffect(()=>{
+    const initL=readSavedLayout();
+    if(initL.splashAnim!==false && !initL.reduceMotion) {
+      return playWaterSplash();
+    }
+    removeBootSplashCurtain();
+  },[]);
 
   const updateLayout=patch=>{
     setLayout(prev=>{
@@ -1415,7 +1430,7 @@ function App() {
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
     {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
-    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} isMobile={isMobile} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
+    {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} isMobile={isMobile} onPreviewSplash={()=>{setThemeOpen(false);playWaterSplash({force:true,motion:layout});}} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
     {compareOpen&&<CompareDialog myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}
     {cxOpen&&<ChaoxingDialog cxState={cxState} api={api} onStateChange={setCxState} onNotify={notifyUi} close={()=>setCxOpen(false)}/>}
     {statsOpen&&<StatsDialog lessons={lessons} currentWeek={week||activeViewWeek||1} nowDay={now.day} displayNameFor={displayNameFor} close={()=>setStatsOpen(false)}/>}

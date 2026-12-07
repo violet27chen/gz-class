@@ -46,7 +46,7 @@ function LayoutWireframe({ id }) {
 
 export function ThemeDialog({
   themeMode,setThemeMode,palette,setPalette,layout,updateLayout,
-  wallpaper,updateWallpaper,isMobile=false,onNotify,close
+  wallpaper,updateWallpaper,isMobile=false,onPreviewSplash,onNotify,close
 }) {
   const [tab,setTab]=useState("theme"); // "theme" | "layout" | "bg"
   const [cat,setCat]=useState("all");
@@ -392,7 +392,7 @@ export function ThemeDialog({
           </div>}
 
           <div className="theme-sec">
-            <span className="theme-sec-label">显示项</span>
+            <span className="theme-sec-label">显示与动效</span>
             <div className="layout-toggles">
               <label className="layout-toggle-row">
                 <strong>液态玻璃质感</strong>
@@ -402,6 +402,75 @@ export function ThemeDialog({
                   onChange={e=>updateLayout?.({liquidGlass:e.target.checked})}
                 />
               </label>
+              <div className="layout-toggle-row">
+                <div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <strong>开屏水滴动画</strong>
+                  {onPreviewSplash && (
+                    <button type="button" className="inline-link" onClick={onPreviewSplash}>预览</button>
+                  )}
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="开屏水滴动画"
+                  checked={curLayout.splashAnim!==false && !curLayout.reduceMotion}
+                  disabled={Boolean(curLayout.reduceMotion)}
+                  onChange={e=>updateLayout?.({splashAnim:e.target.checked})}
+                />
+              </div>
+              <label className="layout-toggle-row">
+                <strong>关闭全部界面动效</strong>
+                <input
+                  type="checkbox"
+                  checked={Boolean(curLayout.reduceMotion)}
+                  onChange={e=>updateLayout?.({reduceMotion:e.target.checked})}
+                />
+              </label>
+              {!curLayout.reduceMotion && (
+                <div className="wp-sliders" style={{marginTop:6,padding:"10px 12px",borderRadius:12,background:"var(--fill-subtle, rgba(120,120,128,0.06))"}}>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4}}>
+                    <span className="theme-sec-label" style={{margin:0}}>动效精调</span>
+                    <button
+                      type="button"
+                      className="inline-link"
+                      onClick={()=>updateLayout?.({motionSpeed:1,motionSmoothness:65,motionIntensity:100,motionTrail:35})}
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+                  <label className="wp-slider">
+                    <span>动画速度 <b>{Number(curLayout.motionSpeed||1).toFixed(2).replace(/\.00$/,"").replace(/(\.\d)0$/,"$1")}×</b></span>
+                    <input
+                      type="range" min="0.5" max="2" step="0.05"
+                      value={Number(curLayout.motionSpeed||1)}
+                      onChange={e=>updateLayout?.({motionSpeed:Number(e.target.value)})}
+                    />
+                  </label>
+                  <label className="wp-slider">
+                    <span>丝滑程度 <b>{Math.round(Number.isFinite(Number(curLayout.motionSmoothness)) ? Number(curLayout.motionSmoothness) : 65)}%</b></span>
+                    <input
+                      type="range" min="0" max="100" step="5"
+                      value={Math.round(Number.isFinite(Number(curLayout.motionSmoothness)) ? Number(curLayout.motionSmoothness) : 65)}
+                      onChange={e=>updateLayout?.({motionSmoothness:Number(e.target.value)})}
+                    />
+                  </label>
+                  <label className="wp-slider">
+                    <span>过渡效果程度 <b>{Math.round(Number.isFinite(Number(curLayout.motionIntensity)) ? Number(curLayout.motionIntensity) : 100)}%</b></span>
+                    <input
+                      type="range" min="20" max="150" step="5"
+                      value={Math.round(Number.isFinite(Number(curLayout.motionIntensity)) ? Number(curLayout.motionIntensity) : 100)}
+                      onChange={e=>updateLayout?.({motionIntensity:Number(e.target.value)})}
+                    />
+                  </label>
+                  <label className="wp-slider">
+                    <span>拖影效果 <b>{Math.round(Number.isFinite(Number(curLayout.motionTrail)) ? Number(curLayout.motionTrail) : 35)}%</b></span>
+                    <input
+                      type="range" min="0" max="100" step="5"
+                      value={Math.round(Number.isFinite(Number(curLayout.motionTrail)) ? Number(curLayout.motionTrail) : 35)}
+                      onChange={e=>updateLayout?.({motionTrail:Number(e.target.value)})}
+                    />
+                  </label>
+                </div>
+              )}
               <label className="layout-toggle-row">
                 <strong>显示教师姓名</strong>
                 <input

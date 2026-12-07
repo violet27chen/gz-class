@@ -9,8 +9,17 @@ const TRACK_SELECTOR = ".seg-control, .theme-mode-seg, .theme-top-tabs, .m-topba
 const instances = new WeakMap();
 const attachedTracks = new Set();
 
+function readMotionTuning() {
+  const s = document.documentElement.style;
+  const speed = Math.max(0.5, Math.min(2, Number(s.getPropertyValue("--motion-speed")) || 1));
+  const smooth = Math.max(0, Math.min(1, (Number(s.getPropertyValue("--motion-smooth")) || 65) / 100));
+  const intensity = Math.max(0.2, Math.min(1.5, (Number(s.getPropertyValue("--motion-intensity")) || 100) / 100));
+  const trail = Math.max(0, Math.min(1, (Number(s.getPropertyValue("--motion-trail")) || 35) / 100));
+  return { speed, smooth, intensity, trail };
+}
+
 function isLiquidGlassActive() {
-  return document.documentElement.dataset.liquidGlass === "1";
+  return document.documentElement.dataset.liquidGlass === "1" && document.documentElement.dataset.reduceMotion !== "1";
 }
 
 function getButtons(track) {
@@ -178,13 +187,14 @@ function attachTrack(track) {
     state.rafId = 0;
     if (state.disposed) return;
 
-    const dt = Math.min(0.032, Math.max(0.004, (now - state.lastTs) / 1000));
+    const mt = readMotionTuning();
+    const dt = Math.min(0.036, Math.max(0.004, ((now - state.lastTs) / 1000) * mt.speed));
     state.lastTs = now;
 
-    // Tighter spring while actively dragging for crisp finger-following,
-    // silkier liquid spring when gliding to a clicked/snapped option
-    const stiffness = state.dragging ? 560 : 320;
-    const damping = state.dragging ? 34 : 25;
+    // 丝滑程度调节弹簧刚度与阻尼：越高越柔和跟手，越低越干脆直达
+    const smoothMul = 1.32 - mt.smooth * 0.56; // 1.32 (crisp) -> 0.76 (silky)
+    const stiffness = (state.dragging ? 560 : 320) * smoothMul;
+    const damping = (state.dragging ? 34 : 25) * (1.15 - mt.smooth * 0.30);
 
     const forceX = (state.targetX - state.curX) * stiffness;
     state.velX += (forceX - state.velX * damping) * dt;
@@ -207,26 +217,31 @@ function attachTrack(track) {
     state.curPress += state.velPress * dt;
     const p = clamp(state.curPress, 0, 1.25);
 
-    // Liquid droplet expansion on press + velocity stretch & squash
+    // 过渡强度与拖影效果联动水滴拉伸、折射和尾迹光影
     const normSpeed = Math.min(1, speedPxPerSec / 1050);
-    const baseSX = 1.0 + p * 0.16 + (isMoving && !state.pressing ? 0.05 : 0);
-    const baseSY = 1.0 + p * 0.28 + (isMoving && !state.pressing ? 0.09 : 0);
-    const sx = baseSX + normSpeed * 0.16;
-    const sy = Math.max(0.98, baseSY - normSpeed * 0.07);
+    const baseSX = 1.0 + (p * 0.16 + (isMoving && !state.pressing ? 0.05 : 0)) * mt.intensity;
+    const baseSY = 1.0 + (p * 0.28 + (isMoving && !state.pressing ? 0.09 : 0)) * mt.intensity;
+    const stretchFactor = 0.12 + mt.trail * 0.24;
+    const sx = baseSX + normSpeed * stretchFactor * mt.intensity;
+    const sy = Math.max(0.95, baseSY - normSpeed * 0.07 * mt.intensity);
     const specPct = clamp(50 + state.velX / 42, 16, 84);
+    const trailOffsetX = clamp(-state.velX * 0.018 * mt.trail, -22, 22);
+    const trailAlpha = clamp(normSpeed * mt.trail * 0.85, 0, 0.75);
 
     droplet.classList.toggle("is-moving", isMoving);
     track.classList.toggle("lg-is-active-lens", state.pressing || state.dragging || isMoving);
+    droplet.style.setProperty("--lg-trail-x", `${trailOffsetX.toFixed(1)}px`);
+    droplet.style.setProperty("--lg-trail-op", trailAlpha.toFixed(3));
 
     renderDroplet(state.curX, state.curW, sx, sy, specPct);
 
     // Apply live optical refraction on press, drag, AND click-glide
-    const refractIntensity = state.dragging
+    const rawRefract = state.dragging
       ? 1
       : state.pressing
       ? clamp(0.45 + p * 0.45, 0, 0.92)
       : clamp(normSpeed * 1.45 + (distLeft > 4 ? 0.35 : 0), 0, 1);
-    updateRefraction(state.curX, state.curW, refractIntensity);
+    updateRefraction(state.curX, state.curW, clamp(rawRefract * mt.intensity, 0, 1.35));
 
     const settled =
       !state.pressing &&

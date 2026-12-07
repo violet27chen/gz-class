@@ -1,5 +1,40 @@
 # 更新日志
 
+## v0.0.7
+
+相较于 `v0.0.6`，本次版本带来全新 **液态玻璃课表徽章图标**、**全平台 3D 圆形复合水滴开屏动画**、**精细化动效参数调节与全局开关**，并重点修复了液态玻璃水滴拖拽失效、开屏节奏与主题配色适配等问题。
+
+### ✨ 新增功能
+- **全新「液态玻璃课表徽章」全平台图标**：全面替换旧版白底文字图标，统一生成 512px 主图标、Windows 多分辨率 `.ico`（16–256px）及 Android 高清启动图标。
+- **全平台 3D 圆形复合水滴开屏动画**（Windows / macOS / Linux / Android 通用）：
+  - 四幕电影级动效：水滴坠落入水 → 3D 同心波纹荡开 → 3D 视角由 68° 缓缓转至 0° 正顶平视并同步渐显圆形复合水滴 Logo → 真实晶莹水珠粒子消散进入主界面；
+  - 实时跟随当前 22 套主题配色与浅/深色模式自动调色，桌面端窗口底色同步跟随系统深浅色避免冷启动闪白，且支持轻触任意位置秒跳过。
+- **全套动效开关与精调工作室**（设置 → 主题与布局 → 排版布局 → 显示与动效）：
+  - 新增「开屏水滴动画」独立开关与随时可点的「预览」重播按钮；
+  - 新增「关闭全部界面动效」全局总开关（一键关闭开屏、液态水滴物理、动态背景、动态卡片与全部过渡动画，并自动遵循系统 `prefers-reduced-motion`）；
+  - 新增 4 项实时动效精调滑块：**动画速度（`0.5×–2.0×`）**、**丝滑程度（`0–100%`）**、**过渡效果程度（`20–150%`）**、**拖影效果（`0–100%`）**及一键「恢复默认」，同时作用于开屏水滴与液态玻璃水滴滑块。
+- **文档同步完善**：同步更新 [README.md](./README.md) 与 [PRIVACY_AND_DISCLAIMER.md](./PRIVACY_AND_DISCLAIMER.md) 至最新全平台特性与隐私条款。
+
+### 🐛 问题修复
+- **修复液态玻璃水滴按住拖动无法切换的 Bug**：改用 `window` 捕获阶段监听指针事件，移除中途 `setPointerCapture` 导致的意外 `lostpointercapture` 中断拖拽，拦截原生 `dragstart` 与子按钮拖拽抢占，并以实时跟手坐标 `targetX` 判定松手目标项，彻底兼顾「直接点击秒切」与「按住水滴快拖切换」。
+- **修复液态水滴按下期间目标位被重置的问题**：按下态（`pressing`）期间屏蔽 `MutationObserver` 自动回弹，并支持按住水滴边缘或轨道内边距起拖。
+- **修复开屏动画配色与节奏问题**：修复开屏水滴与徽章硬编码蓝色导致与森林物语/水墨青瓷等主题不搭的问题，改为全动态主题色融合；放慢运镜节奏并增加正顶平视呼吸定格时间。
+- **修复桌面端窗口启动 `nativeTheme` 未导入导致无界面弹出的 Bug**：补全 Electron 主进程 `nativeTheme` 导入并完善深浅色启动底色。
+
+### 📦 安装包说明
+- **Windows**：
+  - `guangzhi-schedule-v0.0.7-win-x64-setup.exe`：Windows 64 位标准安装程序（NSIS，推荐）
+  - `guangzhi-schedule-v0.0.7-win-x64.msi`：Windows 64 位 MSI 安装包
+  - `guangzhi-schedule-v0.0.7-win-x64-portable.exe`：Windows 64 位便携绿色版（免安装，双击即用）
+- **macOS**：
+  - `guangzhi-schedule-v0.0.7-mac-arm64.dmg`：macOS Apple Silicon（M1 / M2 / M3 / M4）
+  - `guangzhi-schedule-v0.0.7-mac-x64.dmg`：macOS Intel 芯片
+- **Linux**：
+  - `guangzhi-schedule-v0.0.7-linux-x64.deb`：Ubuntu / Debian / Deepin / 统信 UOS（x86_64）
+  - `guangzhi-schedule-v0.0.7-linux-x64.rpm`：CentOS / RHEL / Rocky / AlmaLinux / Fedora（x86_64）
+- **Android**：
+  - `guangzhi-schedule-v0.0.7-android.apk`：Android 通用安装包（支持应用内自动更新）
+
 ## v0.0.6
 
 相较于 `v0.0.5`，本次版本重磅推出 **学习通全链路深度集成（任务/分组/章节/多级资料目录/应用内文档预览与缓存）**、**AI 助手自主工具调用与 Word (`.docx`) 文档读写编辑**、**本校权威概况内置**、**高清课表/锁屏壁纸全设置同步**，并优化了桌面端关闭托盘询问、侧边栏折叠与液态玻璃点击交互。

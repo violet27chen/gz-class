@@ -181,8 +181,8 @@ npm run build:apk
 仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送版本标签即可自动跑测试并构建全平台安装包发布到 GitHub Releases：
 
 ```bash
-git tag -a v0.0.6 -m "v0.0.6"
-git push origin main v0.0.6
+git tag -a v0.0.7 -m "v0.0.7"
+git push origin main v0.0.7
 ```
 
 也可在 GitHub 仓库的 **Actions → Build & Release → Run workflow** 手动触发。如需保证 CI 打出的 APK 使用固定签名（支持覆盖安装），请在仓库 **Settings → Secrets and variables → Actions** 配置：

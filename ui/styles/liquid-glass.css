@@ -591,6 +591,7 @@
     inset 0 -2px 4px 0 color-mix(in srgb, var(--accent) 28%, rgba(0, 0, 0, 0.10)),
     inset 2px 0 4px rgba(0, 195, 255, 0.26),
     inset -2px 0 4px rgba(255, 90, 185, 0.24),
+    var(--lg-trail-x, 0px) 0 22px -2px color-mix(in srgb, var(--accent) calc(var(--lg-trail-op, 0) * 80%), transparent),
     0 10px 26px -6px color-mix(in srgb, var(--accent) 42%, rgba(0, 0, 0, 0.26));
 }
 :root[data-liquid-glass="1"] .lg-droplet.is-dragging::before,
@@ -644,4 +645,212 @@
   padding-inline: 6px;
   font-size: 11px;
 }
+
+/* ==================== 3D CIRCULAR WATER-DROP SPLASH (全平台 3D 水滴波纹开屏) ==================== */
+#gz-splash-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  background: var(--canvas);
+  pointer-events: none;
+}
+.gz-water-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.gz-ws-backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 48%, color-mix(in srgb, var(--accent) 16%, transparent) 0%, color-mix(in srgb, var(--accent) 6%, transparent) 38%, var(--canvas) 78%),
+    var(--canvas);
+  transition: opacity 0.54s cubic-bezier(0.22, 1, 0.36, 1), filter 0.54s ease;
+}
+.gz-water-splash.is-dispersing .gz-ws-backdrop {
+  opacity: 0;
+  filter: blur(14px);
+}
+.gz-ws-drop {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 34px;
+  margin-left: -12px;
+  margin-top: -17px;
+  border-radius: 50% 50% 50% 50% / 64% 64% 36% 36%;
+  background: radial-gradient(circle at 36% 32%, rgba(255, 255, 255, 0.96) 0%, var(--ws-c2, var(--accent)) 48%, var(--ws-c1, var(--accent)) 100%);
+  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.14), 0 10px 24px -4px var(--ws-c1, var(--accent));
+  opacity: 0;
+  z-index: 6;
+  will-change: transform, opacity;
+}
+.gz-ws-3d {
+  position: relative;
+  width: min(340px, 86vw);
+  height: min(340px, 86vw);
+  perspective: 1050px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+}
+.gz-ws-plane {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+.gz-ws-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 260px;
+  height: 260px;
+  margin-left: -130px;
+  margin-top: -130px;
+  border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, var(--ws-c1, var(--accent)) 56%, var(--ws-c2, #FFFFFF));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--ws-c1, var(--accent)) 32%, transparent), inset 0 0 14px rgba(255, 255, 255, 0.45);
+  opacity: 0;
+  transform: scale(0.05);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.gz-ws-caustic {
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.48) 0%, color-mix(in srgb, var(--accent) 18%, transparent) 48%, transparent 72%);
+  opacity: 0;
+  transform: scale(0.2);
+  filter: blur(8px);
+  pointer-events: none;
+}
+.gz-ws-orb {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  overflow: hidden;
+  opacity: 0;
+  box-shadow:
+    inset 0 3px 8px rgba(255, 255, 255, 0.72),
+    inset 0 -6px 14px color-mix(in srgb, var(--ws-c1, var(--accent)) 30%, rgba(0, 0, 0, 0.14)),
+    0 22px 40px -14px color-mix(in srgb, var(--ws-c1, var(--accent)) 44%, rgba(0, 0, 0, 0.24));
+  will-change: transform, opacity, filter;
+}
+.gz-ws-orb-core {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  opacity: 0;
+  will-change: opacity, filter;
+}
+.gz-ws-orb-core svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.gz-ws-orb-film {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.85) 0%, color-mix(in srgb, var(--accent) 26%, rgba(255, 255, 255, 0.35)) 48%, color-mix(in srgb, var(--accent) 14%, transparent) 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+.gz-ws-orb-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.gz-ws-orb-sheen::after {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  background: linear-gradient(115deg, transparent 34%, rgba(255, 255, 255, 0.78) 50%, transparent 66%);
+  transform: translateX(-140%);
+}
+.gz-ws-orb.is-sheen .gz-ws-orb-sheen::after {
+  transition: transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translateX(140%);
+}
+.gz-ws-brand {
+  position: absolute;
+  top: calc(50% + 84px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  z-index: 5;
+  opacity: 0;
+  transform: translateY(14px);
+  filter: blur(6px);
+  transition: opacity 0.44s ease, transform 0.46s cubic-bezier(0.22, 1, 0.36, 1), filter 0.44s ease;
+}
+.gz-ws-brand.is-show {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}
+.gz-ws-brand.is-hide {
+  opacity: 0;
+  transform: translateY(-8px) scale(1.04);
+  filter: blur(8px);
+  transition-duration: 0.32s;
+}
+.gz-ws-brand strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--label);
+}
+.gz-ws-brand span {
+  font-size: 12px;
+  color: var(--label-2);
+  letter-spacing: 0.08em;
+}
+.gz-ws-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* ==================== GLOBAL REDUCE MOTION (全局关闭全部动效开关) ==================== */
+:root[data-reduce-motion="1"] *,
+:root[data-reduce-motion="1"] *::before,
+:root[data-reduce-motion="1"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+:root[data-reduce-motion="1"] .dyn-bg-layer,
+:root[data-reduce-motion="1"] .lg-droplet,
+:root[data-reduce-motion="1"] .theme-decor {
+  display: none !important;
+}
+
 
