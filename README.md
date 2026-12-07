@@ -1,20 +1,21 @@
 # 广职课表（Guangzhi Schedule）
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/violet27chen/gz-class?label=Release&color=007AFF)](https://github.com/violet27chen/gz-class/releases/latest)
 
 > [!IMPORTANT]
 > ### 重要的事情说三遍：无广告！无广告！无广告！
 > - **彻底零广告**：0 开屏广告、0 弹窗广告、0 摇一摇跳转、0 商业追踪，打开软件秒看下节课与教室。
-> - **连上校园网就能用，不再需要进内网教务网页手动导入**：在软件内登录一次教务账号后，**只要连上校园网就能直接导入和自动更新课表**（发现换教室 / 调课自动推送提醒），彻底告别每次都去教务网页折腾导入的麻烦；离开校园网也能离线秒看，还能用公网共享链接免登录同步。
-> - **安装包下载**：直接前往 [GitHub Releases](https://github.com/violet27chen/gz-class/releases/latest) 获取最新 **Windows 便携版 EXE** 与 **Android APK**，软件内支持克制不打扰的一键检查更新。
+> - **连上校园网就能用，告别内网教务网页折腾**：在软件内登录一次教务账号后，**只要连上校园网即可直接导入与自动更新课表**（发现换教室 / 调课自动推送提醒）；离开校园网也能离线秒看，还支持公网共享链接免登录同步。
+> - **全平台安装包下载**：前往 [GitHub Releases](https://github.com/violet27chen/gz-class/releases/latest) 获取最新 **Windows（NSIS / MSI / 便携版）**、**macOS（Apple Silicon / Intel）**、**Linux（DEB / RPM）** 与 **Android APK**，软件内支持克制不打扰的一键检查更新。
 
-专为**广西职业技术大学**（明阳大道 19 号）学生打造的纯净 React 跨端课表应用（一套 React 前端驱动 **Windows 便携版 Electron** 与 **Android 原生 WebView 外壳**），配合 **Cloudflare Worker + KV** 提供公网免装网页直看、课表共享、国内加速更新代理与高德地图密钥安全反代。
+专为**广西职业技术大学**（广西南宁市江南区明阳大道 19 号，原广西职业技术学院）学生打造的跨端课表与学习助手。一套 React 18 前端驱动 **Windows / macOS / Linux（Electron）** 与 **Android 原生客户端**，深度集成**超星学习通**、**大模型自主调用 AI 课表助手（含 Word `.docx` 读写与原地编辑）**、**22 套元素主题与液态玻璃水滴交互**、**高德校内零穿模步行导航**，并配合 **Cloudflare Worker + KV** 提供公网共享课表、云端头像同步、AI 托管代理与国内高速更新加速。
 
 ---
 
 ## 界面预览
 
-### 桌面端（Windows 便携版）
+### 桌面端（Windows / macOS / Linux）
 
 <p align="center">
   <img src="./docs/screenshots/desktop-demo.gif" alt="广职课表桌面端动态演示" width="860" /><br />
@@ -23,7 +24,7 @@
 
 <p align="center">
   <img src="./docs/screenshots/desktop-week.png" alt="广职课表桌面端周表视图" width="860" /><br />
-  <sub><b>周表视图</b> · Apple 经典蓝双栏满屏架构、迷你月历、等宽七列周表与同课同色色片</sub>
+  <sub><b>周表视图</b> · 双栏满屏架构、可折叠迷你月历与课程状态卡片、等宽七列周表与同课同色色片</sub>
 </p>
 
 ### 手机端（Android 客户端）
@@ -37,7 +38,7 @@
   <tr>
     <td align="center" width="50%">
       <img src="./docs/screenshots/mobile-day.png" alt="广职课表手机端按日视图" width="320" /><br />
-      <sub><b>按日视图</b> · iOS 风格日期条、正在上课实心蓝卡与底部原生 Tab Bar</sub>
+      <sub><b>按日视图</b> · iOS 风格日期条、正在上课实心高亮与底部液态玻璃 Tab Bar</sub>
     </td>
     <td align="center" width="50%">
       <img src="./docs/screenshots/mobile-week.png" alt="广职课表手机端周表网格视图" width="320" /><br />
@@ -51,34 +52,36 @@
 ## 核心功能
 
 ### 1. 直连教务与零配置同步
-- **应用内直连正方 V9.0 教务系统**（`http://172.20.1.12/jwglxt/`）：自动处理 RSA 公钥加密与验证码，登录凭据仅保存在本机 Windows DPAPI 系统级加密存储。
-- **自动拉取官方作息与校历**：自动获取学校日节次与教学周并内置广西职大官方默认作息（午休 `11:10–14:00`、下午休息/晚餐 `17:10–19:00`），学生登录即可使用，无需手动配置作息。
-- **1 小时无感同步 + 调课变动提醒 + 离线缓存**：校园网内每小时自动检查调课（打开软件或手动点「同步」仍随时秒刷），检测到换教室、调课、新增或停课时自动推送系统通知；离校断网无缝展示本地缓存，支持一键退出与清空本地课表。
+- **应用内直连正方 V9.0 教务系统**（`http://172.20.1.12/jwglxt/`）：自动处理 RSA 公钥加密与验证码，登录凭据仅保存在本机系统级安全加密存储（Windows DPAPI / Android 安全存储）。
+- **自动拉取官方作息与校历**：自动获取学校日节次与教学周，内置广西职大官方作息（午休 `11:10–14:00`、下午休息 `17:10–19:00`），登录即用无需手动配置。
+- **1 小时无感同步 + 调课变动提醒 + 离线缓存**：校园网内定时静默检查调课，检测到换教室、调课、新增或停课立即推送系统通知；离校断网无缝查看本地缓存，支持手动加课/考试、单课备注与标准 `.ics` 日历导出。
 
-### 2. Apple Calendar 风格现代界面
-- **桌面端原生双栏 + 窄屏自适应**：
-  - **桌面端**：满屏 Edge-to-Edge 双栏布局（可折叠侧栏迷你月历 + 即将上课卡片 + 无边框工具栏 + 右侧滑出课程详情 Inspector 面板）；
-  - **窄屏 / 移动端浏览器**：极简顶栏 + iOS 无框日期条 + 底部毛玻璃 Tab Bar + 底部半屏详情 Sheet。
-- **克制高辨识度视觉语言**：
-  - Apple 经典蓝（`#007AFF` / `#0A84FF`）语义色体系与纯白/纯黑浅深双主题；
-  - 14 套 Apple System Color 透明色片 + 左侧 3px 实色条，同一门课保持同色；
-  - 正在上课以实心经典蓝高亮，下节课以清晰蓝框标出，休息时段自动柔和提示；
-  - **手动加课 / 考试日程 & 课程备注**：支持自由补充期末考试、补课、社团活动及个人备注，仅存本机且永不被教务同步覆盖；
-  - **一键导出标准 `.ics` 日历**：内置 RFC 5545 标准日历生成器（含 `Asia/Shanghai` 时区与课前 30 分钟 `VALARM` 提醒）。
+### 2. 超星学习通全链路深度集成（桌面端 & Android）
+- **独立持久化绑定**：应用内登录学习通并本地加密保存会话，切换/退出教务账号时保留学习通绑定状态；支持智能课程匹配（严格区分同类分期课程，如「思政课1」与「思政课4」不串课）与手动换绑。
+- **任务、分组活动与多级资料目录**：在课程详情卡片中直接查看章节任务点进度、进行中作业/问卷/分组任务详情（含发布时间、剩余时间、小组设置与分组名单），支持 Mooc2 课程资料多级文件夹就地展开与 `← 返回` 导航。
+- **应用内文档预览与持久化缓存**：支持直接在软件内预览学习通中的 `.docx`、`.pptx`、`.pdf`、`.txt/.md/.csv/.json` 文件（含返回与外部打开按钮）；统一持久化本地缓存（`cxCache`）大幅减少重复网络等待。
 
-### 3. 公网课表共享（脱敏免登录同步）
-- 由 **Cloudflare Worker + KV** 托管，仅在用户主动开启共享时上传**严格脱敏**的课表内容（自动拦截并拒绝包含密码、Cookie、学号等敏感字段的数据）。
-- **免装 App 网页直看**：同班同学直接用浏览器或微信点开共享短链（如 `https://class.violet27chen.com/xxxxxx`）即可直接浏览本周课表并一键导出 `.ics` 日历；在客户端内粘贴短码可免登录订阅同步，发布者可随时一键停止共享并彻底删除云端数据。
-- **Cloudflare KV 极致省流**：服务端与客户端双重内容指纹去重（课表无变化 0 次 KV 写入）+ Cloudflare 边缘缓存保护，轻松稳跑免费额度。
+### 3. AI 课表助手（大模型自主工具调用 + Word `.docx` 编辑）
+- **双模式自由切换**：
+  - **官网托管模式**：开箱即用免配置，服务端与客户端协同支持多轮自主工具调用；
+  - **自定义直连模式**：内置 DeepSeek、通义千问、智谱 GLM、Kimi、豆包方舟、硅基流动、OpenAI、Gemini 及任意 OpenAI 兼容协议预设，国内直连秒回并支持一键测速。
+- **大模型自主判断调用工具**：全模式支持 OpenAI Function Calling（`tool_choice: "auto"`），AI 自动联动查课表、找空课、查好友共同空课、查南宁校园天气、查学习通任务/分组/多级专题目录、发起校园导航、添加考试/日程与保存课程备注。
+- **Word (`.docx`) 读写与无损原地编辑**：支持上传本地文档分析，也支持 AI 在线拉取学习通中的 `.docx` 文件，按用户意图**保留原排版原地替换修改**或生成全新 `.docx` 文档并以卡片形式直接下载。
+- **内置本校权威概况**：内置广西职业技术大学简介、历史沿革、校训、地址、官网、学院及首批职业本科专业信息，随问随答。
 
-### 4. 高德原生平面图与零穿模校内步行导航
-- **高德 JS API 2.0 原生平面图**：直接加载清晰的高德原生校园矢量平面图；高德 API Key 与安全密钥仅存放于 Cloudflare Worker Secrets，客户端零明文暴露。
-- **28 栋官方楼栋精准校准**：覆盖 `第一/二/三教学楼`、`第一/二实训楼`、`综合实训楼`、`涉农大楼（产教融合楼）`、`思源楼`、`综合楼`、`图书信息大楼（含党性教育中心）`、`文体馆`、`游泳馆`、`一/二食堂`、`体育场`、`西门/南门` 等，点任意课表教室即可直达对应楼栋。
-- **专属校内路网零穿模规划**：内置 `崇德路`、`芒果路`、`博雅路`、`榕树路`、`职大路`、`礼和路`、`尚美路`、`金光路` 等校内道路图与 Dijkstra 最短路径引擎，支持设备原生 GPS 定位、电脑端「点图选位置」与实时语音步行导航。
+### 4. 22 套主题、液态玻璃与多布局排版工作室
+- **22 套带特征元素主题**：全适配浅色 / 跟随系统 / 深色模式（含星空甜梦、深海鲸梦、森林物语、复古像素、水墨青瓷、落日橘海、初雪冰晶、枫林晚秋等意境主题）。
+- **全应用液态玻璃与水滴折射滑块**：60fps 弹簧阻尼水滴交互覆盖全软件分段开关与移动端导航栏，支持直接点击切换与按住拖拽折射；首次导入课表支持光学融散揭幕动画。
+- **动态背景与单课自定义外观**：支持 5 种随主题变色的 GPU 动态背景，以及自定义静态图、GIF 与 MP4/WebM/MOV 视频壁纸（IndexedDB 本地存储）；支持单门课程独立配色、简称、专属图片/视频卡片背景及按周隐藏停课。
+- **双人课表对比、课时统计与高清海报导出**：支持保存多位舍友/好友查共同空课；支持学期课时进度统计；支持导出**横版高清周表**与 **9:19.5 手机锁屏壁纸 PNG**，完整同步亮/暗色真实课表色板、卡片背景图、壁纸遮罩、字号、教师与节次时间开关、楼层徽标及今日高亮。
 
-### 5. 上课提醒与静默托盘驻留
-- **课前 30 分钟原生系统通知**：Windows 端支持「关闭最小化至托盘」与**「开机静默自启进托盘」**，在课前 30 分钟内弹出原生系统通知。
-- **克制不打扰的自动更新**：每 12 小时在后台静默检查一次新版本（通过 Cloudflare 边缘缓存代理，0 次 KV 消耗、国内高速直连），有新版时仅柔和提示、**绝不强弹遮挡窗口**，支持一键「忽略此版本」或随时手动检查更新。
+### 5. 公网课表共享 & 云端头像同步
+- 由 **Cloudflare Worker + KV** 托管，共享默认关闭；开启后仅上传**严格脱敏**课表（不含学号、密码、Cookie，默认隐藏姓名），同班同学用浏览器/微信点开短链（`https://class.violet27chen.com/xxxxxx`）即可免装 App 直看并导出 `.ics`。
+- 个人头像支持云端加密哈希同步，多端登录自动保持一致，随时可一键清除。
+
+### 6. 高德原生平面图、校内步行导航与桌面托盘提醒
+- **高德 JS API 2.0 校园平面图**：28 栋广职楼栋与阶梯教室楼层精准校准，内置校内路网 Dijkstra 零穿模步行导航、GPS 定位与语音提示；高德密钥仅存于 Worker Secrets，客户端零暴露。
+- **课前 30 分钟提醒与托盘驻留**：桌面端支持关闭窗口询问弹窗（退出软件 / 保留后台运行 / 不再询问）与开机静默自启进托盘；Android 端支持课前通知与悬浮小窗适配。
 
 ---
 
@@ -86,33 +89,57 @@
 
 ```text
 .
-├── ui/                         # 跨端共用 React 18 前端源码
-│   ├── App.jsx                 # 主界面、视图切换、共享与权限/提醒弹窗
-│   ├── campusMap.jsx           # 2026 官网彩图地图、GPS 定位与导航交互
-│   ├── campusRouter.mjs        # 广职校内路网与 Dijkstra 零穿模步行路由
-│   ├── campus-overlay.webp     # 2026 官网高清校园平面图（本地内嵌 WebP）
-│   ├── clock.mjs               # 校历周次、作息、下节课预测与防撞色算法
-│   ├── timetable.mjs           # 大节行编排与午休/晚餐分隔带计算
-│   ├── icsExport.mjs           # RFC 5545 标准 .ics 日历文件导出引擎
-│   ├── style.css               # 浅色/深色双主题与 360px 窄屏响应式样式
-│   ├── build.cjs               # esbuild 单文件打包脚本（生成 ui/bundle.html）
-│   └── clock.test.mjs          # 前端核心逻辑与校内路网单元测试
-├── electron/                   # Windows 桌面端（Electron）
-│   ├── main.cjs                # 窗口、托盘、定时同步、课前提醒与权限管理
-│   ├── preload.cjs             # 安全 IPC 桥接
-│   ├── schoolClient.cjs        # 正方教务直连 RSA 登录与抓取客户端
-│   ├── shareClient.cjs         # 公网共享课表客户端
-│   ├── notifier.cjs            # 课前 30 分钟提醒引擎与调课差异对比
-│   ├── updater.cjs             # 严格 SemVer 比较与 12 小时防打扰更新检查
-│   ├── store.cjs               # Windows DPAPI 本地加密存储
-│   ├── termClock.cjs           # 校历与作息解析
-│   └── schoolClient.test.cjs   # 教务登录、共享与 Worker 单元测试
-├── server/                     # Cloudflare Worker + KV 后端
-│   ├── worker.js               # 共享课表 API、在线直看页 + 高德安全密钥反代
-│   └── wrangler.toml           # Wrangler 部署与 KV 绑定配置
-├── scripts/
-│   └── gen-icon.ps1            # 图标生成脚本
-└── PRIVACY_AND_DISCLAIMER.md   # 隐私政策与免责声明
+├── ui/                             # 跨端共用 React 18 前端源码
+│   ├── App.jsx                     # 主界面、状态编排、视图切换与弹窗路由
+│   ├── clock.mjs                   # 校历周次、作息、下节课预测与防撞色算法
+│   ├── timetable.mjs               # 大节行编排与午休/下午休息分隔带计算
+│   ├── icsExport.mjs               # RFC 5545 标准 .ics 日历文件导出引擎
+│   ├── build.cjs                   # esbuild 单文件打包脚本（生成 ui/bundle.html）
+│   ├── clock.test.mjs              # 前端核心逻辑、校内路网与 DOCX 解析单元测试
+│   ├── components/                 # 模块化 UI 组件
+│   │   ├── DesktopSidebar.jsx      # 桌面侧边栏（默认折叠迷你月历与即将上课卡片）
+│   │   ├── ScheduleViews.jsx       # 周表/日表/全部周视图与课程详情 Inspector
+│   │   ├── ChaoxingPanel.jsx       # 学习通登录、任务/分组/多级目录与文档预览
+│   │   ├── AiAssistant.jsx         # AI 课表助手（多会话、流式输出、客户端工具闭环）
+│   │   ├── AiConfigDialog.jsx      # AI 官方托管 / 自定义直连模型配置弹窗
+│   │   ├── CampusMap.jsx           # 高德校园平面图、GPS 定位与零穿模导航交互
+│   │   ├── Dialogs.jsx             # 登录、共享、提醒、关闭确认、隐私与关于弹窗
+│   │   ├── FeatureDialogs.jsx      # 双人课表对比、学期课时统计与高清海报导出弹窗
+│   │   ├── ThemeDialog.jsx         # 22 套主题、8 套布局与动态壁纸/卡片工作室
+│   │   └── MobileMeView.jsx        # 移动端「我的」与设置页
+│   ├── utils/                      # 跨端工具库
+│   │   ├── aiConfig.mjs            # 自定义直连引擎、共享客户端工具执行器与学校概况
+│   │   ├── cxCache.mjs             # 学习通统一内存 + localStorage 持久化缓存
+│   │   ├── docReader.mjs           # 零依赖 .docx / 文本文件解析器
+│   │   ├── docxBuilder.mjs         # 零依赖 .docx 生成器与无损原地编辑引擎
+│   │   ├── posterExport.mjs        # Canvas 2D 高清周表与锁屏壁纸渲染器
+│   │   ├── campusRouter.mjs        # 广职校内路网与 Dijkstra 零穿模步行路由
+│   │   ├── liquidDroplet.mjs       # 60fps 液态玻璃弹簧水滴交互引擎
+│   │   ├── mediaStore.mjs          # IndexedDB 图片/GIF/视频壁纸本地存储
+│   │   └── platform.mjs            # 平台桥接、22 套主题常量与通用工具
+│   └── styles/                     # 模块化样式表（base / themes / layouts / liquid-glass / schedule / ai / dialogs / map）
+├── electron/                       # 桌面端（Windows / macOS / Linux · Electron）
+│   ├── main.cjs                    # 窗口、托盘、关闭确认、定时同步、学习通与文件保存 IPC
+│   ├── preload.cjs                 # 安全 IPC 桥接
+│   ├── schoolClient.cjs            # 正方教务直连 RSA 登录与课表抓取客户端
+│   ├── chaoxingClient.cjs          # 学习通登录、任务/分组/多级目录与多格式文档解析
+│   ├── shareClient.cjs             # 公网共享课表与云端头像同步客户端
+│   ├── notifier.cjs                # 课前 30 分钟提醒引擎与调课差异对比
+│   ├── updater.cjs                 # 严格 SemVer 比较与 12 小时防打扰更新检查
+│   ├── store.cjs                   # 系统级本地加密存储（DPAPI / safeStorage）
+│   └── schoolClient.test.cjs       # 教务、学习通、共享、Worker 与 AI 工具移交单元测试
+├── android/                        # Android 原生 WebView 客户端
+│   ├── AndroidManifest.xml         # 应用清单与版本号配置
+│   └── src/com/guangzhi/schedule/
+│       ├── MainActivity.java       # WebView 桥接、系统通知、文件选择与加密存储
+│       └── ChaoxingClient.java     # Android 原生学习通客户端与文档读取
+├── server/                         # Cloudflare Worker + KV 后端
+│   ├── worker.js                   # Worker 路由入口
+│   ├── lib/                        # ai.js（AI Agent 与客户端工具移交）、share、avatar、amap、release 代理
+│   └── wrangler.toml               # Wrangler 部署与 KV 绑定配置
+├── scripts/                        # 图标生成与 Android APK 构建脚本
+├── CHANGELOG.md                    # 完整版本更新日志
+└── PRIVACY_AND_DISCLAIMER.md       # 隐私政策与免责声明
 ```
 
 ---
@@ -121,7 +148,7 @@
 
 ### 环境要求
 - Node.js 18+
-- Windows 打包：Electron + `electron-builder`（`npm install` 自动安装）
+- 桌面端打包：Electron + `electron-builder`（`npm install` 自动安装）
 
 ### 常用命令
 
@@ -129,44 +156,48 @@
 # 安装依赖
 npm install
 
-# 运行全部单元测试
+# 运行全部单元测试（当前 22 项）
 npm test
 
-# 仅构建前端单文件包（ui/bundle.html）
+# 仅构建前端单文件包（ui/bundle.html，同时同步到 android/assets）
 npm run build:ui
 
 # 本地启动 Electron 桌面端预览
 npm start
 
-# 打包 Windows 便携版 EXE（输出到 dist/广职课表-Electron.exe）
+# 打包 Windows 全套安装包（NSIS / MSI / 便携版，输出到 dist/）
 npm run build
 
-# 编译并签名 Android APK（输出到 dist/广职课表.apk）
+# 打包 macOS / Linux 安装包
+npm run build:mac
+npm run build:linux
+
+# 编译并签名 Android APK（输出到 dist/）
 npm run build:apk
 ```
 
 ### GitHub Actions 自动构建与发布 Release
 
-仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，无需本地手动上传安装包：
+仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送版本标签即可自动跑测试并构建全平台安装包发布到 GitHub Releases：
 
 ```bash
-# 推送版本标签即可自动跑测试、构建 EXE 与 APK 并发布到 GitHub Releases
-git tag v0.0.2
-git push origin v0.0.2
+git tag -a v0.0.6 -m "v0.0.6"
+git push origin main v0.0.6
 ```
 
-也可直接在 GitHub 仓库的 **Actions → Build & Release → Run workflow** 手动触发。如需保证每次 CI 打出的 APK 使用同一固定签名（支持用户直接覆盖安装），在仓库 **Settings → Secrets and variables → Actions** 中配置：
+也可在 GitHub 仓库的 **Actions → Build & Release → Run workflow** 手动触发。如需保证 CI 打出的 APK 使用固定签名（支持覆盖安装），请在仓库 **Settings → Secrets and variables → Actions** 配置：
 - `ANDROID_KEYSTORE_BASE64`：`android/gzschedule.jks` 的 Base64 内容
-- `ANDROID_KEY_ALIAS`、`ANDROID_STORE_PASS`、`ANDROID_KEY_PASS`（可选，默认与本地脚本一致）
+- `ANDROID_KEY_ALIAS`、`ANDROID_STORE_PASS`、`ANDROID_KEY_PASS`（可选）
 
 ### Cloudflare Worker 部署
 
 ```bash
 cd server
 
-# 1. 配置高德 Web端 (JS API) Key 与安全密钥到 Cloudflare Secrets（切勿写入源码）
+# 1. 配置密钥到 Cloudflare Secrets（切勿写入源码）
 npx wrangler secret put AMAP_KEY
 npx wrangler secret put AMAP_JSCODE
+npx wrangler secret put AI_API_KEY      # 可选：开启官网托管 AI 大模型模式
 
 # 2. 部署 Worker
 npx wrangler deploy --config wrangler.toml
@@ -178,9 +209,9 @@ npx wrangler deploy --config wrangler.toml
 
 请阅读 [PRIVACY_AND_DISCLAIMER.md](./PRIVACY_AND_DISCLAIMER.md)：
 
-- 本软件为学生自主开发的非官方课表辅助工具，与广西职业技术大学官方无隶属关系；
-- 教务账号密码仅使用操作系统原生加密能力保存在你的本地设备中，绝不会上传至任何第三方服务器；
-- 开启公网共享仅上传脱敏后的课程安排，且可随时一键删除。
+- 本软件为学生自主开发的开源非官方课表辅助工具，与广西职业技术大学及超星学习通官方无隶属关系；
+- 教务与学习通账号密码仅使用操作系统原生加密能力保存在你的本地设备中，绝不会上传至任何第三方服务器；
+- 开启公网共享仅上传脱敏后的课程安排，且可随时一键删除；AI 助手生成的内容与文档仅供参考，请以学校官方通知为准。
 
 ---
 
