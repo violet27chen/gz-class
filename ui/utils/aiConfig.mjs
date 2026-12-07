@@ -1052,21 +1052,30 @@ export async function executeClientTool(name, args, actions, toolsUsed, runtime 
           error: "已获得系统通知使用权，但应用内「QQ 群通知监听」开关尚未打开。请在「提醒与通知使用权」弹窗中开启。"
         };
       }
-      const msgs = Array.isArray(res.messages) ? res.messages : [];
+      let msgs = Array.isArray(res.messages) ? res.messages : [];
+      let fallbackNote = "";
+      if (!msgs.length && query && Number(res.total || 0) > 0) {
+        const fb = await api.qqGetMessages({ query: "", limit: Math.min(limit, 15) });
+        if (fb?.ok && Array.isArray(fb.messages) && fb.messages.length) {
+          msgs = fb.messages;
+          fallbackNote = `未精确命中关键词「${query}」，已自动返回最近 ${msgs.length} 条已归档通知供参考。`;
+        }
+      }
       if (!msgs.length) {
         return {
           ok: true,
           total: Number(res.total || 0),
           messages: [],
           message: query
-            ? `本地已归档 ${res.total || 0} 条 QQ 通知，但未匹配到包含「${query}」的消息。`
-            : "监听已开启，但目前本地还没有归档到新的 QQ 通知（开启后收到的 QQ/TIM 通知会自动归档）。"
+            ? `本地已归档 ${res.total || 0} 条通知，但未匹配到包含「${query}」的消息。`
+            : "监听已开启，但目前本地还没有归档到新的 QQ / 微信通知（开启后收到的新通知会自动归档）。"
         };
       }
       return {
         ok: true,
         total: Number(res.total || msgs.length),
         count: msgs.length,
+        ...(fallbackNote ? { note: fallbackNote } : {}),
         messages: msgs.map((m) => ({
           time: m.time || "",
           app: m.app || "QQ",

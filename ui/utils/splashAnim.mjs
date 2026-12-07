@@ -2,8 +2,9 @@
 // 1. 水滴坠落入水 -> 2. 3D 波纹荡开 -> 3. 3D 视角缓慢转至顶部平视的过程中圆形复合水滴 Logo 慢慢显现 -> 4. 真实水滴粒子消散进入主界面
 
 import { THEME_PALETTES, readSavedLayout } from "./platform.mjs";
+import { APP_ICON_PRESETS, readSavedAppIcon } from "./appIcons.mjs";
 
-function buildCircularBadgeSvg(c1, c2) {
+function buildCircularBadgeSvg(c1, c2, dotColor = null) {
   return `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <defs>
     <linearGradient id="gzSpBg" x1="0" y1="0" x2="1" y2="1">
@@ -30,7 +31,7 @@ function buildCircularBadgeSvg(c1, c2) {
   <rect x="148" y="222" width="100" height="60" rx="20" fill="#FFFFFF" fill-opacity="0.96"/>
   <rect x="264" y="222" width="100" height="60" rx="20" fill="#FFFFFF" fill-opacity="0.34"/>
   <rect x="148" y="298" width="144" height="56" rx="19" fill="#FFFFFF" fill-opacity="0.46"/>
-  <circle cx="336" cy="326" r="25" fill="${c2}" stroke="#FFFFFF" stroke-width="5" stroke-opacity="0.92"/>
+  <circle cx="336" cy="326" r="25" fill="${dotColor || c2}" stroke="#FFFFFF" stroke-width="5" stroke-opacity="0.92"/>
   <ellipse cx="186" cy="116" rx="78" ry="30" transform="rotate(-24 186 116)" fill="#FFFFFF" fill-opacity="0.22"/>
 </svg>`;
 }
@@ -84,8 +85,15 @@ export function playWaterSplash({ force = false, motion = null, onDone } = {}) {
   const cs = getComputedStyle(root);
   const palId = root.dataset.palette || "apple";
   const palObj = THEME_PALETTES.find((p) => p.id === palId) || null;
-  const accent = (palObj?.swatch || cs.getPropertyValue("--accent") || "#007AFF").trim();
-  const accent2 = (palObj?.swatch2 || cs.getPropertyValue("--accent") || "#38BDF8").trim();
+  const savedIcon = readSavedAppIcon();
+  const iconPreset = (savedIcon.mode === "preset" && savedIcon.presetId !== "default")
+    ? (APP_ICON_PRESETS.find((p) => p.id === savedIcon.presetId) || null)
+    : null;
+  const accent = (iconPreset?.c1 || palObj?.swatch || cs.getPropertyValue("--accent") || "#007AFF").trim();
+  const accent2 = (iconPreset?.c3 || palObj?.swatch2 || cs.getPropertyValue("--accent") || "#38BDF8").trim();
+  const orbCoreHtml = (savedIcon.mode === "custom" && savedIcon.customImage)
+    ? `<img src="${savedIcon.customImage}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;"/>`
+    : buildCircularBadgeSvg(accent, accent2, iconPreset?.dot || null);
 
   const overlay = document.createElement("div");
   overlay.className = "gz-water-splash";
@@ -102,7 +110,7 @@ export function playWaterSplash({ force = false, motion = null, onDone } = {}) {
         <div class="gz-ws-ring"></div>
         <div class="gz-ws-ring"></div>
         <div class="gz-ws-orb">
-          <div class="gz-ws-orb-core">${buildCircularBadgeSvg(accent, accent2)}</div>
+          <div class="gz-ws-orb-core">${orbCoreHtml}</div>
           <div class="gz-ws-orb-film"></div>
           <div class="gz-ws-orb-sheen"></div>
         </div>

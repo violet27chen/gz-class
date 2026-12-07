@@ -250,7 +250,7 @@ public final class QqNoticeListenerService extends NotificationListenerService {
                 JSONObject o = all.optJSONObject(i);
                 if (o == null) continue;
                 if (!q.isEmpty()) {
-                    String hay = (o.optString("title", "") + " " + o.optString("text", "") + " " + o.optString("sub", "")).toLowerCase(Locale.ROOT);
+                    String hay = (o.optString("app", "") + " " + o.optString("title", "") + " " + o.optString("text", "") + " " + o.optString("sub", "")).toLowerCase(Locale.ROOT);
                     if (!hay.contains(q)) continue;
                 }
                 out.put(o);
