@@ -1057,6 +1057,26 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, c
     });
   };
 
+  let needParagraphSep = false;
+  const readChunkWithIdle = (reader, idleMs = 35000) => {
+    let t;
+    return Promise.race([
+      reader.read().finally(() => clearTimeout(t)),
+      new Promise((_, reject) => {
+        t = setTimeout(() => reject(new Error("模型流式响应长时间无新数据（超时），请重试。")), idleMs);
+      })
+    ]);
+  };
+  const runToolWithTimeout = (promise, ms = 25000) => {
+    let t;
+    return Promise.race([
+      Promise.resolve(promise).finally(() => clearTimeout(t)),
+      new Promise((resolve) => {
+        t = setTimeout(() => resolve({ ok: false, error: "工具执行超时，请稍后重试。" }), ms);
+      })
+    ]);
+  };
+
   for (let round = 0; round < 6; round++) {
     onStatus?.(round === 0 ? `直连 ${cfg.model}…` : "正在整理工具查询结果…");
     let res = await requestRound(allowTools);
@@ -1078,6 +1098,7 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, c
     }
 
     let roundContent = "";
+    let roundReasoning = "";
     const toolMap = new Map();
     const ct = (res.headers.get("content-type") || "").toLowerCase();
 
@@ -1085,7 +1106,13 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, c
       const data = await res.json().catch(() => null);
       const msg = data?.choices?.[0]?.message;
       roundContent = String(msg?.content || "");
+      roundReasoning = String(msg?.reasoning_content || msg?.reasoning || "");
       if (roundContent) {
+        if (needParagraphSep && roundContent.trim()) {
+          totalText += "\n\n";
+          onDelta?.("\n\n");
+          needParagraphSep = false;
+        }
         totalText += roundContent;
         onDelta?.(roundContent);
       }
@@ -1096,24 +1123,55 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, c
       const reader = res.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let buf = "";
+      let streamDone = false;
+      let lastThinkEmit = 0;
+      let lastTcIdx = -1;
 
       const handleLine = (line) => {
         const trimmed = line.trim();
         if (!trimmed.startsWith("data:")) return;
         const raw = trimmed.slice(5).trim();
-        if (!raw || raw === "[DONE]") return;
+        if (!raw) return;
+        if (raw === "[DONE]") {
+          streamDone = true;
+          return;
+        }
         let obj;
         try { obj = JSON.parse(raw); } catch { return; }
         const delta = obj?.choices?.[0]?.delta;
         if (!delta) return;
+        const thinkChunk = typeof delta.reasoning_content === "string"
+          ? delta.reasoning_content
+          : (typeof delta.reasoning === "string" ? delta.reasoning : "");
+        if (thinkChunk) {
+          roundReasoning += thinkChunk;
+          const now = Date.now();
+          if (now - lastThinkEmit > 1200) {
+            lastThinkEmit = now;
+            onStatus?.("正在深度思考…");
+          }
+        }
         if (typeof delta.content === "string" && delta.content) {
+          if (needParagraphSep && delta.content.trim()) {
+            totalText += "\n\n";
+            onDelta?.("\n\n");
+            needParagraphSep = false;
+          }
           roundContent += delta.content;
           totalText += delta.content;
           onDelta?.(delta.content);
         }
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
-            const idx = Number.isInteger(tc.index) ? tc.index : toolMap.size;
+            let idx;
+            if (Number.isInteger(tc.index)) {
+              idx = tc.index;
+            } else if (!tc.id && !tc.function?.name && lastTcIdx >= 0) {
+              idx = lastTcIdx;
+            } else {
+              idx = toolMap.size;
+            }
+            lastTcIdx = idx;
             const cur = toolMap.get(idx) || { id: "", type: "function", function: { name: "", arguments: "" } };
             if (tc.id) cur.id = tc.id;
             if (tc.function?.name) cur.function.name += tc.function.name;
@@ -1123,38 +1181,63 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, c
         }
       };
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf("\n")) !== -1) {
-          handleLine(buf.slice(0, idx));
-          buf = buf.slice(idx + 1);
+      try {
+        while (!streamDone) {
+          const { done, value } = await readChunkWithIdle(reader, 35000);
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf("\n")) !== -1) {
+            handleLine(buf.slice(0, idx));
+            buf = buf.slice(idx + 1);
+            if (streamDone) break;
+          }
         }
+        if (!streamDone) {
+          buf += decoder.decode();
+          if (buf.trim()) handleLine(buf);
+        }
+      } finally {
+        try { await reader.cancel(); } catch {}
       }
-      if (buf.trim()) handleLine(buf);
     }
 
-    const toolCalls = Array.from(toolMap.values()).filter((tc) => tc?.function?.name);
+    const toolCalls = Array.from(toolMap.values())
+      .filter((tc) => tc?.function?.name)
+      .slice(0, 6)
+      .map((tc, idx) => ({
+        id: tc.id || `call_${round}_${idx}`,
+        type: "function",
+        function: {
+          name: tc.function.name,
+          arguments: tc.function.arguments || "{}"
+        }
+      }));
     if (!toolCalls.length) {
       return { text: totalText, actions, toolsUsed };
     }
 
-    conv.push({ role: "assistant", content: roundContent || "", tool_calls: toolCalls });
+    if (roundContent.trim()) needParagraphSep = true;
+
+    const aMsg = { role: "assistant", content: roundContent || "", tool_calls: toolCalls };
+    if (roundReasoning) aMsg.reasoning_content = roundReasoning;
+    conv.push(aMsg);
 
     const results = await Promise.all(
-      toolCalls.slice(0, 6).map(async (tc, idx) => {
+      toolCalls.map(async (tc) => {
         const fnName = tc.function.name;
         const label = TOOL_LABEL[fnName] || fnName;
         onStatus?.(`正在执行：${label}…`);
         onTool?.(label);
         let fnArgs = {};
         try { fnArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch {}
-        const result = await executeClientTool(fnName, fnArgs, actions, toolsUsed, { api, cxState });
+        const result = await runToolWithTimeout(
+          executeClientTool(fnName, fnArgs, actions, toolsUsed, { api, cxState }),
+          25000
+        );
         return {
           role: "tool",
-          tool_call_id: tc.id || `call_${round}_${idx}`,
+          tool_call_id: tc.id,
           content: JSON.stringify(result)
         };
       })

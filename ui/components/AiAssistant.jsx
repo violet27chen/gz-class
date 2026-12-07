@@ -732,6 +732,26 @@ export function AiAssistantPanel({
       const localActions = [];
       const mergedServerActions = [];
       const MAX_CLIENT_HANDOFF_ROUNDS = 6;
+      let needParagraphSep = false;
+
+      const readChunkWithIdle = (reader, idleMs = 40000) => {
+        let t;
+        return Promise.race([
+          reader.read().finally(() => clearTimeout(t)),
+          new Promise((_, reject) => {
+            t = setTimeout(() => reject(new Error("AI 流式响应超时，请重试。")), idleMs);
+          })
+        ]);
+      };
+      const runClientWithTimeout = (promise, ms = 25000) => {
+        let t;
+        return Promise.race([
+          Promise.resolve(promise).finally(() => clearTimeout(t)),
+          new Promise((resolve) => {
+            t = setTimeout(() => resolve({ ok: false, error: "本地工具执行超时，请稍后重试。" }), ms);
+          })
+        ]);
+      };
 
       for (let round = 0; round < MAX_CLIENT_HANDOFF_ROUNDS; round++) {
         const res = await fetch(AI_CHAT_API_URL, {
@@ -782,12 +802,17 @@ export function AiAssistantPanel({
           const reader = res.body.getReader();
           const decoder = new TextDecoder("utf-8");
           let buf = "";
+          let roundEnded = false;
 
           const handleEventLine = (rawLine) => {
             const line = rawLine.trim();
             if (!line || !line.startsWith("data:")) return;
             const rawPayload = line.slice(5).trim();
-            if (!rawPayload || rawPayload === "[DONE]") return;
+            if (!rawPayload) return;
+            if (rawPayload === "[DONE]") {
+              roundEnded = true;
+              return;
+            }
             let ev;
             try { ev = JSON.parse(rawPayload); } catch { return; }
 
@@ -800,6 +825,10 @@ export function AiAssistantPanel({
                 scheduleFlush();
               }
             } else if (ev.type === "delta" && typeof ev.text === "string") {
+              if (needParagraphSep && ev.text.trim()) {
+                accText += "\n\n";
+                needParagraphSep = false;
+              }
               accText += ev.text;
               curStatus = "";
               scheduleFlush();
@@ -811,6 +840,7 @@ export function AiAssistantPanel({
                 mergedServerActions.push(...ev.actions);
               }
               clientToolsReq = ev;
+              roundEnded = true;
             } else if (ev.type === "done") {
               if (Array.isArray(ev.toolsUsed) && ev.toolsUsed.length) {
                 accTools = [...new Set([...accTools, ...ev.toolsUsed])];
@@ -819,23 +849,31 @@ export function AiAssistantPanel({
                 mergedServerActions.push(...ev.actions);
               }
               finalMode = ev.mode || "llm";
+              roundEnded = true;
             } else if (ev.type === "error") {
               throw new Error(ev.error || "AI 助手返回异常");
             }
           };
 
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            let nl;
-            while ((nl = buf.indexOf("\n")) !== -1) {
-              handleEventLine(buf.slice(0, nl));
-              buf = buf.slice(nl + 1);
+          try {
+            while (!roundEnded) {
+              const { done, value } = await readChunkWithIdle(reader, 40000);
+              if (done) break;
+              buf += decoder.decode(value, { stream: true });
+              let nl;
+              while ((nl = buf.indexOf("\n")) !== -1) {
+                handleEventLine(buf.slice(0, nl));
+                buf = buf.slice(nl + 1);
+                if (roundEnded) break;
+              }
             }
+            if (!roundEnded) {
+              buf += decoder.decode();
+              if (buf.trim()) handleEventLine(buf);
+            }
+          } finally {
+            try { await reader.cancel(); } catch {}
           }
-          buf += decoder.decode();
-          if (buf.trim()) handleEventLine(buf);
         }
 
         if (!clientToolsReq) {
@@ -850,6 +888,8 @@ export function AiAssistantPanel({
           });
           return;
         }
+
+        if (accText.trim()) needParagraphSep = true;
 
         // 执行大模型自主决策调用的本地客户端工具，再把结果回传给大模型继续推理
         const calls = Array.isArray(clientToolsReq.clientCalls) ? clientToolsReq.clientCalls : [];
@@ -866,7 +906,10 @@ export function AiAssistantPanel({
             try {
               fnArgs = tc?.arguments ? JSON.parse(tc.arguments) : {};
             } catch {}
-            const result = await executeClientTool(fnName, fnArgs, localActions, accTools, { api, cxState });
+            const result = await runClientWithTimeout(
+              executeClientTool(fnName, fnArgs, localActions, accTools, { api, cxState }),
+              25000
+            );
             return {
               role: "tool",
               tool_call_id: tc.id,

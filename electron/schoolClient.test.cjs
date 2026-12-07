@@ -1264,3 +1264,76 @@ test("AI 服务端托管模式：大模型自主判断混合调用服务端与�
     global.fetch = origFetch;
   }
 });
+
+test("AI 流式防卡死：先输出一段文本再深度思考并调用工具 + [DONE] 长连接不关闭仍立即续跑", async () => {
+  const { handleAiChat } = await import("../server/lib/ai.js");
+  const origFetch = global.fetch;
+  let calls = 0;
+
+  // 故意不调用 controller.close()，模拟上游网关发完 [DONE] 后保持 keep-alive 长连接不关
+  const makeKeepAliveSse = (chunks) => {
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const c of chunks) {
+          controller.enqueue(enc.encode(`data: ${JSON.stringify(c)}\n\n`));
+        }
+        controller.enqueue(enc.encode("data: [DONE]\n\n"));
+        // 故意不 close！如果未在 [DONE] 处立即 break + cancel，就会永久卡死
+      }
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" }
+    });
+  };
+
+  global.fetch = async (url, init) => {
+    calls++;
+    const body = JSON.parse(init.body);
+    if (calls === 1) {
+      return makeKeepAliveSse([
+        { choices: [{ delta: { content: "好的，我先帮你查一下。" } }] },
+        { choices: [{ delta: { reasoning_content: "用户问今天有什么课，我需要调用 query_schedule。" } }] },
+        { choices: [{ delta: { tool_calls: [{ id: "call_k1", type: "function", function: { name: "query_schedule", arguments: "{\"day\":" } }] } }] },
+        { choices: [{ delta: { tool_calls: [{ function: { arguments: "\"today\"}" } }] } }] }
+      ]);
+    }
+    const aMsg = body.messages.find((m) => m.role === "assistant" && Array.isArray(m.tool_calls));
+    assert.ok(aMsg, "Round 2 should include assistant tool_calls message");
+    assert.ok(aMsg.reasoning_content.includes("query_schedule"), "reasoning_content should be preserved");
+    assert.equal(aMsg.tool_calls[0].function.arguments, "{\"day\":\"today\"}");
+    return makeKeepAliveSse([
+      { choices: [{ delta: { content: "今天只有思政课4。" } }] }
+    ]);
+  };
+
+  try {
+    const env = { AI_API_KEY: "test-key", AI_BASE_URL: "https://mock.llm/v1", AI_MODEL: "mock-reasoner" };
+    const ctx = {
+      now: { date: "2026-12-07", time: "10:00", day: 0, week: 15 },
+      lessons: [{ Day: "星期一", Period: "1-2节", Name: "思政课4", Room: "2-3T", Weeks: "1-16周", Teacher: "刘洋" }]
+    };
+    const req = new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "今天有什么课" }],
+        context: ctx,
+        stream: true,
+        clientTools: true
+      })
+    });
+    const res = await handleAiChat(req, env);
+    assert.equal(res.status, 200);
+    const raw = await res.text();
+    const evs = raw.split("\n").filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5).trim()));
+    const text = evs.filter((e) => e.type === "delta").map((e) => e.text).join("");
+    assert.equal(text, "好的，我先帮你查一下。\n\n今天只有思政课4。");
+    assert.ok(evs.some((e) => e.type === "status" && e.text.includes("深度思考")));
+    assert.ok(evs.some((e) => e.type === "done"));
+    assert.equal(calls, 2);
+  } finally {
+    global.fetch = origFetch;
+  }
+});

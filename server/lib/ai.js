@@ -1046,69 +1046,126 @@ const TOOL_STATUS_TEXT = {
   save_course_note: "正在保存课程备注…"
 };
 
-async function consumeUpstreamLlmStream(llmRes, onDelta) {
+function readWithIdleTimeout(reader, idleMs = 30000) {
+  let timer;
+  return Promise.race([
+    reader.read().finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("AI 流式响应长时间无新数据（超时），请重试。")), idleMs);
+    })
+  ]);
+}
+
+function runWithTimeout(promise, ms, fallbackValue) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).finally(() => clearTimeout(timer)),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallbackValue), ms);
+    })
+  ]);
+}
+
+async function consumeUpstreamLlmStream(llmRes, onDelta, onThinking) {
   const ct = (llmRes.headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/event-stream") || !llmRes.body) {
     const data = await llmRes.json();
     const msg = data?.choices?.[0]?.message || {};
     const text = String(msg.content || "");
+    const reasoningContent = String(msg.reasoning_content || msg.reasoning || "");
     const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (text && !toolCalls.length && onDelta) onDelta(text);
-    return { content: text, toolCalls };
+    return { content: text, reasoningContent, toolCalls };
   }
 
   const reader = llmRes.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buf = "";
   let content = "";
+  let reasoningContent = "";
+  let streamDone = false;
+  let lastThinkEmit = 0;
+  let lastTcIdx = -1;
   const tcMap = new Map();
 
   const processLine = (rawLine) => {
     const line = rawLine.trim();
     if (!line || !line.startsWith("data:")) return;
     const payload = line.slice(5).trim();
-    if (!payload || payload === "[DONE]") return;
+    if (!payload) return;
+    if (payload === "[DONE]") {
+      streamDone = true;
+      return;
+    }
     let chunk;
     try { chunk = JSON.parse(payload); } catch { return; }
-    const delta = chunk?.choices?.[0]?.delta;
-    if (!delta) return;
-    if (typeof delta.content === "string" && delta.content.length > 0) {
-      content += delta.content;
-      if (onDelta) onDelta(delta.content);
-    }
-    if (Array.isArray(delta.tool_calls)) {
-      for (const tc of delta.tool_calls) {
-        const idx = Number.isInteger(tc?.index) ? tc.index : tcMap.size;
-        if (!tcMap.has(idx)) {
-          tcMap.set(idx, { id: tc?.id || `call_${idx}`, type: "function", function: { name: "", arguments: "" } });
+    const choice = chunk?.choices?.[0];
+    const delta = choice?.delta;
+    if (delta) {
+      const thinkChunk = typeof delta.reasoning_content === "string"
+        ? delta.reasoning_content
+        : (typeof delta.reasoning === "string" ? delta.reasoning : "");
+      if (thinkChunk) {
+        reasoningContent += thinkChunk;
+        const now = Date.now();
+        if (onThinking && now - lastThinkEmit > 1600) {
+          lastThinkEmit = now;
+          onThinking();
         }
-        const entry = tcMap.get(idx);
-        if (tc?.id) entry.id = tc.id;
-        if (tc?.function?.name) entry.function.name += tc.function.name;
-        if (tc?.function?.arguments) entry.function.arguments += tc.function.arguments;
+      }
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        content += delta.content;
+        if (onDelta) onDelta(delta.content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          let idx;
+          if (Number.isInteger(tc?.index)) {
+            idx = tc.index;
+          } else if (!tc?.id && !tc?.function?.name && lastTcIdx >= 0) {
+            idx = lastTcIdx;
+          } else {
+            idx = tcMap.size;
+          }
+          lastTcIdx = idx;
+          if (!tcMap.has(idx)) {
+            tcMap.set(idx, { id: tc?.id || `call_${idx}`, type: "function", function: { name: "", arguments: "" } });
+          }
+          const entry = tcMap.get(idx);
+          if (tc?.id) entry.id = tc.id;
+          if (tc?.function?.name) entry.function.name += tc.function.name;
+          if (tc?.function?.arguments) entry.function.arguments += tc.function.arguments;
+        }
       }
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf("\n")) !== -1) {
-      processLine(buf.slice(0, nl));
-      buf = buf.slice(nl + 1);
+  try {
+    while (!streamDone) {
+      const { done, value } = await readWithIdleTimeout(reader, 35000);
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) !== -1) {
+        processLine(buf.slice(0, nl));
+        buf = buf.slice(nl + 1);
+        if (streamDone) break;
+      }
     }
+    if (!streamDone) {
+      buf += decoder.decode();
+      if (buf.trim()) processLine(buf);
+    }
+  } finally {
+    try { await reader.cancel(); } catch {}
   }
-  buf += decoder.decode();
-  if (buf.trim()) processLine(buf);
 
   const toolCalls = [...tcMap.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([, v]) => v)
     .filter((tc) => tc.function && tc.function.name);
 
-  return { content, toolCalls };
+  return { content, reasoningContent, toolCalls };
 }
 
 function sanitizeAiMessages(rawMessages, clientToolsEnabled) {
@@ -1140,7 +1197,11 @@ function sanitizeAiMessages(rawMessages, clientToolsEnabled) {
           }
         }));
       if (cleanTcs.length) {
-        out.push({ role: "assistant", content, tool_calls: cleanTcs });
+        const aMsg = { role: "assistant", content, tool_calls: cleanTcs };
+        if (typeof m.reasoning_content === "string" && m.reasoning_content) {
+          aMsg.reasoning_content = m.reasoning_content.slice(0, 8000);
+        }
+        out.push(aMsg);
       } else if (content.trim()) {
         out.push({ role: "assistant", content: content.trim() });
       }
@@ -1205,10 +1266,13 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
           ...cleanMessages
         ];
 
+        let hasStreamedText = false;
+        let needParagraphSep = false;
+
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           send({ type: "status", text: round === 0 ? "正在思考并调用工具…" : "正在整理查询结果…" });
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 45000);
+          const connectTimer = setTimeout(() => ctrl.abort(), 30000);
           let llmRes;
           try {
             llmRes = await fetch(`${baseUrl}/chat/completions`, {
@@ -1229,14 +1293,14 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
               signal: ctrl.signal
             });
           } catch {
-            clearTimeout(timer);
+            clearTimeout(connectTimer);
             send({ type: "error", error: "AI 服务连接超时，请稍后再试。" });
             finish();
             return;
           }
+          clearTimeout(connectTimer);
 
           if (!llmRes.ok) {
-            clearTimeout(timer);
             const errTxt = await llmRes.text().catch(() => "");
             send({ type: "error", error: `AI 模型接口返回异常（HTTP ${llmRes.status}）${errTxt ? "：" + errTxt.slice(0, 120) : ""}` });
             finish();
@@ -1244,17 +1308,29 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
           }
 
           let roundResult;
+          const absTimer = setTimeout(() => ctrl.abort(), 110000);
           try {
-            roundResult = await consumeUpstreamLlmStream(llmRes, (deltaText) => {
-              send({ type: "delta", text: deltaText });
-            });
+            roundResult = await consumeUpstreamLlmStream(
+              llmRes,
+              (deltaText) => {
+                if (needParagraphSep && deltaText.trim()) {
+                  send({ type: "delta", text: "\n\n" });
+                  needParagraphSep = false;
+                }
+                hasStreamedText = true;
+                send({ type: "delta", text: deltaText });
+              },
+              () => {
+                send({ type: "status", text: "正在深度思考…" });
+              }
+            );
           } finally {
-            clearTimeout(timer);
+            clearTimeout(absTimer);
           }
 
-          const { content, toolCalls } = roundResult;
+          const { content, reasoningContent, toolCalls } = roundResult;
           if (!toolCalls.length) {
-            if (!content.trim()) {
+            if (!content.trim() && !hasStreamedText) {
               send({ type: "delta", text: "处理完成。" });
             }
             send({
@@ -1267,6 +1343,8 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
             finish();
             return;
           }
+
+          if (content.trim()) needParagraphSep = true;
 
           const normalizedCalls = toolCalls.slice(0, 6).map((tc, idx) => ({
             id: tc.id || `call_${round}_${idx}_${tc.function?.name || "fn"}`,
@@ -1282,6 +1360,7 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
             content: content || "",
             tool_calls: normalizedCalls
           };
+          if (reasoningContent) assistantMsg.reasoning_content = reasoningContent;
 
           const serverCalls = [];
           const clientCalls = [];
@@ -1302,7 +1381,11 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
               fnArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
             } catch {}
             const prevLen = toolsUsed.length;
-            const result = await runTool(fnName, fnArgs, ctx, env, actions, toolsUsed);
+            const result = await runWithTimeout(
+              runTool(fnName, fnArgs, ctx, env, actions, toolsUsed),
+              18000,
+              { ok: false, error: `工具 ${fnName} 执行超时` }
+            );
             if (toolsUsed.length > prevLen) {
               send({ type: "tool", label: toolsUsed[toolsUsed.length - 1] });
             }
