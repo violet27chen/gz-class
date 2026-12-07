@@ -8,6 +8,12 @@ contextBridge.exposeInMainWorld("gzSchedule", {
     ipcRenderer.on("gz:state", handler);
     return () => ipcRenderer.removeListener("gz:state", handler);
   },
+  onClosePrompt(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("gz:closePrompt", handler);
+    return () => ipcRenderer.removeListener("gz:closePrompt", handler);
+  },
+  resolveClose(payload) { ipcRenderer.send("gz:resolveClose", payload); },
   ready() { ipcRenderer.send("gz:ready"); },
   sync() { ipcRenderer.send("gz:sync"); },
   online() { ipcRenderer.send("gz:online"); },
@@ -28,5 +34,15 @@ contextBridge.exposeInMainWorld("gzSchedule", {
   ignoreUpdate(version) { ipcRenderer.send("gz:ignoreUpdate", String(version || "")); },
   openUpdateUrl(url) { ipcRenderer.send("gz:openUpdateUrl", String(url || "")); },
   copyText(text) { ipcRenderer.send("gz:copyText", String(text || "")); },
-  clearToast() { ipcRenderer.send("gz:clearToast"); }
+  clearToast() { ipcRenderer.send("gz:clearToast"); },
+  cxGetState() { return ipcRenderer.invoke("gz:cxGetState"); },
+  cxLogin(payload) { return ipcRenderer.invoke("gz:cxLogin", payload); },
+  cxLogout() { return ipcRenderer.invoke("gz:cxLogout"); },
+  cxSyncCourses() { return ipcRenderer.invoke("gz:cxSyncCourses"); },
+  cxCourseDetail(payload) { return ipcRenderer.invoke("gz:cxCourseDetail", payload); },
+  cxCourseMaterials(payload) { return ipcRenderer.invoke("gz:cxCourseMaterials", payload); },
+  cxTaskDetail(payload) { return ipcRenderer.invoke("gz:cxTaskDetail", payload); },
+  cxReadFile(payload) { return ipcRenderer.invoke("gz:cxReadFile", payload); },
+  cxDownloadFile(payload) { return ipcRenderer.invoke("gz:cxDownloadFile", payload); },
+  saveBinaryFile(payload) { return ipcRenderer.invoke("gz:saveBinaryFile", payload); }
 });

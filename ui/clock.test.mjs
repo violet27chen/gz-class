@@ -208,3 +208,74 @@ test("实时步行导航追踪与高德式语音播报文案（转向、偏航�
   const vArrive=buildAmapVoicePrompt("arrive",{destName:"第二教学楼",floor:"5楼阶梯教室"});
   assert.ok(vArrive.includes("已到达目的地第二教学楼") && vArrive.includes("5楼阶梯教室"));
 });
+
+test("Word (.docx) 零依赖文本提取器：支持段落、表格与未压缩 ZIP 流解析", async () => {
+  const { extractTextFromDocxXml, extractDocxArrayBuffer } = await import("./utils/docReader.mjs");
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:p><w:r><w:t>广职课表实验报告</w:t></w:r></w:p>
+        <w:p><w:r><w:t>重点内容：A &amp; B</w:t></w:r></w:p>
+      </w:body>
+    </w:document>`;
+  const txt = extractTextFromDocxXml(sampleXml);
+  assert.ok(txt.includes("广职课表实验报告"));
+  assert.ok(txt.includes("重点内容：A & B"));
+
+  // Build a minimal valid ZIP (store method=0) containing word/document.xml
+  const nameBytes = new TextEncoder().encode("word/document.xml");
+  const dataBytes = new TextEncoder().encode(sampleXml);
+  const localSize = 30 + nameBytes.length + dataBytes.length;
+  const cdSize = 46 + nameBytes.length;
+  const total = localSize + cdSize + 22;
+  const buf = new ArrayBuffer(total);
+  const v = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  // Local file header
+  v.setUint32(0, 0x04034b50, true);
+  v.setUint16(4, 20, true);
+  v.setUint16(8, 0, true); // method 0 (store)
+  v.setUint32(18, dataBytes.length, true);
+  v.setUint32(22, dataBytes.length, true);
+  v.setUint16(26, nameBytes.length, true);
+  u8.set(nameBytes, 30);
+  u8.set(dataBytes, 30 + nameBytes.length);
+  // Central directory header
+  const cdOff = localSize;
+  v.setUint32(cdOff, 0x02014b50, true);
+  v.setUint16(cdOff + 4, 20, true);
+  v.setUint16(cdOff + 6, 20, true);
+  v.setUint16(cdOff + 10, 0, true);
+  v.setUint32(cdOff + 20, dataBytes.length, true);
+  v.setUint32(cdOff + 24, dataBytes.length, true);
+  v.setUint16(cdOff + 28, nameBytes.length, true);
+  v.setUint32(cdOff + 42, 0, true);
+  u8.set(nameBytes, cdOff + 46);
+  // EOCD
+  const eocdOff = cdOff + cdSize;
+  v.setUint32(eocdOff, 0x06054b50, true);
+  v.setUint16(eocdOff + 8, 1, true);
+  v.setUint16(eocdOff + 10, 1, true);
+  v.setUint32(eocdOff + 12, cdSize, true);
+  v.setUint32(eocdOff + 16, cdOff, true);
+
+  const extracted = await extractDocxArrayBuffer(buf);
+  assert.ok(extracted.includes("广职课表实验报告"));
+  assert.ok(extracted.includes("A & B"));
+
+  const { buildDocxBytes, editDocxInPlace } = await import("./utils/docxBuilder.mjs");
+  const built = buildDocxBytes({
+    title: "平陆运河调研报告",
+    content: "# 一、背景\n平陆运河是西部陆海新通道骨干工程。\n- 缩短航程 **560 公里**\n\n| 项目 | 状态 |\n| --- | --- |\n| 航道 | 建设中 |"
+  });
+  const builtText = await extractDocxArrayBuffer(built.buffer);
+  assert.ok(builtText.includes("平陆运河调研报告"));
+  assert.ok(builtText.includes("560 公里"));
+  assert.ok(builtText.includes("建设中"));
+
+  const edited = await editDocxInPlace(built.buffer, [{ find: "建设中", replace: "已通航" }]);
+  assert.equal(edited.appliedCount, 1);
+  const editedText = await extractDocxArrayBuffer(edited.bytes.buffer);
+  assert.ok(editedText.includes("已通航"));
+  assert.ok(!editedText.includes("建设中"));
+});

@@ -18,11 +18,12 @@ import {
 } from "./utils/platform.mjs";
 import { Dialog, ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
 import {
-  AboutDialog, AddCustomDialog, ConfirmDialog, LegalDialog, LoginDialog,
+  AboutDialog, AddCustomDialog, ClosePromptDialog, ConfirmDialog, LegalDialog, LoginDialog,
   ReminderDialog, ShareDialog, UpdateDialog
 } from "./components/Dialogs.jsx";
 import { ThemeDialog } from "./components/ThemeDialog.jsx";
 import { CompareDialog, PosterDialog, StatsDialog } from "./components/FeatureDialogs.jsx";
+import { ChaoxingDialog } from "./components/ChaoxingPanel.jsx";
 import {
   AllWeeksView, DayAgenda, EventBlock, LessonInspectorBody,
   MobileWeekGrid
@@ -74,6 +75,13 @@ function App() {
   const [courseOverrides,setCourseOverrides]=useState(()=>{const o=readLocalJson(COURSE_OVERRIDES_KEY,{});return o&&typeof o==="object"&&!Array.isArray(o)?o:{};});
   const [themeOpen,setThemeOpen]=useState(false);
   const [compareOpen,setCompareOpen]=useState(false);
+  const [cxOpen,setCxOpen]=useState(false);
+  const [cxState,setCxState]=useState({loggedIn:false,accountKey:"local",phone:"",uid:"",courses:[],updatedAt:0});
+  useEffect(()=>{
+    if(model.chaoxing && typeof model.chaoxing==="object") {
+      setCxState(model.chaoxing);
+    }
+  },[model.chaoxing]);
   const [statsOpen,setStatsOpen]=useState(false);
   const [posterOpen,setPosterOpen]=useState(false);
   const [importCurtain,setImportCurtain]=useState(null); // null | { phase: "loading"|"show"|"lift", weekText, sub }
@@ -95,6 +103,7 @@ function App() {
   const [loginOpen,setLoginOpen]=useState(false);
   const [shareTab,setShareTab]=useState(null);
   const [legalOpen,setLegalOpen]=useState(false);
+  const [closePromptOpen,setClosePromptOpen]=useState(false);
   const [aboutOpen,setAboutOpen]=useState(false);
   const [notifyOpen,setNotifyOpen]=useState(false);
   const [mapState,setMapState]=useState(null);
@@ -324,6 +333,7 @@ function App() {
         snapshot:next.snapshot!==undefined ? next.snapshot : prev.snapshot
       }));
     });
+    const unsubClose=api.onClosePrompt ? api.onClosePrompt(()=>setClosePromptOpen(true)) : ()=>{};
     api.ready();
     const tick=()=>{const next=campusTime();setNow(old=>old.date===next.date&&old.time===next.time?old:next);};
     const onOnline=()=>api.online();
@@ -361,6 +371,7 @@ function App() {
       window.removeEventListener("error",onErr);
       window.removeEventListener("unhandledrejection",onRej);
       unsub();
+      unsubClose();
     };
   },[api]);
 
@@ -606,6 +617,7 @@ function App() {
     if(model.login && !isSharedMode) { setLoginOpen(true); return; }
     notifyUi("loading",isSharedMode?"正在从共享链接同步课表…":"正在同步最新课表…");
     api.sync();
+    if(cxState.loggedIn) api.cxSyncCourses?.().then(r=>{ if(r?.ok && r.state) setCxState(r.state); }).catch(()=>{});
   };
   const triggerCheckUpdate=()=>{
     setUpdatePending(true);
@@ -788,6 +800,16 @@ function App() {
       bells:calendar.Bells || {},
       compareFriend,
       compareFriends,
+      chaoxing:{
+        loggedIn:Boolean(cxState.loggedIn),
+        courses:(cxState.courses || []).slice(0,60).map(c=>({
+          name:c.name || "",
+          teacher:c.teacher || "",
+          courseId:c.courseId || "",
+          classId:c.classId || "",
+          cpi:c.cpi || ""
+        }))
+      },
       lessons:lessons.slice(0,220).map(l=>({
         Name:displayNameFor(l),
         Day:l.Day||"",
@@ -802,7 +824,7 @@ function App() {
         IsExam:Boolean(l.IsExam)
       }))
     };
-  },[now.date,now.time,now.day,week,snap?.Term,student?.ClassName,calendar.Monday,calendar.Bells,lessons,courseNotes,courseOverrides,roomFloors,compareOpen]);
+  },[now.date,now.time,now.day,week,snap?.Term,student?.ClassName,calendar.Monday,calendar.Bells,lessons,courseNotes,courseOverrides,roomFloors,compareOpen,cxState.loggedIn,cxState.courses]);
 
   const weekTitleText=view==="all"
     ? "全部周次"
@@ -864,6 +886,9 @@ function App() {
   },[lessons.length,model.loading,model.share?.busy,model.hasCredentials,model.login,loginOpen,week,student?.ClassName,snap?.Term]);
 
   useEffect(()=>{
+    api.cxGetState?.().then(res=>{
+      if(res?.ok && res.state) setCxState(res.state);
+    }).catch(()=>{});
     const disposeDroplets=initLiquidDroplets();
     return ()=>{
       disposeDroplets();
@@ -911,6 +936,7 @@ function App() {
         onOpenShare={()=>setShareTab(isSharedMode?"import":"publish")}
         notifyEnabled={model.notify?.enabled!==false} onOpenNotify={()=>setNotifyOpen(true)}
         onOpenAddCustom={()=>setAddCustomOpen(true)} onOpenCompare={()=>setCompareOpen(true)}
+        cxLoggedIn={cxState.loggedIn} onOpenCx={()=>setCxOpen(true)}
         hasLessons={lessons.length>0} onOpenStats={()=>setStatsOpen(true)} onOpenPoster={()=>setPosterOpen(true)}
         onExportIcs={handleExportIcs} onOpenTheme={()=>setThemeOpen(true)}
         avatarIdentity={avatarIdentity} avatarUrl={avatarUrl} userInitial={userInitial}
@@ -1087,10 +1113,12 @@ function App() {
             <AiAssistantPanel
               inline={true}
               api={api}
+              cxState={cxState}
               accountScope={avatarIdentity?.id || "local"}
               contextPayload={aiContextPayload}
               onNavigate={room=>setMapState({room})}
               onOpenCompare={()=>setCompareOpen(true)}
+              onOpenCx={()=>setCxOpen(true)}
               onAddCustom={addCustomLesson}
               onSaveNote={saveNoteByCourseName}
               onOpenUrl={url=>api.openUpdateUrl?.(url)}
@@ -1106,7 +1134,7 @@ function App() {
               onOpenAccount={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}
               onOpenShare={()=>setShareTab(isSharedMode?"import":"publish")}
               onOpenNotify={()=>setNotifyOpen(true)} onOpenTheme={()=>setThemeOpen(true)}
-              onOpenCompare={()=>setCompareOpen(true)} onOpenStats={()=>setStatsOpen(true)}
+              onOpenCompare={()=>setCompareOpen(true)} cxLoggedIn={cxState.loggedIn} onOpenCx={()=>setCxOpen(true)} onOpenStats={()=>setStatsOpen(true)}
               onOpenPoster={()=>setPosterOpen(true)} onCheckIntranet={triggerCheckIntranet}
               onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}
               onOpenAbout={()=>setAboutOpen(true)} onClearTimetable={askClearTimetable} onLogout={askLogout}
@@ -1286,10 +1314,12 @@ function App() {
           <AiAssistantPanel
             inline={false}
             api={api}
+            cxState={cxState}
             accountScope={avatarIdentity?.id || "local"}
             contextPayload={aiContextPayload}
             onNavigate={room=>setMapState({room})}
             onOpenCompare={()=>setCompareOpen(true)}
+            onOpenCx={()=>setCxOpen(true)}
             onAddCustom={addCustomLesson}
             onSaveNote={saveNoteByCourseName}
             onOpenUrl={url=>api.openUpdateUrl?.(url)}
@@ -1321,6 +1351,9 @@ function App() {
             onOpenMap={r=>setMapState({room:r})}
             onDelete={removeCustomLesson}
             onClose={()=>setDetail(null)}
+            cxState={cxState}
+            api={api}
+            onOpenCxLogin={()=>setCxOpen(true)}
           />
         </aside>}
       </div>
@@ -1371,6 +1404,9 @@ function App() {
           onDelete={removeCustomLesson}
           onClose={()=>setDetail(null)}
           isSheet={true}
+          cxState={cxState}
+          api={api}
+          onOpenCxLogin={()=>setCxOpen(true)}
         />
       </div>
     </div>}
@@ -1378,10 +1414,12 @@ function App() {
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable} avatarUrl={avatarUrl} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}/>}
     {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
+    {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
     {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} isMobile={isMobile} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
     {compareOpen&&<CompareDialog myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}
+    {cxOpen&&<ChaoxingDialog cxState={cxState} api={api} onStateChange={setCxState} onNotify={notifyUi} close={()=>setCxOpen(false)}/>}
     {statsOpen&&<StatsDialog lessons={lessons} currentWeek={week||activeViewWeek||1} nowDay={now.day} displayNameFor={displayNameFor} close={()=>setStatsOpen(false)}/>}
-    {posterOpen&&<PosterDialog weekTitle={weekTitleText} subtitle={[student?.ClassName||snap?.Term||"",monthHeading].filter(Boolean).join(" · ")} visibleDayIndices={visibleDayIndices} dates={dates} rows={rows} columns={columns} colorFor={colorFor} displayNameFor={displayNameFor} wallpaper={wallpaper} cardStyle={layout.cardStyle} api={api} onNotify={notifyUi} close={()=>setPosterOpen(false)}/>}
+    {posterOpen&&<PosterDialog weekTitle={weekTitleText} subtitle={[student?.ClassName||snap?.Term||"",monthHeading].filter(Boolean).join(" · ")} visibleDayIndices={visibleDayIndices} dates={dates} rows={rows} columns={columns} breaks={breaks} nowDate={now.date} colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor} roomInfoFor={roomInfoFor} wallpaper={wallpaper} layout={layout} palette={palette} themeMode={themeMode} cardStyle={layout.cardStyle} api={api} onNotify={notifyUi} close={()=>setPosterOpen(false)}/>}
     {updateOpen&&<UpdateDialog update={model.update} pending={updatePending} platform={model.notify?.platform||"desktop"} api={api} close={()=>{setUpdateOpen(false);setUpdatePending(false);}} onRetry={triggerCheckUpdate}/>}
     {addCustomOpen&&<AddCustomDialog defaultWeek={activeViewWeek||week||1} defaultDay={selectedDay} onAdd={addCustomLesson} close={()=>setAddCustomOpen(false)}/>}
     {mapState&&<CampusMapDialog focusRoom={mapState.room} nextInfo={nextInfo} lessons={lessons} api={api} close={()=>setMapState(null)} DialogComponent={Dialog} IconComponent={Icon}/>}

@@ -1061,11 +1061,38 @@ em { font-style: normal; }
   background: var(--canvas);
   border: 1px solid var(--hairline);
 }
+.mini-cal.is-collapsed {
+  padding: 7px 10px;
+}
 .mini-cal-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   padding: 0 4px 8px;
+}
+.mini-cal-head.is-toggle {
+  width: 100%;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: opacity 0.14s;
+}
+.mini-cal.is-collapsed .mini-cal-head {
+  padding: 0 2px;
+}
+.mini-cal-head-right,
+.sbf-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--label-2);
+}
+.sb-fold-chev {
+  color: var(--label-3);
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+.sb-fold-chev.is-open {
+  transform: rotate(180deg);
 }
 .mini-cal-head strong {
   font-size: 12.5px;
@@ -1130,6 +1157,10 @@ em { font-style: normal; }
   flex-direction: column;
   gap: 6px;
 }
+.sb-focus.is-collapsed {
+  padding: 8px 11px;
+  gap: 0;
+}
 .sb-focus.is-live {
   border-color: var(--accent);
 }
@@ -1138,6 +1169,10 @@ em { font-style: normal; }
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+.sbf-head.is-toggle {
+  width: 100%;
+  cursor: pointer;
 }
 .sbf-kicker {
   display: inline-flex;

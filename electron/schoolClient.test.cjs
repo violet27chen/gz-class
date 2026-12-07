@@ -1013,3 +1013,254 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
     globalThis.fetch = origFetch;
   }
 });
+
+test("学习通客户端：AES 凭据加密、课程列表解析、章节任务点进度、课堂/作业任务排序与课程资料解析", async () => {
+  const { encryptAes, parseCourseListPayload, parseChapterTree, parseActiveTasks, parseMaterials, parseMaterialsHtml, parseTaskHtml, extractGroupsFromPayload } = require("./chaoxingClient.cjs");
+  assert.ok(encryptAes("13800138000").length > 10);
+
+  const courses = parseCourseListPayload({
+    result: 1,
+    channelList: [
+      {
+        cpi: "998811",
+        content: {
+          id: "223344",
+          course: {
+            data: [{ id: "112233", name: "程序设计基础", teacherfactor: "玄扬", imageurl: "" }]
+          }
+        }
+      }
+    ]
+  });
+  assert.equal(courses.length, 1);
+  assert.equal(courses[0].courseId, "112233");
+  assert.equal(courses[0].classId, "223344");
+  assert.equal(courses[0].cpi, "998811");
+
+  const { chapters, summary } = parseChapterTree(
+    {
+      data: [{
+        course: {
+          data: [{
+            knowledge: {
+              data: [
+                { id: "1", parentnodeid: "0", name: "第一章 概述", label: "1", layer: 1, indexOrder: 1 },
+                { id: "2", parentnodeid: "1", name: "1.1 环境搭建", label: "1.1", layer: 2, indexOrder: 1 },
+                { id: "3", parentnodeid: "1", name: "1.2 变量与类型", label: "1.2", layer: 2, indexOrder: 2 }
+              ]
+            }
+          }]
+        }
+      }]
+    },
+    {
+      "2": { totalcount: 2, unfinishcount: 0 },
+      "3": { totalcount: 2, unfinishcount: 1 }
+    }
+  );
+  assert.equal(chapters.length, 3);
+  assert.equal(summary.totalJobs, 4);
+  assert.equal(summary.finishedJobs, 3);
+  assert.equal(summary.percent, 75);
+  assert.equal(summary.completedChapters, 1);
+
+  const tasks = parseActiveTasks(
+    {
+      data: {
+        activeList: [
+          { id: 10, nameOne: "已结束签到", activeType: 2, status: 2, startTime: 1700000000000 },
+          { id: 11, nameOne: "第15周随堂签到", activeType: 2, status: 1, startTime: 1700005000000 }
+        ]
+      }
+    },
+    {
+      data: {
+        list: [
+          { id: 20, title: "实验三作业", statusName: "未交", endTime: "12/10 23:59" }
+        ]
+      }
+    }
+  );
+  assert.equal(tasks.length, 3);
+  assert.equal(tasks[0].status, "active");
+  assert.equal(tasks[2].status, "done");
+
+  const mats = parseMaterials({
+    data: [
+      { id: "f1", name: "第1章课件.pptx", suffix: "pptx", size: 2048000, downloadUrl: "https://pan-yz.chaoxing.com/file/1" },
+      { id: "d1", name: "实验指导书", type: 0 }
+    ]
+  });
+  assert.equal(mats.length, 2);
+  assert.equal(mats[0].ext, "PPTX");
+  assert.equal(mats[0].sizeText, "2.0MB");
+  assert.equal(mats[0].url, "https://pan-yz.chaoxing.com/file/1");
+  assert.equal(mats[1].isFolder, true);
+  assert.equal(mats[1].ext, "FOLDER");
+
+  const htmlMats = parseMaterialsHtml(
+    `<ul class="file-list">
+      <li class="dataBody_name_stu"><dl><dt onclick="toOpen('%E4%B8%93%E9%A2%98%E4%B8%83%EF%BC%9A%E5%8F%91%E5%B1%95%E4%B9%8B%E7%BE%8E','afolder',1386462116,'','','',2,1,'159890704','2b49e94291b3765fcff84303192dfdf1','','0','',1)"><a href="javascript:" title="专题七：发展之美">专题七：发展之美</a></dt></dl></li>
+      <li dataid="8802" objectid="abcdef1234567890"><a title="Java实验指导书.docx">Java实验指导书.docx</a><span>1.8 MB</span><span>2026-09-03 10:20</span></li>
+    </ul>`,
+    { courseId: "112233", classId: "223344", cpi: "998811" }
+  );
+  assert.equal(htmlMats.length, 2);
+  assert.equal(htmlMats[0].isFolder, true);
+  assert.equal(htmlMats[0].dataId, "1386462116");
+  assert.equal(htmlMats[0].enc, "2b49e94291b3765fcff84303192dfdf1");
+  assert.equal(htmlMats[0].sizeText, "");
+  assert.equal(htmlMats[0].name, "专题七：发展之美");
+  assert.equal(htmlMats[1].ext, "DOCX");
+  assert.equal(htmlMats[1].sizeText, "1.8MB");
+  assert.match(htmlMats[1].url, /downloadData\?dataId=8802/);
+
+  const td = parseTaskHtml(`<div class="mark_name"><h3>实验三：Java 面向对象</h3><p>请提交实验报告，不少于 800 字。</p><span objectid="f123456789abcdef" name="实验三模板.docx"></span></div>`);
+  assert.ok(td.content.includes("Java 面向对象"));
+  assert.ok(td.content.includes("不少于 800 字"));
+  assert.equal(td.attachments.length, 1);
+  assert.equal(td.attachments[0].name, "实验三模板.docx");
+  assert.equal(td.attachments[0].ext, "DOCX");
+
+  const groups = extractGroupsFromPayload({
+    data: {
+      groupList: [
+        {
+          groupName: "第一组",
+          statusName: "已提交",
+          score: 95,
+          memberList: [
+            { name: "张三", isLeader: 1 },
+            { name: "李四", isLeader: 0 },
+            { name: "王五", isLeader: 0 }
+          ]
+        }
+      ]
+    }
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].name, "第一组");
+  assert.equal(groups[0].leader, "张三");
+  assert.deepEqual(groups[0].members, ["张三", "李四", "王五"]);
+  assert.equal(groups[0].score, "95");
+});
+
+test("AI 服务端托管模式：大模型自主判断混合调用服务端与客户端工具并多轮回传", async () => {
+  const { handleAiChat } = await import("../server/lib/ai.js");
+  const origFetch = global.fetch;
+  let upstreamCalls = 0;
+  let capturedToolNames = [];
+
+  const makeSseResponse = (chunks) => {
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const c of chunks) {
+          controller.enqueue(enc.encode(`data: ${JSON.stringify(c)}\n\n`));
+        }
+        controller.enqueue(enc.encode("data: [DONE]\n\n"));
+        controller.close();
+      }
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" }
+    });
+  };
+
+  global.fetch = async (url, init) => {
+    upstreamCalls++;
+    const body = JSON.parse(init.body);
+    if (upstreamCalls === 1) {
+      capturedToolNames = (body.tools || []).map((t) => t.function?.name);
+      return makeSseResponse([
+        {
+          choices: [{
+            delta: {
+              tool_calls: [
+                { index: 0, id: "call_srv_1", type: "function", function: { name: "query_schedule", arguments: "{\"day\":\"today\"}" } },
+                { index: 1, id: "call_cli_1", type: "function", function: { name: "get_chaoxing_course_detail", arguments: "{\"courseName\":\"思政课4\"}" } }
+              ]
+            }
+          }]
+        }
+      ]);
+    }
+    // Round 2: verify both server tool result and client tool result are in messages
+    const toolMsgs = body.messages.filter((m) => m.role === "tool");
+    assert.equal(toolMsgs.length, 2);
+    assert.ok(toolMsgs.some((m) => m.tool_call_id === "call_srv_1"));
+    assert.ok(toolMsgs.some((m) => m.tool_call_id === "call_cli_1" && m.content.includes("专题四")));
+    return makeSseResponse([
+      { choices: [{ delta: { content: "今天对应" } }] },
+      { choices: [{ delta: { content: "专题四：向海图强" } }] }
+    ]);
+  };
+
+  try {
+    const env = { AI_API_KEY: "test-key", AI_BASE_URL: "https://mock.llm/v1", AI_MODEL: "mock-model" };
+    const ctx = {
+      now: { date: "2026-12-07", time: "10:00", day: 0, week: 15 },
+      lessons: [{ Day: "星期一", Period: "1-2节", Name: "思政课4", Room: "2-3T", Weeks: "1-16周", Teacher: "刘洋" }],
+      chaoxing: { loggedIn: true, courses: [{ name: "思政课4", teacher: "刘洋" }] }
+    };
+
+    const req1 = new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "帮我找今天的素材研讨包" }],
+        context: ctx,
+        stream: true,
+        clientTools: true
+      })
+    });
+    const res1 = await handleAiChat(req1, env);
+    assert.equal(res1.status, 200);
+    const sse1 = await res1.text();
+    const events1 = sse1
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => JSON.parse(l.slice(5).trim()));
+
+    assert.ok(capturedToolNames.includes("get_chaoxing_course_detail"));
+    assert.ok(capturedToolNames.includes("list_chaoxing_folder"));
+    assert.ok(capturedToolNames.includes("generate_or_edit_docx"));
+
+    const handoff = events1.find((e) => e.type === "client_tools");
+    assert.ok(handoff, "Expected client_tools handoff event");
+    assert.equal(handoff.serverResults.length, 1);
+    assert.equal(handoff.serverResults[0].tool_call_id, "call_srv_1");
+    assert.equal(handoff.clientCalls.length, 1);
+    assert.equal(handoff.clientCalls[0].name, "get_chaoxing_course_detail");
+
+    // Round 2: send client tool result back
+    const req2 = new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [
+          { role: "user", content: "帮我找今天的素材研讨包" },
+          handoff.assistantMessage,
+          ...handoff.serverResults,
+          { role: "tool", tool_call_id: "call_cli_1", content: JSON.stringify({ ok: true, tasks: [{ title: "专题四 向海图强", time: "12/7 09:15" }] }) }
+        ],
+        context: ctx,
+        stream: true,
+        clientTools: true
+      })
+    });
+    const res2 = await handleAiChat(req2, env);
+    assert.equal(res2.status, 200);
+    const sse2 = await res2.text();
+    const events2 = sse2
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => JSON.parse(l.slice(5).trim()));
+    const text = events2.filter((e) => e.type === "delta").map((e) => e.text).join("");
+    assert.equal(text, "今天对应专题四：向海图强");
+    assert.ok(events2.some((e) => e.type === "done"));
+  } finally {
+    global.fetch = origFetch;
+  }
+});

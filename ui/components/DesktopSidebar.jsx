@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { formatCountdown, lessonEndTime, lessonStartTime } from "../clock.mjs";
 import { Icon } from "./Primitives.jsx";
 import { MiniMonthCalendar } from "./ScheduleViews.jsx";
@@ -9,9 +9,11 @@ export function DesktopSidebar({
   onPickDate, focusLesson, liveLesson, activeBreak, nextInfo, onOpenDetail, onOpenMap,
   aiOpen, onToggleAi, share, isSharedMode, onOpenShare, notifyEnabled, onOpenNotify,
   onOpenAddCustom, onOpenCompare, hasLessons, onOpenStats, onOpenPoster, onExportIcs,
-  onOpenTheme, avatarIdentity, avatarUrl, userInitial, onPickAvatar, displayUser,
+  onOpenTheme, cxLoggedIn, onOpenCx, avatarIdentity, avatarUrl, userInitial, onPickAvatar, displayUser,
   netDotClass, netShortText, onOpenAccount
 }) {
+  const [focusExpanded, setFocusExpanded] = useState(false);
+
   return (
     <aside className="sidebar" aria-label="侧边导航">
       <div className="sb-brand">
@@ -35,28 +37,42 @@ export function DesktopSidebar({
         nowDate={now.date}
         selectedDay={selectedDay}
         onPickDate={onPickDate}
+        collapsible
+        defaultExpanded={false}
       />
 
       {focusLesson && (
-        <div className={"sb-focus" + (liveLesson ? " is-live" : "")}>
-          <div className="sbf-head">
+        <div className={"sb-focus" + (liveLesson ? " is-live" : "") + (focusExpanded ? "" : " is-collapsed")}>
+          <button
+            type="button"
+            className="sbf-head is-toggle"
+            aria-expanded={focusExpanded}
+            onClick={() => setFocusExpanded((v) => !v)}
+          >
             <span className="sbf-kicker">
               <i />
               {liveLesson ? "正在上课" : (activeBreak ? `${activeBreak.kind === "lunch" ? "午休中" : "休息中"} · 下节课` : "即将开始")}
             </span>
-            {!liveLesson && nextInfo && <span className="sbf-count">{formatCountdown(nextInfo.minutesUntil)}</span>}
-          </div>
-          <button type="button" className="sbf-body" onClick={() => onOpenDetail(focusLesson)}>
-            <strong>{focusLesson.Name}</strong>
-            <div className="sbf-meta">
-              <span>{liveLesson ? `${lessonStartTime(liveLesson, calendar)}–${lessonEndTime(liveLesson, calendar)}` : `${nextInfo.dayLabel} ${nextInfo.start}`}</span>
-              {focusLesson.Room && <span>· {focusLesson.Room}</span>}
-            </div>
+            <span className="sbf-head-right">
+              {!liveLesson && nextInfo && <span className="sbf-count">{formatCountdown(nextInfo.minutesUntil)}</span>}
+              <Icon name="chevron" size={12} className={"sb-fold-chev" + (focusExpanded ? " is-open" : "")} />
+            </span>
           </button>
-          {focusLesson.Room && (
-            <button type="button" className="sbf-nav-btn" onClick={() => onOpenMap(focusLesson.Room)}>
-              <Icon name="nav" size={12} /><span>地图导航</span>
-            </button>
+          {focusExpanded && (
+            <>
+              <button type="button" className="sbf-body" onClick={() => onOpenDetail(focusLesson)}>
+                <strong>{focusLesson.Name}</strong>
+                <div className="sbf-meta">
+                  <span>{liveLesson ? `${lessonStartTime(liveLesson, calendar)}–${lessonEndTime(liveLesson, calendar)}` : `${nextInfo.dayLabel} ${nextInfo.start}`}</span>
+                  {focusLesson.Room && <span>· {focusLesson.Room}</span>}
+                </div>
+              </button>
+              {focusLesson.Room && (
+                <button type="button" className="sbf-nav-btn" onClick={() => onOpenMap(focusLesson.Room)}>
+                  <Icon name="nav" size={12} /><span>地图导航</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -86,6 +102,11 @@ export function DesktopSidebar({
         </button>
         <button type="button" className="sb-item" onClick={onOpenCompare}>
           <Icon name="users" size={15} /><span>双人课表对比</span>
+        </button>
+        <button type="button" className={"sb-item" + (cxLoggedIn ? " active-accent" : "")} onClick={onOpenCx}>
+          <Icon name="book" size={15} />
+          <span>学习通</span>
+          {cxLoggedIn && <i className="sb-dot" />}
         </button>
         {hasLessons && (
           <button type="button" className="sb-item" onClick={onOpenStats}>

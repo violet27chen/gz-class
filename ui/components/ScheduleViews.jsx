@@ -12,9 +12,12 @@ function CardBgVideo({src}) {
   return <video className="card-bg-video" src={media.url} autoPlay loop muted playsInline aria-hidden="true"/>;
 }
 import { Icon } from "./Primitives.jsx";
+import { ChaoxingCourseCard } from "./ChaoxingPanel.jsx";
 
-// macOS Calendar 风格迷你月历（显示当前查看周所在月份，支持直接点选跳转周与天）
-export function MiniMonthCalendar({monday,activeWeek,currentWeek,nowDate,selectedDay,onPickDate}) {
+// macOS Calendar 风格迷你月历（显示当前查看周所在月份，支持直接点选跳转周与天，支持默认折叠）
+export function MiniMonthCalendar({monday,activeWeek,currentWeek,nowDate,selectedDay,onPickDate,collapsible=false,defaultExpanded=true}) {
+  const [expanded,setExpanded]=useState(defaultExpanded);
+  const isOpen=!collapsible || expanded;
   const anchorIso=useMemo(()=>{
     const targetW=activeWeek || currentWeek || 1;
     const ds=weekDates(monday,targetW);
@@ -41,35 +44,52 @@ export function MiniMonthCalendar({monday,activeWeek,currentWeek,nowDate,selecte
     return {year:y,month:m,cells:out};
   },[anchorIso,monday]);
 
-  return <div className="mini-cal">
-    <div className="mini-cal-head">
-      <strong>{year} 年 {month} 月</strong>
-      {currentWeek>0 && <span>第 {currentWeek} 周</span>}
-    </div>
-    <div className="mini-cal-weekdays">
-      {shortDays.map(d=><span key={d}>{d}</span>)}
-    </div>
-    <div className="mini-cal-grid">
-      {cells.map(c=>{
-        const isToday=c.iso===nowDate;
-        const inActiveWeek=activeWeek!==null && c.week===activeWeek;
-        const isSel=inActiveWeek && c.dow===selectedDay;
-        const clickable=c.week!==null && c.week>=1 && c.week<=30;
-        return <button
-          key={c.iso}
-          type="button"
-          disabled={!clickable}
-          className={
-            "mc-cell"
-            +(c.inMonth?"":" out")
-            +(inActiveWeek?" in-week":"")
-            +(isSel&&!isToday?" is-sel":"")
-            +(isToday?" is-today":"")
-          }
-          onClick={()=>clickable && onPickDate(c.week,c.dow)}
-        >{c.dayNum}</button>;
-      })}
-    </div>
+  return <div className={"mini-cal"+(isOpen?"":" is-collapsed")}>
+    {collapsible ? (
+      <button
+        type="button"
+        className="mini-cal-head is-toggle"
+        aria-expanded={isOpen}
+        onClick={()=>setExpanded(v=>!v)}
+      >
+        <strong>{year} 年 {month} 月</strong>
+        <span className="mini-cal-head-right">
+          {currentWeek>0 && <span>第 {currentWeek} 周</span>}
+          <Icon name="chevron" size={12} className={"sb-fold-chev"+(isOpen?" is-open":"")} />
+        </span>
+      </button>
+    ) : (
+      <div className="mini-cal-head">
+        <strong>{year} 年 {month} 月</strong>
+        {currentWeek>0 && <span>第 {currentWeek} 周</span>}
+      </div>
+    )}
+    {isOpen && <>
+      <div className="mini-cal-weekdays">
+        {shortDays.map(d=><span key={d}>{d}</span>)}
+      </div>
+      <div className="mini-cal-grid">
+        {cells.map(c=>{
+          const isToday=c.iso===nowDate;
+          const inActiveWeek=activeWeek!==null && c.week===activeWeek;
+          const isSel=inActiveWeek && c.dow===selectedDay;
+          const clickable=c.week!==null && c.week>=1 && c.week<=30;
+          return <button
+            key={c.iso}
+            type="button"
+            disabled={!clickable}
+            className={
+              "mc-cell"
+              +(c.inMonth?"":" out")
+              +(inActiveWeek?" in-week":"")
+              +(isSel&&!isToday?" is-sel":"")
+              +(isToday?" is-today":"")
+            }
+            onClick={()=>clickable && onPickDate(c.week,c.dow)}
+          >{c.dayNum}</button>;
+        })}
+      </div>
+    </>}
   </div>;
 }
 
@@ -79,7 +99,8 @@ export function LessonInspectorBody({
   noteDraft,setNoteDraft,saveNote,
   floorEditOpen,setFloorEditOpen,floorDraft,setFloorDraft,saveFloor,
   courseOverride,onUpdateOverride,activeViewWeek,onNotify,
-  onOpenMap,onDelete,onClose,isSheet=false
+  onOpenMap,onDelete,onClose,isSheet=false,
+  cxState,api,onOpenCxLogin
 }) {
   const [customOpen,setCustomOpen]=useState(false);
   const [aliasDraft,setAliasDraft]=useState("");
@@ -203,6 +224,8 @@ export function LessonInspectorBody({
           <button type="button" className="btn-ghost sm" onClick={()=>{if(noteDraft.trim()){saveNote(lesson,noteDraft);setNoteDraft("");}}}>保存</button>
         </div>
       </div>
+
+      {api && <ChaoxingCourseCard lesson={lesson} cxState={cxState} api={api} onOpenLogin={onOpenCxLogin}/>}
 
       {onUpdateOverride && (
         <div className="detail-note-box">

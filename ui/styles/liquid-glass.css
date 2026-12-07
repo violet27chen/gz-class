@@ -203,6 +203,7 @@
 :root[data-liquid-glass="1"] .cs-card:not(.active),
 :root[data-liquid-glass="1"] .poster-preview,
 :root[data-liquid-glass="1"] .ai-cfg-official-card,
+:root[data-liquid-glass="1"] .cx-acc-card,
 :root[data-liquid-glass="1"] .agenda-empty-icon {
   background: linear-gradient(145deg, var(--lg-surface-strong), var(--lg-surface));
   backdrop-filter: blur(20px) saturate(190%);
@@ -484,9 +485,10 @@
 :root[data-liquid-glass="1"] .ios-tabbar {
   position: relative;
   overflow: visible;
-  touch-action: pan-y;
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 :root[data-liquid-glass="1"] .seg-control > button,
 :root[data-liquid-glass="1"] .theme-mode-seg > button,
@@ -501,8 +503,8 @@
     text-shadow 0.16s ease,
     filter 0.16s ease;
 }
-/* 水滴就绪后，由水滴本身承担选中高光胶囊，避免双层重叠 */
-:root[data-liquid-glass="1"] [data-lg-track="1"]:has(.lg-droplet.is-ready) > button.active {
+/* 水滴就绪后，由水滴本身承担选中高光胶囊，避免双层重叠（兼容全版本 Android WebView） */
+:root[data-liquid-glass="1"] [data-lg-track="1"].lg-has-ready > button.active {
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -630,9 +632,6 @@
   .ic-emblem-wrap { width: 54px; height: 54px; }
   .ic-emblem { width: 52px; height: 52px; border-radius: 16px; font-size: 24px; }
   .ic-glow { width: 220px; height: 220px; }
-  :root[data-liquid-glass="1"] .lg-droplet.is-pressing {
-    transform: translate3d(var(--lg-x, 0px), 0, 0) scale(1.03, 1.09);
-  }
 }
 .app-shell.is-mini .ic-emblem-wrap { width: 46px; height: 46px; }
 .app-shell.is-mini .ic-emblem { width: 44px; height: 44px; border-radius: 14px; font-size: 20px; }

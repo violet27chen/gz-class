@@ -1,8 +1,10 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AI_CHAT_API_URL, copyText } from "../utils/platform.mjs";
+import { AI_CHAT_API_URL, copyText, formatBytes } from "../utils/platform.mjs";
+import { base64ToUint8 } from "../utils/docxBuilder.mjs";
 import { Icon, Spinner } from "./Primitives.jsx";
 import { AiConfigDialog } from "./AiConfigDialog.jsx";
-import { readSavedAiConfig, streamDirectOpenAi } from "../utils/aiConfig.mjs";
+import { CLIENT_TOOL_STATUS, executeClientTool, readSavedAiConfig, streamDirectOpenAi, TOOL_LABEL } from "../utils/aiConfig.mjs";
+import { readDocumentFile } from "../utils/docReader.mjs";
 
 const AI_SESSIONS_PREFIX = "gz_ai_sessions_v1";
 const LEGACY_HISTORY_KEY = "gz_ai_chat_history_v1";
@@ -11,8 +13,8 @@ const MAX_MESSAGES_PER_SESSION = 60;
 
 const QUICK_PROMPTS = [
   { label: "今天还有什么课？", text: "今天还有什么课？" },
+  { label: "查学习通作业与资料", text: "帮我查一下学习通的课程任务、章节进度和课程资料" },
   { label: "找我和 TA 共同空课", text: "帮我查一下我和室友/对象本周有哪些共同空课？" },
-  { label: "明天哪节有空课？", text: "明天有哪些空闲大节？" },
   { label: "广职实时天气", text: "查一下广职南宁校园今天的实时天气，需要带伞吗？" },
   { label: "导航去下节课", text: "帮我导航去下节课的教室" },
   { label: "添加考试日程", text: "帮我添加一条本周五晚上 10-11节 的期末考试，地点产教融合楼813" }
@@ -104,7 +106,23 @@ function saveSessions(storageKey, sessions) {
         autoTitled: s.autoTitled !== false,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
-        messages: (s.messages || []).filter((m) => !m.streaming).slice(-MAX_MESSAGES_PER_SESSION)
+        messages: (s.messages || [])
+          .filter((m) => !m.streaming)
+          .slice(-MAX_MESSAGES_PER_SESSION)
+          .map((m) => {
+            let next = m;
+            if (next.docText) {
+              const { docText, ...rest } = next;
+              next = { ...rest, docText: docText.slice(0, 4000) };
+            }
+            if (Array.isArray(next.actions) && next.actions.some((a) => a?.base64)) {
+              next = {
+                ...next,
+                actions: next.actions.map((a) => (a?.base64 ? { ...a, base64: "" } : a))
+              };
+            }
+            return next;
+          })
       }));
     localStorage.setItem(storageKey, JSON.stringify(clean));
   } catch {}
@@ -322,6 +340,8 @@ const MessageBubble = memo(function MessageBubble({
   onDelete,
   onNavigate,
   onOpenCompare,
+  onOpenCx,
+  onDownloadDocx,
   onOpenUrl,
   onCopyCode
 }) {
@@ -363,7 +383,16 @@ const MessageBubble = memo(function MessageBubble({
     ) : (
       <div className="ai-bubble">
         {m.role === "user" ? (
-          <span className="ai-user-text">{m.content}</span>
+          <>
+            {m.attachment && (
+              <div className="ai-msg-att">
+                <Icon name="note" size={12}/>
+                <span>{m.attachment.name}</span>
+                <em>{m.attachment.charCount} 字</em>
+              </div>
+            )}
+            <span className="ai-user-text">{m.content}</span>
+          </>
         ) : (
           <AiMarkdown text={m.content} onOpenUrl={onOpenUrl} onCopyCode={onCopyCode}/>
         )}
@@ -385,6 +414,27 @@ const MessageBubble = memo(function MessageBubble({
               <Icon name="users" size={14}/>
               <span>{act.label || "打开双人课表对比"}</span>
               <Icon name="right" size={13}/>
+            </button>;
+          }
+          if (act.type === "open_chaoxing") {
+            return <button key={idx} type="button" className="ai-action-btn nav" onClick={() => onOpenCx?.()}>
+              <Icon name="book" size={14}/>
+              <span>{act.label || "登录学习通账号"}</span>
+              <Icon name="right" size={13}/>
+            </button>;
+          }
+          if (act.type === "download_docx") {
+            const hasData = Boolean(act.base64);
+            return <button
+              key={idx}
+              type="button"
+              className={"ai-action-btn docx" + (hasData ? "" : " is-expired")}
+              disabled={!hasData}
+              onClick={() => onDownloadDocx?.(act)}
+            >
+              <Icon name="download" size={14}/>
+              <span>{act.filename || "Word 文档.docx"}{act.sizeBytes ? ` (${formatBytes(act.sizeBytes)})` : ""}</span>
+              <em className="ai-docx-tag">{hasData ? "保存" : "已过期"}</em>
             </button>;
           }
           if (act.type === "add_custom") {
@@ -432,10 +482,12 @@ const MessageBubble = memo(function MessageBubble({
 export function AiAssistantPanel({
   inline = false,
   api,
+  cxState,
   accountScope = "local",
   contextPayload,
   onNavigate,
   onOpenCompare,
+  onOpenCx,
   onAddCustom,
   onSaveNote,
   onOpenUrl,
@@ -452,6 +504,8 @@ export function AiAssistantPanel({
   const [renameDraft, setRenameDraft] = useState("");
 
   const [input, setInput] = useState("");
+  const [attachedDoc, setAttachedDoc] = useState(null);
+  const [docLoading, setDocLoading] = useState(false);
   // 独立的流式输出态（RAF 节流渲染 + 期间零 localStorage 写入，彻底杜绝卡顿）
   const [liveStream, setLiveStream] = useState(null);
   const sending = Boolean(liveStream);
@@ -463,6 +517,7 @@ export function AiAssistantPanel({
 
   const listRef = useRef(null);
   const composerRef = useRef(null);
+  const docInputRef = useRef(null);
   const abortRef = useRef(null);
   const rafRef = useRef(0);
   const stickToBottomRef = useRef(true);
@@ -568,6 +623,10 @@ export function AiAssistantPanel({
         applied.push(act);
       } else if (act.type === "open_compare") {
         applied.push(act);
+      } else if (act.type === "open_chaoxing") {
+        applied.push(act);
+      } else if (act.type === "download_docx" && act.filename) {
+        applied.push(act);
       }
     }
     return applied;
@@ -618,7 +677,17 @@ export function AiAssistantPanel({
       const apiMsgs = baseHistory
         .filter((m) => m.role === "user" || m.role === "assistant")
         .slice(-12)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => {
+          if (m.role === "user" && m.docText) {
+            const name = m.attachment?.name || "附件文档";
+            const cnt = m.attachment?.charCount || m.docText.length;
+            return {
+              role: "user",
+              content: `${m.content}\n\n【用户上传的文档：${name}（共 ${cnt} 字）】\n${m.docText}`
+            };
+          }
+          return { role: m.role, content: m.content };
+        });
 
       if (aiConfig.mode === "custom") {
         curStatus = `直连 ${aiConfig.model || "自定义模型"}…`;
@@ -627,6 +696,8 @@ export function AiAssistantPanel({
           cfg: aiConfig,
           messages: apiMsgs,
           contextPayload,
+          api,
+          cxState,
           signal: ctrl.signal,
           onStatus: (text) => {
             curStatus = text || "";
@@ -656,92 +727,170 @@ export function AiAssistantPanel({
         return;
       }
 
-      const res = await fetch(AI_CHAT_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
-        body: JSON.stringify({
-          messages: apiMsgs,
-          context: contextPayload,
-          stream: true
-        }),
-        signal: ctrl.signal
-      });
+      // 官网托管模式：由大模型自主判断是否调用服务端或本地客户端工具（学习通/Word文档）
+      let loopMsgs = apiMsgs.slice();
+      const localActions = [];
+      const mergedServerActions = [];
+      const MAX_CLIENT_HANDOFF_ROUNDS = 6;
 
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
-
-      if (!ct.includes("text/event-stream") || !res.body) {
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data || !data.ok) {
-          throw new Error(data?.error || `AI 服务响应异常（HTTP ${res.status}）`);
-        }
-        const processed = applyActions(data.actions || []);
-        commitFinal({
-          id: assistantId,
-          role: "assistant",
-          content: String(data.reply || "已处理完成。"),
-          toolsUsed: Array.isArray(data.toolsUsed) ? data.toolsUsed : [],
-          actions: processed,
-          mode: data.mode || "llm"
+      for (let round = 0; round < MAX_CLIENT_HANDOFF_ROUNDS; round++) {
+        const res = await fetch(AI_CHAT_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json" },
+          body: JSON.stringify({
+            messages: loopMsgs,
+            context: contextPayload,
+            stream: true,
+            clientTools: true
+          }),
+          signal: ctrl.signal
         });
-        return;
-      }
 
-      if (!res.ok) {
-        throw new Error(`AI 服务响应异常（HTTP ${res.status}）`);
-      }
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        let clientToolsReq = null;
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buf = "";
+        if (!ct.includes("text/event-stream") || !res.body) {
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data || !data.ok) {
+            throw new Error(data?.error || `AI 服务响应异常（HTTP ${res.status}）`);
+          }
+          if (Array.isArray(data.toolsUsed) && data.toolsUsed.length) {
+            accTools = [...new Set([...accTools, ...data.toolsUsed])];
+          }
+          if (Array.isArray(data.actions) && data.actions.length) {
+            mergedServerActions.push(...data.actions);
+          }
+          if (data.needClientTools && Array.isArray(data.clientCalls) && data.clientCalls.length) {
+            clientToolsReq = data;
+          } else {
+            const processed = applyActions([...mergedServerActions, ...localActions]);
+            commitFinal({
+              id: assistantId,
+              role: "assistant",
+              content: String(data.reply || "已处理完成。"),
+              toolsUsed: accTools,
+              actions: processed,
+              mode: data.mode || "llm"
+            });
+            return;
+          }
+        } else {
+          if (!res.ok) {
+            throw new Error(`AI 服务响应异常（HTTP ${res.status}）`);
+          }
 
-      const handleEventLine = (rawLine) => {
-        const line = rawLine.trim();
-        if (!line || !line.startsWith("data:")) return;
-        const rawPayload = line.slice(5).trim();
-        if (!rawPayload || rawPayload === "[DONE]") return;
-        let ev;
-        try { ev = JSON.parse(rawPayload); } catch { return; }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let buf = "";
 
-        if (ev.type === "status" && ev.text) {
-          curStatus = String(ev.text);
-          scheduleFlush();
-        } else if (ev.type === "tool" && ev.label) {
-          if (!accTools.includes(ev.label)) {
-            accTools = [...accTools, ev.label];
+          const handleEventLine = (rawLine) => {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith("data:")) return;
+            const rawPayload = line.slice(5).trim();
+            if (!rawPayload || rawPayload === "[DONE]") return;
+            let ev;
+            try { ev = JSON.parse(rawPayload); } catch { return; }
+
+            if (ev.type === "status" && ev.text) {
+              curStatus = String(ev.text);
+              scheduleFlush();
+            } else if (ev.type === "tool" && ev.label) {
+              if (!accTools.includes(ev.label)) {
+                accTools = [...accTools, ev.label];
+                scheduleFlush();
+              }
+            } else if (ev.type === "delta" && typeof ev.text === "string") {
+              accText += ev.text;
+              curStatus = "";
+              scheduleFlush();
+            } else if (ev.type === "client_tools") {
+              if (Array.isArray(ev.toolsUsed) && ev.toolsUsed.length) {
+                accTools = [...new Set([...accTools, ...ev.toolsUsed])];
+              }
+              if (Array.isArray(ev.actions) && ev.actions.length) {
+                mergedServerActions.push(...ev.actions);
+              }
+              clientToolsReq = ev;
+            } else if (ev.type === "done") {
+              if (Array.isArray(ev.toolsUsed) && ev.toolsUsed.length) {
+                accTools = [...new Set([...accTools, ...ev.toolsUsed])];
+              }
+              if (Array.isArray(ev.actions) && ev.actions.length) {
+                mergedServerActions.push(...ev.actions);
+              }
+              finalMode = ev.mode || "llm";
+            } else if (ev.type === "error") {
+              throw new Error(ev.error || "AI 助手返回异常");
+            }
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let nl;
+            while ((nl = buf.indexOf("\n")) !== -1) {
+              handleEventLine(buf.slice(0, nl));
+              buf = buf.slice(nl + 1);
+            }
+          }
+          buf += decoder.decode();
+          if (buf.trim()) handleEventLine(buf);
+        }
+
+        if (!clientToolsReq) {
+          finalActions = applyActions([...mergedServerActions, ...localActions]);
+          commitFinal({
+            id: assistantId,
+            role: "assistant",
+            content: accText.trim() || "已处理完成。",
+            toolsUsed: accTools,
+            actions: finalActions,
+            mode: finalMode
+          });
+          return;
+        }
+
+        // 执行大模型自主决策调用的本地客户端工具，再把结果回传给大模型继续推理
+        const calls = Array.isArray(clientToolsReq.clientCalls) ? clientToolsReq.clientCalls : [];
+        const localResults = await Promise.all(
+          calls.map(async (tc) => {
+            const fnName = tc?.name || "";
+            const label = TOOL_LABEL[fnName] || fnName;
+            curStatus = CLIENT_TOOL_STATUS[fnName] || `正在执行：${label}…`;
+            if (label && !accTools.includes(label)) {
+              accTools = [...accTools, label];
+            }
             scheduleFlush();
-          }
-        } else if (ev.type === "delta" && typeof ev.text === "string") {
-          accText += ev.text;
-          curStatus = "";
-          scheduleFlush();
-        } else if (ev.type === "done") {
-          if (Array.isArray(ev.toolsUsed) && ev.toolsUsed.length) {
-            accTools = [...new Set([...accTools, ...ev.toolsUsed])];
-          }
-          finalActions = applyActions(ev.actions || []);
-          finalMode = ev.mode || "llm";
-        } else if (ev.type === "error") {
-          throw new Error(ev.error || "AI 助手返回异常");
-        }
-      };
+            let fnArgs = {};
+            try {
+              fnArgs = tc?.arguments ? JSON.parse(tc.arguments) : {};
+            } catch {}
+            const result = await executeClientTool(fnName, fnArgs, localActions, accTools, { api, cxState });
+            return {
+              role: "tool",
+              tool_call_id: tc.id,
+              content: JSON.stringify(result)
+            };
+          })
+        );
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) !== -1) {
-          handleEventLine(buf.slice(0, nl));
-          buf = buf.slice(nl + 1);
-        }
+        curStatus = "正在整理工具查询结果…";
+        scheduleFlush();
+
+        loopMsgs = [
+          ...loopMsgs,
+          clientToolsReq.assistantMessage,
+          ...(Array.isArray(clientToolsReq.serverResults) ? clientToolsReq.serverResults : []),
+          ...localResults
+        ];
       }
-      buf += decoder.decode();
-      if (buf.trim()) handleEventLine(buf);
 
+      finalActions = applyActions([...mergedServerActions, ...localActions]);
       commitFinal({
         id: assistantId,
         role: "assistant",
-        content: accText.trim() || "已处理完成。",
+        content: accText.trim() || "已完成相关工具查询，如需更详细信息请换个问法再试。",
         toolsUsed: accTools,
         actions: finalActions,
         mode: finalMode
@@ -772,13 +921,40 @@ export function AiAssistantPanel({
     }
   };
 
+  const handlePickDoc = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setDocLoading(true);
+    try {
+      const parsed = await readDocumentFile(file);
+      setAttachedDoc(parsed);
+      onNotify?.("ok", `已读取「${parsed.name}」（${parsed.charCount} 字）`);
+    } catch (err) {
+      onNotify?.("warn", err?.message || "读取文档失败");
+    } finally {
+      setDocLoading(false);
+    }
+  };
+
   const sendMessage = async (rawText) => {
-    const text = String(rawText !== undefined ? rawText : input).trim();
-    if (!text || sending) return;
+    const typed = String(rawText !== undefined ? rawText : input).trim();
+    const doc = rawText !== undefined ? null : attachedDoc;
+    if ((!typed && !doc) || sending) return;
+    const text = typed || "请阅读并总结这份文档的核心内容";
     setEditingId(null);
     setHistoryOpen(false);
-    const userMsg = { id: "u-" + Date.now(), role: "user", content: text };
+    const userMsg = doc
+      ? {
+          id: "u-" + Date.now(),
+          role: "user",
+          content: text,
+          attachment: { name: doc.name, ext: doc.ext, charCount: doc.charCount, truncated: doc.truncated },
+          docText: doc.text
+        }
+      : { id: "u-" + Date.now(), role: "user", content: text };
     setInput("");
+    if (doc) setAttachedDoc(null);
     await runAgentStream(activeSession.id, [...messages, userMsg]);
   };
 
@@ -840,6 +1016,34 @@ export function AiAssistantPanel({
       return rest;
     });
   };
+
+  const handleDownloadDocx = useCallback(async (act) => {
+    if (!act?.base64) return;
+    const filename = act.filename || "文档.docx";
+    if (api?.saveBinaryFile) {
+      try {
+        const res = await api.saveBinaryFile({ filename, base64: act.base64 });
+        if (res?.ok) onNotify?.("ok", `已保存「${filename}」`);
+        else if (!res?.canceled) onNotify?.("warn", res?.error || "保存文档失败");
+        return;
+      } catch {}
+    }
+    try {
+      const bytes = base64ToUint8(act.base64);
+      const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      onNotify?.("ok", `已开始下载「${filename}」`);
+    } catch {
+      onNotify?.("warn", "下载文档失败，请重试");
+    }
+  }, [api, onNotify]);
 
   const handleCopyCode = useCallback((code) => copyText(code, api), [api]);
 
@@ -1070,6 +1274,8 @@ export function AiAssistantPanel({
                   onDelete={deleteMessage}
                   onNavigate={onNavigate}
                   onOpenCompare={onOpenCompare}
+                  onOpenCx={onOpenCx}
+                  onDownloadDocx={handleDownloadDocx}
                   onOpenUrl={onOpenUrl}
                   onCopyCode={handleCopyCode}
                 />
@@ -1108,7 +1314,42 @@ export function AiAssistantPanel({
           )}
         </div>
 
+        {attachedDoc && (
+          <div className="ai-doc-bar">
+            <div className="ai-doc-chip">
+              <Icon name="note" size={13}/>
+              <strong>{attachedDoc.name}</strong>
+              <span>{attachedDoc.charCount} 字{attachedDoc.truncated ? "（已截取）" : ""}</span>
+              <button
+                type="button"
+                className="ai-doc-remove"
+                aria-label="移除文档"
+                onClick={() => setAttachedDoc(null)}
+              >
+                <Icon name="close" size={12}/>
+              </button>
+            </div>
+          </div>
+        )}
+
         <form className="ai-composer" onSubmit={(e) => { e.preventDefault(); sendMessage(); }}>
+          <input
+            ref={docInputRef}
+            type="file"
+            accept=".docx,.txt,.md,.csv,.json,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+            style={{ display: "none" }}
+            onChange={handlePickDoc}
+          />
+          <button
+            type="button"
+            className={"ai-attach-btn" + (attachedDoc ? " has-doc" : "")}
+            disabled={sending || docLoading}
+            title="上传 Word (.docx) 或文本文档"
+            aria-label="上传文档"
+            onClick={() => docInputRef.current?.click()}
+          >
+            {docLoading ? <Spinner size={14}/> : <Icon name="paperclip" size={16}/>}
+          </button>
           <textarea
             ref={composerRef}
             rows={1}
@@ -1123,7 +1364,7 @@ export function AiAssistantPanel({
               <Icon name="stop" size={14}/>
             </button>
           ) : (
-            <button type="submit" className="ai-send-btn" disabled={!input.trim()} title="发送" aria-label="发送">
+            <button type="submit" className="ai-send-btn" disabled={!input.trim() && !attachedDoc} title="发送" aria-label="发送">
               <Icon name="send" size={15}/>
             </button>
           )}

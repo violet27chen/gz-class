@@ -320,26 +320,42 @@ public final class MainActivity extends Activity {
                 pendingFileChooser = filePathCallback;
                 try {
                     boolean allowVideo = false;
+                    boolean allowDoc = false;
                     if (fileChooserParams != null) {
                         String[] accepts = fileChooserParams.getAcceptTypes();
                         if (accepts != null) {
                             for (String a : accepts) {
-                                if (a != null && (a.toLowerCase(Locale.ROOT).contains("video") || a.toLowerCase(Locale.ROOT).contains(".mp4") || a.toLowerCase(Locale.ROOT).contains(".webm") || a.toLowerCase(Locale.ROOT).contains(".mov"))) {
+                                if (a == null) continue;
+                                String low = a.toLowerCase(Locale.ROOT);
+                                if (low.contains("video") || low.contains(".mp4") || low.contains(".webm") || low.contains(".mov")) {
                                     allowVideo = true;
-                                    break;
+                                }
+                                if (low.contains(".docx") || low.contains("wordprocessingml") || low.contains(".txt") || low.contains(".md") || low.contains("text/")) {
+                                    allowDoc = true;
                                 }
                             }
                         }
                     }
                     Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    if (allowVideo) {
+                    if (allowDoc) {
+                        intent.setType("*/*");
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "text/plain",
+                                "text/markdown",
+                                "text/csv",
+                                "application/json",
+                                "*/*"
+                        });
+                    } else if (allowVideo) {
                         intent.setType("*/*");
                         intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
                     } else {
                         intent.setType("image/*");
                     }
-                    startActivityForResult(Intent.createChooser(intent, allowVideo ? "选择图片或视频" : "选择图片"), REQ_FILE_CHOOSER);
+                    String chooserTitle = allowDoc ? "选择文档" : (allowVideo ? "选择图片或视频" : "选择图片");
+                    startActivityForResult(Intent.createChooser(intent, chooserTitle), REQ_FILE_CHOOSER);
                     return true;
                 } catch (Exception e) {
                     pendingFileChooser = null;
@@ -1229,6 +1245,7 @@ public final class MainActivity extends Activity {
             notifyObj.put("nextAlarm", ClassReminderReceiver.describeNextAlarm(this, snap, notifyEnabled));
             state.put("notify", notifyObj);
             state.put("update", buildUpdateObj());
+            state.put("chaoxing", new ChaoxingClient(this, currentCxAccountKey()).publicState());
             state.put("auth", auth);
 
             final String payload = state.toString();
@@ -2089,9 +2106,20 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void openUpdateUrl(String url) {
             String u = url == null ? "" : url.trim();
-            if (!u.startsWith("https://class.violet27chen.com/") && !u.startsWith("https://cnb.cool/comfyui27/gz-class/") && !u.startsWith("https://github.com/violet27chen/gz-class/")) {
-                return;
+            boolean allowed = u.startsWith("https://class.violet27chen.com/")
+                    || u.startsWith("https://cnb.cool/comfyui27/gz-class/")
+                    || u.startsWith("https://github.com/violet27chen/gz-class/");
+            if (!allowed && (u.startsWith("https://") || u.startsWith("http://"))) {
+                try {
+                    String host = Uri.parse(u).getHost();
+                    if (host != null) {
+                        String h = host.toLowerCase(Locale.ROOT);
+                        allowed = h.equals("chaoxing.com") || h.endsWith(".chaoxing.com")
+                                || h.equals("cldisk.com") || h.endsWith(".cldisk.com");
+                    }
+                } catch (Exception ignored) { }
             }
+            if (!allowed) return;
             mainHandler.post(() -> {
                 try {
                     Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(u));
@@ -2140,9 +2168,73 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void cxCall(String reqId, String action, String payloadJson) {
+            final String rid = reqId == null ? "" : reqId;
+            final String act = action == null ? "" : action;
+            final String raw = payloadJson == null ? "{}" : payloadJson;
+            new Thread(() -> {
+                JSONObject res = new JSONObject();
+                try {
+                    ChaoxingClient cx = new ChaoxingClient(MainActivity.this, currentCxAccountKey());
+                    JSONObject p = new JSONObject(raw.isEmpty() ? "{}" : raw);
+                    if ("state".equals(act)) {
+                        res.put("ok", true);
+                        res.put("state", cx.publicState());
+                    } else if ("login".equals(act)) {
+                        res = cx.login(p.optString("phone", ""), p.optString("password", ""));
+                        if (res.optBoolean("ok", false)) publish();
+                    } else if ("logout".equals(act)) {
+                        res = cx.logout();
+                        publish();
+                    } else if ("courses".equals(act)) {
+                        res = cx.syncCourses();
+                        if (res.optBoolean("ok", false)) publish();
+                    } else if ("detail".equals(act)) {
+                        res = cx.getCourseDetail(p.optString("courseId", ""), p.optString("classId", ""), p.optString("cpi", ""));
+                    } else if ("materials".equals(act)) {
+                        res = cx.getCourseMaterials(p.optString("courseId", ""), p.optString("classId", ""), p.optString("cpi", ""), p.optString("dataId", "0"), p.optString("enc", ""), p.optString("folderUrl", ""));
+                    } else if ("taskDetail".equals(act)) {
+                        res = cx.getTaskDetail(p.optString("kind", ""), p.optInt("activeType", 0), p.optString("rawId", ""), p.optString("url", ""), p.optString("courseId", ""), p.optString("classId", ""), p.optString("cpi", ""), p.optString("title", ""));
+                    } else if ("readFile".equals(act)) {
+                        res = cx.readFileText(p.optString("url", ""), p.optString("objectId", ""), p.optString("name", ""));
+                    } else if ("downloadFile".equals(act)) {
+                        res = cx.downloadFileBase64(p.optString("url", ""), p.optString("objectId", ""), p.optString("name", ""));
+                    } else {
+                        res.put("ok", false);
+                        res.put("error", "未知学习通操作");
+                    }
+                } catch (Exception e) {
+                    try {
+                        res.put("ok", false);
+                        res.put("error", e.getMessage() != null ? e.getMessage() : "学习通请求失败");
+                    } catch (Exception ignored) { }
+                }
+                final String js = "window.__gzPushCxResult&&window.__gzPushCxResult("
+                    + JSONObject.quote(rid) + "," + res.toString() + ");";
+                mainHandler.post(() -> {
+                    try {
+                        if (webView != null) webView.evaluateJavascript(js, null);
+                    } catch (Exception ignored) { }
+                });
+            }, "gz-cx-worker").start();
+        }
+
+        @JavascriptInterface
         public void clearToast() {
             toast = null;
             publish();
         }
+    }
+
+    private String currentCxAccountKey() {
+        String u = client != null ? client.getSavedUsername() : "";
+        if (u != null && !u.trim().isEmpty()) return u.trim();
+        try {
+            if (saved != null && !saved.isNull("Student")) {
+                String sid = saved.optJSONObject("Student").optString("Id", "");
+                if (!sid.trim().isEmpty()) return sid.trim();
+            }
+        } catch (Exception ignored) { }
+        return "local";
     }
 }

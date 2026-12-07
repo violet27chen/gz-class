@@ -283,12 +283,22 @@ export function safeApi() {
   if(raw) return raw;
   const noop=()=>{};
   return {
-    onState:()=>noop, ready:noop, sync:noop, online:noop, checkIntranet:noop,
+    onState:()=>noop, onClosePrompt:()=>noop, resolveClose:noop, ready:noop, sync:noop, online:noop, checkIntranet:noop,
     login:noop, refreshCaptcha:noop, cancelLogin:noop, logout:noop, clearTimetable:noop,
     startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop,
     updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop,
     clearCalendarNow:noop, saveIcsFile:null, savePngFile:null, checkUpdate:noop, installUpdate:noop, ignoreUpdate:noop,
-    openUpdateUrl:noop, copyText:null, speakNav:null, stopNavVoice:null, setKeepScreenOn:noop, clearToast:noop
+    openUpdateUrl:noop, copyText:null, speakNav:null, stopNavVoice:null, setKeepScreenOn:noop, clearToast:noop,
+    cxGetState:()=>Promise.resolve({ok:true,state:{loggedIn:false,phone:"",uid:"",courses:[],updatedAt:0}}),
+    cxLogin:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    cxLogout:()=>Promise.resolve({ok:true,state:{loggedIn:false,phone:"",uid:"",courses:[],updatedAt:0}}),
+    cxSyncCourses:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    cxCourseDetail:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    cxCourseMaterials:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    cxTaskDetail:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    cxReadFile:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    cxDownloadFile:()=>Promise.resolve({ok:false,error:"当前环境不支持学习通直连"}),
+    saveBinaryFile:null
   };
 }
 

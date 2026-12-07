@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, net, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, Tray, powerMonitor, safeStorage, shell } = require("electron");
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
@@ -14,6 +14,7 @@ const {
   shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate,
   detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript, downloadUpdateBinary
 } = require("./updater.cjs");
+const { createChaoxingClient } = require("./chaoxingClient.cjs");
 
 app.setAppUserModelId("com.guangzhi.schedule");
 
@@ -40,9 +41,129 @@ let reminderTimer = null;
 let isQuitting = false;
 let dataDir = "";
 
-let notifyConfig = { enabled: true, closeToTray: true, autoStart: false };
+let notifyConfig = { enabled: true, closeToTray: true, closeAction: "ask", autoStart: false };
 let notifiedSet = new Set();
 let updateConfig = { lastAutoCheckAt: 0, ignoredVersion: "", cachedRemote: null };
+let cxStoreCache = null; // { byAccount: { [acct]: { phone, password, uid, cookies, courses, updatedAt } } }
+let cxClient = null;
+let cxClientAcct = "";
+
+function getCxFetch() {
+  return typeof net?.fetch === "function" ? net.fetch.bind(net) : globalThis.fetch;
+}
+
+function currentCxAccountKey() {
+  return String(client?.savedUsername || saved?.Student?.Id || "local").trim() || "local";
+}
+
+function loadCxStore() {
+  if (cxStoreCache !== null) return cxStoreCache;
+  try {
+    const raw = store?.readJson("chaoxing.bin");
+    if (raw && typeof raw === "object") {
+      if (raw.byAccount && typeof raw.byAccount === "object") {
+        cxStoreCache = raw;
+      } else if (raw.cookies) {
+        cxStoreCache = { byAccount: { [currentCxAccountKey()]: raw } };
+      } else {
+        cxStoreCache = { byAccount: {} };
+      }
+    } else {
+      cxStoreCache = { byAccount: {} };
+    }
+  } catch {
+    cxStoreCache = { byAccount: {} };
+  }
+  return cxStoreCache;
+}
+
+function loadCxSession() {
+  const acct = currentCxAccountKey();
+  const s = loadCxStore().byAccount[acct] || null;
+  if (s?.cookies && (!cxClient || cxClientAcct !== acct)) {
+    cxClient = createChaoxingClient({ fetchImpl: getCxFetch(), initialCookies: s.cookies });
+    cxClientAcct = acct;
+  } else if (!s?.cookies && cxClientAcct === acct) {
+    cxClient = null;
+    cxClientAcct = "";
+  }
+  return s;
+}
+
+function saveCxSession(next) {
+  const acct = currentCxAccountKey();
+  const map = loadCxStore();
+  if (next) {
+    map.byAccount[acct] = next;
+  } else {
+    delete map.byAccount[acct];
+    if (cxClientAcct === acct) {
+      cxClient = null;
+      cxClientAcct = "";
+    }
+  }
+  cxStoreCache = map;
+  try {
+    if (Object.keys(map.byAccount).length) store?.writeJson("chaoxing.bin", map);
+    else store?.remove("chaoxing.bin");
+  } catch {}
+}
+
+function publicCxState() {
+  const acct = currentCxAccountKey();
+  const s = loadCxSession();
+  if (!s || !s.cookies) return { loggedIn: false, accountKey: acct, phone: "", uid: "", courses: [], updatedAt: 0 };
+  return {
+    loggedIn: true,
+    accountKey: acct,
+    phone: s.phone || "",
+    uid: s.uid || "",
+    courses: Array.isArray(s.courses) ? s.courses : [],
+    updatedAt: Number(s.updatedAt || 0)
+  };
+}
+
+async function ensureCxClient() {
+  const acct = currentCxAccountKey();
+  const s = loadCxSession();
+  if (!s || !s.cookies) throw new Error("请先登录学习通账号");
+  if (!cxClient || cxClientAcct !== acct) {
+    cxClient = createChaoxingClient({ fetchImpl: getCxFetch(), initialCookies: s.cookies });
+    cxClientAcct = acct;
+  }
+  return cxClient;
+}
+
+async function withCxAutoRelogin(fn) {
+  const c = await ensureCxClient();
+  try {
+    return await fn(c);
+  } catch (err) {
+    const msg = String(err?.message || "");
+    const s = loadCxSession();
+    if (/失效|重新登录|401|403/.test(msg) && s?.phone && s?.password) {
+      const fresh = createChaoxingClient({ fetchImpl: getCxFetch() });
+      const res = await fresh.login({ phone: s.phone, password: s.password });
+      cxClient = fresh;
+      cxClientAcct = currentCxAccountKey();
+      saveCxSession({ ...s, uid: res.uid, cookies: res.cookies });
+      return await fn(fresh);
+    }
+    throw err;
+  }
+}
+
+async function syncCxCoursesInBg() {
+  if (!publicCxState().loggedIn) return;
+  try {
+    const courses = await withCxAutoRelogin((c) => c.getCourses());
+    const s = loadCxSession();
+    if (s) {
+      saveCxSession({ ...s, cookies: cxClient.getCookies(), courses, updatedAt: Date.now() });
+      publish();
+    }
+  } catch {}
+}
 let updateChecking = false;
 let manualUpdatePending = false;
 let updateDialogNonce = 0;
@@ -184,9 +305,13 @@ function loadNotifyConfig() {
   const loaded = readPlainCache("notify.config.json");
   const sysAuto = readSystemAutoStart();
   if (loaded && typeof loaded === "object") {
+    const validAction = ["ask", "tray", "quit"].includes(loaded.closeAction)
+      ? loaded.closeAction
+      : "ask";
     notifyConfig = {
       enabled: loaded.enabled !== false,
       closeToTray: loaded.closeToTray !== false,
+      closeAction: validAction,
       autoStart: typeof loaded.autoStart === "boolean" ? loaded.autoStart : sysAuto
     };
   } else {
@@ -226,7 +351,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.0.5";
+  const cur = app.getVersion ? app.getVersion() : "0.0.6";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
@@ -438,9 +563,21 @@ async function runUpdateCheck(manual = false) {
 
 function isAllowedUpdateUrl(url) {
   const u = String(url || "").trim();
-  return u.startsWith("https://class.violet27chen.com/")
+  if (
+    u.startsWith("https://class.violet27chen.com/")
     || u.startsWith("https://cnb.cool/comfyui27/gz-class/")
-    || u.startsWith("https://github.com/violet27chen/gz-class/");
+    || u.startsWith("https://github.com/violet27chen/gz-class/")
+  ) return true;
+  try {
+    const parsed = new URL(u);
+    const host = parsed.hostname.toLowerCase();
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && (
+      host === "chaoxing.com" || host.endsWith(".chaoxing.com")
+      || host === "cldisk.com" || host.endsWith(".cldisk.com")
+    );
+  } catch {
+    return false;
+  }
 }
 
 function showMainWindow() {
@@ -566,8 +703,15 @@ function buildState() {
       error: shareError
     },
     toast,
-    notify: { enabled: notifyConfig.enabled, closeToTray: notifyConfig.closeToTray, autoStart: notifyConfig.autoStart, platform: "desktop" },
+    notify: {
+      enabled: notifyConfig.enabled,
+      closeToTray: notifyConfig.closeToTray,
+      closeAction: notifyConfig.closeAction || "ask",
+      autoStart: notifyConfig.autoStart,
+      platform: "desktop"
+    },
     update: buildUpdateState(),
+    chaoxing: publicCxState(),
     auth: {
       busy: authBusy,
       error: authError,
@@ -714,6 +858,7 @@ async function sync(isAuto = false) {
     status = "已同步 · 每 1 小时自动检查调课";
     try { client.persistSession(); } catch { status = "课表已更新，但会话缓存写入失败。"; }
     await pushSharedUpdateIfNeeded(next);
+    syncCxCoursesInBg().catch(() => {});
   } catch (err) {
     if (err instanceof SignInRequired) {
       needsLogin = true;
@@ -958,6 +1103,8 @@ function logout() {
   if (shareConfig.publishEnabled && shareConfig.publishKey) {
     deleteShared(shareConfig.publishKey, { token: shareConfig.publishToken }).catch(() => {});
   }
+  cxClient = null;
+  cxClientAcct = "";
   client.clearAuth();
   store.remove("timetable.bin");
   removePlainCache("timetable.cache.json");
@@ -1085,9 +1232,24 @@ function createWindow() {
   win.loadFile(htmlPath);
 
   win.on("close", e => {
-    if (!isQuitting && !headlessTest && notifyConfig.closeToTray && notifyConfig.enabled && tray) {
+    if (isQuitting || headlessTest) return;
+    const action = notifyConfig.closeAction || "ask";
+    if (action === "tray") {
       e.preventDefault();
+      if (!tray) setupTray();
       win.hide();
+      return;
+    }
+    if (action === "quit") {
+      isQuitting = true;
+      return;
+    }
+    e.preventDefault();
+    try {
+      win.webContents.send("gz:closePrompt");
+    } catch {
+      isQuitting = true;
+      app.quit();
     }
   });
 
@@ -1155,7 +1317,12 @@ app.whenReady().then(() => {
   ipcMain.on("gz:updateNotify", safeRun((_, payload) => {
     if (payload && typeof payload === "object") {
       if (typeof payload.enabled === "boolean") notifyConfig.enabled = payload.enabled;
-      if (typeof payload.closeToTray === "boolean") notifyConfig.closeToTray = payload.closeToTray;
+      if (["ask", "tray", "quit"].includes(payload.closeAction)) {
+        notifyConfig.closeAction = payload.closeAction;
+        notifyConfig.closeToTray = payload.closeAction === "tray";
+      } else if (typeof payload.closeToTray === "boolean") {
+        notifyConfig.closeToTray = payload.closeToTray;
+      }
       if (typeof payload.autoStart === "boolean") {
         notifyConfig.autoStart = payload.autoStart;
         applyAutoStart(notifyConfig.autoStart);
@@ -1163,6 +1330,25 @@ app.whenReady().then(() => {
       persistNotifyConfig();
       checkReminders();
       publish();
+    }
+  }));
+  ipcMain.on("gz:resolveClose", safeRun((_, payload) => {
+    const act = payload?.action === "tray" ? "tray" : "quit";
+    if (payload?.remember) {
+      notifyConfig.closeAction = act;
+      notifyConfig.closeToTray = act === "tray";
+      persistNotifyConfig();
+      publish();
+    }
+    if (act === "tray") {
+      if (!tray) setupTray();
+      if (win && !win.isDestroyed()) win.hide();
+    } else {
+      isQuitting = true;
+      if (timer) { clearInterval(timer); timer = null; }
+      if (reminderTimer) { clearInterval(reminderTimer); reminderTimer = null; }
+      if (tray) { try { tray.destroy(); } catch {} tray = null; }
+      app.quit();
     }
   }));
   ipcMain.on("gz:testNotify", safeRun(() => sendTestNotification()));
@@ -1184,6 +1370,107 @@ app.whenReady().then(() => {
     try { clipboard.writeText(String(text || "")); } catch {}
   }));
   ipcMain.on("gz:clearToast", safeRun(() => { toast = null; publish(); }));
+
+  ipcMain.handle("gz:cxGetState", async () => ({ ok: true, state: publicCxState() }));
+  ipcMain.handle("gz:cxLogin", async (_, payload) => {
+    try {
+      const phone = String(payload?.phone || "").trim();
+      const password = String(payload?.password || "");
+      const fresh = createChaoxingClient({ fetchImpl: getCxFetch() });
+      const loginRes = await fresh.login({ phone, password });
+      const courses = await fresh.getCourses().catch(() => []);
+      cxClient = fresh;
+      cxClientAcct = currentCxAccountKey();
+      saveCxSession({
+        phone,
+        password,
+        uid: loginRes.uid,
+        cookies: fresh.getCookies(),
+        courses,
+        updatedAt: Date.now()
+      });
+      publish();
+      return { ok: true, state: publicCxState() };
+    } catch (err) {
+      return { ok: false, error: err?.message || "学习通登录失败" };
+    }
+  });
+  ipcMain.handle("gz:cxLogout", async () => {
+    saveCxSession(null);
+    publish();
+    return { ok: true, state: publicCxState() };
+  });
+  ipcMain.handle("gz:cxSyncCourses", async () => {
+    try {
+      const courses = await withCxAutoRelogin((c) => c.getCourses());
+      const s = loadCxSession();
+      if (s) {
+        saveCxSession({ ...s, cookies: cxClient.getCookies(), courses, updatedAt: Date.now() });
+      }
+      publish();
+      return { ok: true, state: publicCxState() };
+    } catch (err) {
+      return { ok: false, error: err?.message || "同步学习通课程失败" };
+    }
+  });
+  ipcMain.handle("gz:cxCourseDetail", async (_, payload) => {
+    try {
+      const detail = await withCxAutoRelogin((c) => c.getCourseDetail(payload || {}));
+      return detail;
+    } catch (err) {
+      return { ok: false, error: err?.message || "获取课程进度与任务失败" };
+    }
+  });
+  ipcMain.handle("gz:cxCourseMaterials", async (_, payload) => {
+    try {
+      const res = await withCxAutoRelogin((c) => c.getCourseMaterials(payload || {}));
+      return res;
+    } catch (err) {
+      return { ok: false, error: err?.message || "获取目录资料失败" };
+    }
+  });
+  ipcMain.handle("gz:cxTaskDetail", async (_, payload) => {
+    try {
+      const res = await withCxAutoRelogin((c) => c.getTaskDetail(payload || {}));
+      return res;
+    } catch (err) {
+      return { ok: false, error: err?.message || "获取任务详情失败" };
+    }
+  });
+  ipcMain.handle("gz:cxReadFile", async (_, payload) => {
+    try {
+      const res = await withCxAutoRelogin((c) => c.readFileText(payload || {}));
+      return res;
+    } catch (err) {
+      return { ok: false, error: err?.message || "读取学习通文件失败" };
+    }
+  });
+  ipcMain.handle("gz:cxDownloadFile", async (_, payload) => {
+    try {
+      const res = await withCxAutoRelogin((c) => c.downloadFileBase64(payload || {}));
+      return res;
+    } catch (err) {
+      return { ok: false, error: err?.message || "拉取学习通文件失败" };
+    }
+  });
+  ipcMain.handle("gz:saveBinaryFile", async (_, payload) => {
+    try {
+      const name = String(payload?.filename || "文档.docx").replace(/[<>:"/\\|?*]+/g, "_");
+      const b64 = String(payload?.base64 || "");
+      if (!b64) return { ok: false, error: "文件内容为空" };
+      const res = await dialog.showSaveDialog(win || undefined, {
+        title: "保存 Word 文档",
+        defaultPath: path.join(app.getPath("downloads"), name),
+        filters: [{ name: "Word 文档", extensions: ["docx"] }, { name: "所有文件", extensions: ["*"] }]
+      });
+      if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(res.filePath, Buffer.from(b64, "base64"));
+      shell.showItemInFolder(res.filePath);
+      return { ok: true, filePath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err?.message || "保存文件失败" };
+    }
+  });
 
   createWindow();
   setupTray();

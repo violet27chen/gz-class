@@ -423,8 +423,8 @@ export function StatsDialog({ lessons, currentWeek, nowDay = 0, displayNameFor, 
 
 // ==================== 3. 课表一键生成高清长图 / 锁屏壁纸 ====================
 export function PosterDialog({
-  weekTitle, subtitle, visibleDayIndices, dates, rows, columns,
-  colorFor, displayNameFor, wallpaper, cardStyle, api, close, onNotify
+  weekTitle, subtitle, visibleDayIndices, dates, rows, columns, breaks, nowDate,
+  colorFor, displayNameFor, cardBgFor, roomInfoFor, wallpaper, layout, palette, themeMode, cardStyle, api, close, onNotify
 }) {
   const [mode, setMode] = useState("sheet"); // "sheet" | "lockscreen"
   const [previewUrl, setPreviewUrl] = useState("");
@@ -441,17 +441,22 @@ export function PosterDialog({
       dates,
       rows,
       columns,
+      breaks,
+      nowDate,
       colorFor,
       displayNameFor,
+      cardBgFor,
+      roomInfoFor,
       wallpaper,
-      cardStyle
+      layout,
+      cardStyle: layout?.cardStyle || cardStyle
     }).then((url) => {
       if (!cancelled) { setPreviewUrl(url); setBusy(false); }
     }).catch(() => {
       if (!cancelled) setBusy(false);
     });
     return () => { cancelled = true; };
-  }, [mode, weekTitle, subtitle, visibleDayIndices, dates, rows, columns, wallpaper, cardStyle]);
+  }, [mode, weekTitle, subtitle, visibleDayIndices, dates, rows, columns, breaks, nowDate, wallpaper, layout, palette, themeMode, cardStyle]);
 
   function handleSave() {
     if (!previewUrl) return;

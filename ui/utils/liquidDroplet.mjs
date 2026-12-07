@@ -165,6 +165,7 @@ function attachTrack(track) {
     droplet.style.setProperty("--lg-sy", sy.toFixed(3));
     droplet.style.setProperty("--lg-spec", `${specPct.toFixed(1)}%`);
     droplet.classList.add("is-ready");
+    track.classList.add("lg-has-ready");
   }
 
   function startLoop() {
@@ -261,6 +262,7 @@ function attachTrack(track) {
     const { tr, rects } = measureMetrics();
     if (!tr.width || !rects.length) {
       droplet.classList.remove("is-ready");
+      track.classList.remove("lg-has-ready");
       return;
     }
     state.trackRect = tr;
@@ -270,6 +272,7 @@ function attachTrack(track) {
     const item = rects.find((r) => r.el === active);
     if (!item) {
       droplet.classList.remove("is-ready");
+      track.classList.remove("lg-has-ready");
       return;
     }
 
@@ -322,6 +325,9 @@ function attachTrack(track) {
       } catch {}
     }
 
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
     window.removeEventListener("blur", onWindowBlur);
     track.classList.remove("lg-is-dragging", "lg-is-pressing");
     droplet.classList.remove("is-dragging", "is-pressing");
@@ -407,8 +413,11 @@ function attachTrack(track) {
       state.targetW = pressedItem.width;
     }
 
-    track.classList.add("lg-is-pressing");
+    track.classList.add("lg-is-pressing", "lg-has-ready");
     droplet.classList.add("is-pressing", "is-ready");
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("blur", onWindowBlur);
     startLoop();
   }
@@ -417,14 +426,9 @@ function attachTrack(track) {
     if (!state.pressing || e.pointerId !== state.pointerId) return;
 
     const dx = e.clientX - state.startX;
-    const dy = e.clientY - state.startY;
 
     if (!state.dragging) {
-      if (e.pointerType === "touch" && Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
-        endDrag(false);
-        return;
-      }
-      if (Math.abs(dx) < 4) return;
+      if (Math.abs(dx) < 5) return;
 
       state.dragging = true;
       track.classList.add("lg-is-dragging");
@@ -464,10 +468,14 @@ function attachTrack(track) {
     }
   }
 
+  function onTouchMoveGuard(e) {
+    if (state.pressing || state.dragging) {
+      if (e.cancelable) e.preventDefault();
+    }
+  }
+
   track.addEventListener("pointerdown", onPointerDown);
-  track.addEventListener("pointermove", onPointerMove);
-  track.addEventListener("pointerup", onPointerUp);
-  track.addEventListener("pointercancel", onPointerCancel);
+  track.addEventListener("touchmove", onTouchMoveGuard, { passive: false });
   track.addEventListener("lostpointercapture", onLostCapture);
   track.addEventListener("click", onClickCapture, true);
 
@@ -516,12 +524,11 @@ function attachTrack(track) {
     mo.disconnect();
     ro?.disconnect();
     track.removeEventListener("pointerdown", onPointerDown);
-    track.removeEventListener("pointermove", onPointerMove);
-    track.removeEventListener("pointerup", onPointerUp);
-    track.removeEventListener("pointercancel", onPointerCancel);
+    track.removeEventListener("touchmove", onTouchMoveGuard);
     track.removeEventListener("lostpointercapture", onLostCapture);
     track.removeEventListener("click", onClickCapture, true);
     droplet.remove();
+    track.classList.remove("lg-has-ready");
     delete track.dataset.lgTrack;
     instances.delete(track);
     attachedTracks.delete(track);

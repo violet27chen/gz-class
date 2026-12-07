@@ -5,7 +5,7 @@ export function MobileMeView({
   avatarUrl, userInitial, isSharedMode, displayUser, student, snap, netShortText,
   avatarIdentity, share, notifyEnabled, themeSummary, hasLessons, hasCredentials,
   updated, onPickAvatar, onClearAvatar, onOpenAccount, onOpenShare, onOpenNotify,
-  onOpenTheme, onOpenCompare, onOpenStats, onOpenPoster, onCheckIntranet,
+  onOpenTheme, onOpenCompare, cxLoggedIn, onOpenCx, onOpenStats, onOpenPoster, onCheckIntranet,
   onExportIcs, onCheckUpdate, onOpenAbout, onClearTimetable, onLogout
 }) {
   return (
@@ -53,6 +53,10 @@ export function MobileMeView({
         <button type="button" className="pref-action" onClick={onOpenCompare}>
           <span><Icon name="users" size={16} />双人课表对比</span>
           <Icon name="right" size={14} />
+        </button>
+        <button type="button" className="pref-action" onClick={onOpenCx}>
+          <span><Icon name="book" size={16} />学习通</span>
+          <em>{cxLoggedIn ? "已登录" : "未登录"}<Icon name="right" size={14} /></em>
         </button>
         {hasLessons && (
           <button type="button" className="pref-action" onClick={onOpenStats}>

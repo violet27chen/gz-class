@@ -1,6 +1,12 @@
 // AI Provider Presets (2026 Latest Official Endpoints & Models), Local Config Storage,
 // and Direct OpenAI-Compatible Streaming Client for zero-proxy domestic low-latency replies.
 import { lessonsForView, weekday } from "../clock.mjs";
+import { matchChaoxingCourse, readCxBindings } from "../components/ChaoxingPanel.jsx";
+import { base64ToUint8, buildDocxBytes, editDocxInPlace, uint8ToBase64 } from "./docxBuilder.mjs";
+import {
+  getCachedCxDetail, getCachedCxFile, getCachedCxFolder, getCachedCxTask,
+  setCachedCxDetail, setCachedCxFile, setCachedCxFolder, setCachedCxTask
+} from "./cxCache.mjs";
 
 export const AI_CONFIG_KEY = "gz_ai_config_v1";
 
@@ -186,7 +192,8 @@ export function buildLocalSystemPrompt(ctx) {
   const bells = ctx?.bells && typeof ctx.bells === "object" ? ctx.bells : null;
 
   const lines = [
-    "你是「广职课表」的 AI 课表助手（广西职业技术大学），请用简洁、自然、准确的中文回答学生问题。需要导航、添加日程/考试、保存课程备注、查南宁校园天气、打开双人对比或读取好友共享链接时，请直接调用对应工具。",
+    "你是「广职课表」的 AI 课表助手（广西职业技术大学），请用简洁、自然、准确的中文回答学生问题。需要导航、添加日程/考试、保存课程备注、查南宁校园天气、查学习通课程/任务/章节进度/资料、打开双人对比或读取好友共享链接时，请直接调用对应工具。当用户附带 Word(.docx) 或文本文档内容时，请结合文档正文准确总结、提炼要点或回答问题。",
+    "【本校权威概况（用户默认即本校师生，问学校信息/简介/校训/地址/专业/学院时直接基于以下信息作答，无需反问校名）】\n- 学校全称：广西职业技术大学（简称广职大/广职，原广西职业技术学院），公办本科层次职业学校，学校标识码 4145011773，由广西壮族自治区人民政府领导管理。\n- 历史沿革：始建于 1965 年广西劳动大学，历经广西农学院热带作物分院、广西农垦职工大学、广西农工商职业大学；1998 年改制为广西职业技术学院；2026 年 5 月 28 日经教育部（教发函〔2026〕430号）批准正式升格设立广西职业技术大学。\n- 校训：以德立人、以技立业；办学特色：国家「双高计划」建设单位、国家优质高职院校、国家乡村振兴人才培养优质校，「以农为基、以工为主、农工融合」。\n- 地址与官网：广西南宁市江南区明阳大道 19 号（邮编 530226），占地约 2168.5 亩；官网 https://gxpu.edu.cn/ 。\n- 主要学院：农业工程学院、智能制造学院、大数据学院、商学院、物流学院、艺术设计学院、传媒学院、康养学院、马克思主义学院、通识教育学院等。\n- 首批职业本科专业（5个）：茶叶生产与应用技术、食品工程技术、现代物流管理、自动化技术与应用、数据安全技术与管理。\n- 校园主要建筑：1-4号教学楼（含2-1T/2T/3T阶梯教室）、实训楼、产教融合楼、图书馆、文体馆、田径场、食堂与宿舍区（支持校内步行导航）。",
     `当前真实北京时间：${dateStr} ${dayLabel} ${timeStr}${week > 0 ? `（当前为本学期第 ${week} 周）` : ""}。涉及今天、明天或本周课表时，必须严格以下方程序已精确过滤好的「今天 / 明天 / 本周真实课表」为准，绝不自行凭原始全学期列表重复拼接或臆测时间冲突。`
   ];
   const className = student.className || student.ClassName || "";
@@ -252,6 +259,14 @@ export function buildLocalSystemPrompt(ctx) {
       return `好友「${tag || "同学"}」本周(第${week || "?"}周)真实课程(${fl.length}条): ` + (fl.length ? fl.map((l) => `${l.Day || ""}${l.Period || ""} ${l.Name || ""}`).join("; ") : "本周无课");
     });
     lines.push("已保存的好友/舍友本周课表：\n" + fSummary.join("\n"));
+  }
+  const cx = ctx?.chaoxing;
+  if (cx?.loggedIn) {
+    const cxCourses = Array.isArray(cx.courses) ? cx.courses : [];
+    const listStr = cxCourses.slice(0, 40).map((c) => `${c.name}${c.teacher ? `(${c.teacher})` : ""}`).join("、");
+    lines.push(`【学习通状态】已登录，已同步 ${cxCourses.length} 门学习通课程：${listStr || "暂无"}。注意：当用户询问“今天要做什么、任务呢、作业呢、待办”或寻找“今天/本周的素材包、研讨包、课件、资料或任务”时，绝不要说“课表里没有作业/待办”！必须按当前日期（${dateStr}）主动调用 get_chaoxing_course_detail 查询今日课表对应课程及活跃学习通课程的任务与资料；对照今日发布/进行中的任务时间锁定对应专题目录，再连续调用 list_chaoxing_folder 展开至最终文件，直接给出具体路径和文件列表，不要只停留在顶层目录。查任务题目与分组成员用 get_chaoxing_task_detail；读文件用 read_chaoxing_file；编辑或生成 Word 文档用 generate_or_edit_docx。`);
+  } else {
+    lines.push("【学习通状态】尚未登录学习通。若用户询问学习通作业、任务点进度或课程资料，请调用 open_chaoxing_login 工具引导登录。");
   }
   return lines.join("\n\n");
 }
@@ -336,6 +351,116 @@ const CLIENT_AGENT_TOOLS = [
         required: ["shareUrlOrCode"]
       }
     }
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_chaoxing_courses",
+      description: "获取用户已同步的学习通全部课程列表",
+      parameters: { type: "object", properties: {} }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_chaoxing_course_detail",
+      description: "查询学习通指定课程的实时任务/作业、章节任务点进度与课程资料列表",
+      parameters: {
+        type: "object",
+        properties: {
+          courseName: { type: "string", description: "课程名称（支持模糊匹配，如 大学英语、思政课、程序设计）" }
+        },
+        required: ["courseName"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_chaoxing_task_detail",
+      description: "读取学习通指定课程中某个作业或课堂任务的具体题目内容、要求说明与附件列表",
+      parameters: {
+        type: "object",
+        properties: {
+          courseName: { type: "string", description: "课程名称" },
+          taskTitle: { type: "string", description: "任务或作业标题关键字（可选，不填则默认取最近一条进行中的任务）" }
+        },
+        required: ["courseName"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_chaoxing_folder",
+      description: "展开学习通课程资料中的指定子目录，查看其内部的最终文件与下级文件夹",
+      parameters: {
+        type: "object",
+        properties: {
+          courseName: { type: "string", description: "课程名称" },
+          dataId: { type: "string", description: "目录的 dataId" },
+          enc: { type: "string", description: "目录的 enc（可选）" },
+          folderUrl: { type: "string", description: "目录链接（可选）" }
+        },
+        required: ["courseName", "dataId"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_chaoxing_file",
+      description: "下载并读取学习通课程资料或任务附件中的 .docx / .pptx / .pdf / 文本文件正文内容，支持自动在子目录中按文件名查找，或直接传入 url/objectId",
+      parameters: {
+        type: "object",
+        properties: {
+          courseName: { type: "string", description: "课程名称（与 fileName 配合在目录及子目录中查找资料）" },
+          fileName: { type: "string", description: "资料或附件文件名关键字" },
+          url: { type: "string", description: "文件下载链接（可选）" },
+          objectId: { type: "string", description: "学习通文件 objectId（可选）" }
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_or_edit_docx",
+      description: "拉取学习通 .docx 原文件进行原地编辑（保留原格式），或根据用户意图重写/新建标准 Word (.docx) 文档并生成下载卡片发回给用户",
+      parameters: {
+        type: "object",
+        properties: {
+          filename: { type: "string", description: "输出的 .docx 文件名，如 调研报告_修改版.docx" },
+          title: { type: "string", description: "文档主标题（重写或新建模式使用）" },
+          content: { type: "string", description: "完整编辑后的正文内容（支持 # 标题、**加粗**、- 列表、Markdown 表格）" },
+          sourceCourseName: { type: "string", description: "原学习通课程名（原地编辑已有 .docx 时传入）" },
+          sourceFileName: { type: "string", description: "原学习通 .docx 文件名（原地编辑时传入）" },
+          sourceUrl: { type: "string", description: "原 .docx 下载链接（可选）" },
+          sourceObjectId: { type: "string", description: "原 .docx 的 objectId（可选）" },
+          replacements: {
+            type: "array",
+            description: "原地替换列表（保留原 Word 全部排版样式与图片），每项含 find 与 replace",
+            items: {
+              type: "object",
+              properties: {
+                find: { type: "string", description: "原文中要替换的精确文本" },
+                replace: { type: "string", description: "替换后的新文本" }
+              },
+              required: ["find", "replace"]
+            }
+          }
+        },
+        required: ["filename"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "open_chaoxing_login",
+      description: "当用户尚未登录学习通但想查作业、章节进度或资料时，生成一键打开学习通登录弹窗的按钮",
+      parameters: { type: "object", properties: {} }
+    }
   }
 ];
 
@@ -345,16 +470,33 @@ const WMO_TEXT = {
   80: "阵雨", 81: "中阵雨", 82: "大阵雨", 95: "雷阵雨", 96: "雷阵雨伴冰雹"
 };
 
-const TOOL_LABEL = {
+export const TOOL_LABEL = {
   open_campus_navigation: "校园导航",
   add_custom_lesson: "添加日程",
   save_course_note: "保存备注",
   get_campus_weather: "校园天气",
   open_compare_dialog: "双人对比",
-  fetch_shared_schedule: "共享课表"
+  fetch_shared_schedule: "共享课表",
+  get_chaoxing_courses: "学习通课程",
+  get_chaoxing_course_detail: "学习通详情",
+  list_chaoxing_folder: "展开资料目录",
+  get_chaoxing_task_detail: "学习通任务内容",
+  read_chaoxing_file: "读取学习通文件",
+  generate_or_edit_docx: "生成 Word 文档",
+  open_chaoxing_login: "登录学习通"
 };
 
-async function runClientTool(name, args, actions, toolsUsed) {
+export const CLIENT_TOOL_STATUS = {
+  get_chaoxing_courses: "正在获取学习通课程列表…",
+  get_chaoxing_course_detail: "正在查询学习通任务与资料…",
+  list_chaoxing_folder: "正在展开学习通资料目录…",
+  get_chaoxing_task_detail: "正在读取学习通任务详情…",
+  read_chaoxing_file: "正在读取学习通文件内容…",
+  generate_or_edit_docx: "正在生成/编辑 Word 文档…",
+  open_chaoxing_login: "正在准备学习通登录入口…"
+};
+
+export async function executeClientTool(name, args, actions, toolsUsed, runtime = {}) {
   const label = TOOL_LABEL[name] || name;
   if (!toolsUsed.includes(label)) toolsUsed.push(label);
 
@@ -453,6 +595,384 @@ async function runClientTool(name, args, actions, toolsUsed) {
     }
   }
 
+  if (name === "get_chaoxing_courses") {
+    const cx = runtime.cxState;
+    if (!cx?.loggedIn) {
+      actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
+      return { ok: false, error: "尚未登录学习通，请先登录学习通账号。" };
+    }
+    const courses = Array.isArray(cx.courses) ? cx.courses : [];
+    return {
+      ok: true,
+      count: courses.length,
+      courses: courses.slice(0, 60).map((c) => ({
+        name: c.name,
+        teacher: c.teacher || "",
+        courseId: c.courseId,
+        classId: c.classId
+      }))
+    };
+  }
+
+  if (name === "get_chaoxing_course_detail") {
+    const cx = runtime.cxState;
+    const api = runtime.api;
+    if (!cx?.loggedIn) {
+      actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
+      return { ok: false, error: "尚未登录学习通，请先登录学习通账号。" };
+    }
+    if (!api?.cxCourseDetail) {
+      return { ok: false, error: "当前环境不支持查询学习通课程详情。" };
+    }
+    const kw = String(args?.courseName || "").trim();
+    const courses = Array.isArray(cx.courses) ? cx.courses : [];
+    if (!courses.length) {
+      return { ok: false, error: "学习通课程列表为空，请先同步学习通课程。" };
+    }
+    const bindings = readCxBindings(cx.accountKey || "local");
+    let matched = matchChaoxingCourse({ Name: kw }, courses, bindings);
+    if (!matched && kw) {
+      const low = kw.toLowerCase();
+      matched = courses.find((c) => String(c.name || "").toLowerCase().includes(low)) || null;
+    }
+    if (!matched) {
+      return {
+        ok: false,
+        error: `未在学习通课程中找到「${kw}」`,
+        availableCourses: courses.slice(0, 20).map((c) => c.name)
+      };
+    }
+    try {
+      const acctKey = cx.accountKey || "local";
+      let res = getCachedCxDetail(acctKey, matched.courseId, matched.classId);
+      if (!res) {
+        res = await api.cxCourseDetail({
+          courseId: matched.courseId,
+          classId: matched.classId,
+          cpi: matched.cpi
+        });
+        if (res?.ok) setCachedCxDetail(acctKey, matched.courseId, matched.classId, res);
+      }
+      if (!res?.ok) return { ok: false, error: res?.error || "获取学习通数据失败" };
+      return {
+        ok: true,
+        course: { name: matched.name, teacher: matched.teacher || "" },
+        summary: res.summary || {},
+        tasks: (res.tasks || []).slice(0, 25).map((t) => ({
+          type: t.typeName,
+          kind: t.kind,
+          rawId: t.rawId || "",
+          title: t.title,
+          status: t.statusText,
+          active: t.status === "active",
+          time: t.timeText || "",
+          url: t.url || ""
+        })),
+        chapters: (res.chapters || []).slice(0, 40).map((ch) => ({
+          title: `${ch.label ? ch.label + " " : ""}${ch.name}`,
+          finishedJobs: ch.finishedJobs,
+          totalJobs: ch.totalJobs,
+          completed: ch.completed
+        })),
+        materials: (res.materials || []).slice(0, 30).map((m) => ({
+          name: m.name,
+          ext: m.isFolder ? "目录" : (m.ext || ""),
+          isFolder: Boolean(m.isFolder),
+          dataId: m.dataId || "",
+          enc: m.enc || "",
+          objectId: m.objectId || "",
+          size: m.sizeText || "",
+          time: m.dateText || "",
+          url: m.url || ""
+        }))
+      };
+    } catch (e) {
+      return { ok: false, error: e?.message || "查询学习通详情异常" };
+    }
+  }
+
+  if (name === "get_chaoxing_task_detail") {
+    const cx = runtime.cxState;
+    const api = runtime.api;
+    if (!cx?.loggedIn) {
+      actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
+      return { ok: false, error: "尚未登录学习通，请先登录学习通账号。" };
+    }
+    if (!api?.cxCourseDetail || !api?.cxTaskDetail) {
+      return { ok: false, error: "当前环境不支持读取学习通任务详情。" };
+    }
+    const kw = String(args?.courseName || "").trim();
+    const taskKw = String(args?.taskTitle || "").trim().toLowerCase();
+    const courses = Array.isArray(cx.courses) ? cx.courses : [];
+    const bindings = readCxBindings(cx.accountKey || "local");
+    let matched = matchChaoxingCourse({ Name: kw }, courses, bindings);
+    if (!matched && kw) {
+      matched = courses.find((c) => String(c.name || "").toLowerCase().includes(kw.toLowerCase())) || null;
+    }
+    if (!matched) return { ok: false, error: `未在学习通课程中找到「${kw}」` };
+    try {
+      const acctKey = cx.accountKey || "local";
+      let det = getCachedCxDetail(acctKey, matched.courseId, matched.classId);
+      if (!det) {
+        det = await api.cxCourseDetail({ courseId: matched.courseId, classId: matched.classId, cpi: matched.cpi });
+        if (det?.ok) setCachedCxDetail(acctKey, matched.courseId, matched.classId, det);
+      }
+      const tasks = Array.isArray(det?.tasks) ? det.tasks : [];
+      if (!tasks.length) return { ok: false, error: `课程「${matched.name}」暂无任务或作业` };
+      const target = (taskKw && tasks.find((t) => String(t.title || "").toLowerCase().includes(taskKw))) || tasks[0];
+      let td = getCachedCxTask(acctKey, `${matched.courseId}:${target.id}`);
+      if (!td) {
+        const fetched = await api.cxTaskDetail({
+          kind: target.kind,
+          activeType: target.activeType || 0,
+          rawId: target.rawId || "",
+          url: target.url || "",
+          courseId: matched.courseId,
+          classId: matched.classId,
+          cpi: matched.cpi,
+          title: target.title
+        });
+        if (!fetched?.ok) return { ok: false, error: fetched?.error || "获取任务详情失败" };
+        td = fetched;
+        setCachedCxTask(acctKey, `${matched.courseId}:${target.id}`, td);
+      }
+      return {
+        ok: true,
+        course: matched.name,
+        task: { title: target.title, type: target.typeName, status: target.statusText, time: target.timeText || "" },
+        content: td.content || "",
+        groups: Array.isArray(td.groups) ? td.groups.slice(0, 30) : [],
+        attachments: (td.attachments || []).slice(0, 10)
+      };
+    } catch (e) {
+      return { ok: false, error: e?.message || "读取任务内容异常" };
+    }
+  }
+
+  const findCxCourse = (kw, cx) => {
+    const courses = Array.isArray(cx?.courses) ? cx.courses : [];
+    const bindings = readCxBindings(cx?.accountKey || "local");
+    return matchChaoxingCourse({ Name: String(kw || "") }, courses, bindings)
+      || courses.find((c) => String(c.name || "").toLowerCase().includes(String(kw || "").toLowerCase()))
+      || null;
+  };
+
+  const findCxFileRecursive = async (api, matched, fileName, extFilter = null, acctKey = "local") => {
+    if (!api?.cxCourseDetail || !matched) return null;
+    const fkw = String(fileName || "").trim().toLowerCase();
+    const isMatch = (m) => {
+      if (!m || m.isFolder) return false;
+      const n = String(m.name || "").toLowerCase();
+      if (extFilter && !extFilter.test(n)) return false;
+      return !fkw || n.includes(fkw);
+    };
+    let det = getCachedCxDetail(acctKey, matched.courseId, matched.classId);
+    if (!det) {
+      det = await api.cxCourseDetail({ courseId: matched.courseId, classId: matched.classId, cpi: matched.cpi });
+      if (det?.ok) setCachedCxDetail(acctKey, matched.courseId, matched.classId, det);
+    }
+    const rootMats = Array.isArray(det?.materials) ? det.materials : [];
+    const direct = rootMats.find(isMatch);
+    if (direct) return direct;
+    if (!api?.cxCourseMaterials) return null;
+
+    // BFS up to 2 folder levels, capped at 10 folder fetches (cached!)
+    const queue = rootMats.filter((m) => m.isFolder && (m.dataId || m.url)).map((f) => ({ f, depth: 1 }));
+    let visited = 0;
+    while (queue.length && visited < 10) {
+      const { f, depth } = queue.shift();
+      visited++;
+      try {
+        let items = f.dataId ? getCachedCxFolder(acctKey, matched.courseId, matched.classId, f.dataId) : null;
+        if (!items) {
+          const sub = await api.cxCourseMaterials({
+            courseId: matched.courseId,
+            classId: matched.classId,
+            cpi: matched.cpi,
+            dataId: f.dataId || "",
+            enc: f.enc || "",
+            folderUrl: f.url || ""
+          });
+          items = Array.isArray(sub?.materials) ? sub.materials : [];
+          if (sub?.ok && f.dataId) setCachedCxFolder(acctKey, matched.courseId, matched.classId, f.dataId, items);
+        }
+        const hit = items.find(isMatch);
+        if (hit) return hit;
+        if (depth < 2) {
+          for (const sf of items) {
+            if (sf.isFolder && (sf.dataId || sf.url)) queue.push({ f: sf, depth: depth + 1 });
+          }
+        }
+      } catch {}
+    }
+    return null;
+  };
+
+  if (name === "list_chaoxing_folder") {
+    const cx = runtime.cxState;
+    const api = runtime.api;
+    if (!cx?.loggedIn) {
+      actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
+      return { ok: false, error: "尚未登录学习通，请先登录学习通账号。" };
+    }
+    if (!api?.cxCourseMaterials) return { ok: false, error: "当前环境不支持展开学习通目录。" };
+    const matched = findCxCourse(args?.courseName, cx);
+    if (!matched) return { ok: false, error: `未在学习通课程中找到「${args?.courseName || ""}」` };
+    try {
+      const acctKey = cx.accountKey || "local";
+      const did = String(args?.dataId || "");
+      let items = did ? getCachedCxFolder(acctKey, matched.courseId, matched.classId, did) : null;
+      if (!items) {
+        const res = await api.cxCourseMaterials({
+          courseId: matched.courseId,
+          classId: matched.classId,
+          cpi: matched.cpi,
+          dataId: did,
+          enc: String(args?.enc || ""),
+          folderUrl: String(args?.folderUrl || "")
+        });
+        if (!res?.ok) return { ok: false, error: res?.error || "展开目录失败" };
+        items = res.materials || [];
+        if (did) setCachedCxFolder(acctKey, matched.courseId, matched.classId, did, items);
+      }
+      return {
+        ok: true,
+        course: matched.name,
+        materials: items.slice(0, 40).map((m) => ({
+          name: m.name,
+          ext: m.isFolder ? "目录" : (m.ext || ""),
+          isFolder: Boolean(m.isFolder),
+          dataId: m.dataId || "",
+          enc: m.enc || "",
+          objectId: m.objectId || "",
+          size: m.sizeText || "",
+          url: m.url || ""
+        }))
+      };
+    } catch (e) {
+      return { ok: false, error: e?.message || "展开目录异常" };
+    }
+  }
+
+  if (name === "read_chaoxing_file") {
+    const cx = runtime.cxState;
+    const api = runtime.api;
+    if (!cx?.loggedIn) {
+      actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
+      return { ok: false, error: "尚未登录学习通，请先登录学习通账号。" };
+    }
+    if (!api?.cxReadFile) return { ok: false, error: "当前环境不支持读取学习通文件。" };
+    const acctKey = cx.accountKey || "local";
+    let fileUrl = String(args?.url || "").trim();
+    let objectId = String(args?.objectId || "").trim();
+    let fileName = String(args?.fileName || "").trim();
+    if (!fileUrl && !objectId && args?.courseName) {
+      const matched = findCxCourse(args.courseName, cx);
+      const hit = await findCxFileRecursive(api, matched, fileName, null, acctKey);
+      if (hit) {
+        fileUrl = hit.url || "";
+        objectId = hit.objectId || "";
+        fileName = hit.name || fileName;
+      }
+    }
+    if (!fileUrl && !objectId) {
+      return { ok: false, error: "未在课程目录及子目录中找到匹配的学习通文件，请先展开目录确认文件名。" };
+    }
+    try {
+      const fKey = objectId || fileUrl || fileName;
+      const cached = getCachedCxFile(acctKey, fKey);
+      if (cached) return cached;
+      const res = await api.cxReadFile({ url: fileUrl, objectId, name: fileName });
+      if (res?.ok) setCachedCxFile(acctKey, fKey, res);
+      return res?.ok ? res : { ok: false, error: res?.error || "读取学习通文件失败" };
+    } catch (e) {
+      return { ok: false, error: e?.message || "读取学习通文件异常" };
+    }
+  }
+
+  if (name === "generate_or_edit_docx") {
+    let filename = String(args?.filename || "文档.docx").trim();
+    if (!/\.docx$/i.test(filename)) filename += ".docx";
+    const replacements = Array.isArray(args?.replacements) ? args.replacements.filter((r) => r && r.find) : [];
+    const content = String(args?.content || "").trim();
+    const title = String(args?.title || "").trim();
+
+    // Mode 1: Lossless in-place edit of an existing Chaoxing .docx file
+    if (replacements.length > 0 && runtime.api?.cxDownloadFile) {
+      let srcUrl = String(args?.sourceUrl || "").trim();
+      let srcObjId = String(args?.sourceObjectId || "").trim();
+      let srcName = String(args?.sourceFileName || "").trim();
+      if (!srcUrl && !srcObjId && args?.sourceCourseName && runtime.cxState?.loggedIn) {
+        const matched = findCxCourse(args.sourceCourseName, runtime.cxState);
+        const hit = await findCxFileRecursive(runtime.api, matched, srcName, /\.docx$/i, runtime.cxState?.accountKey || "local");
+        if (hit) {
+          srcUrl = hit.url || "";
+          srcObjId = hit.objectId || "";
+          srcName = hit.name || srcName;
+        }
+      }
+      if (srcUrl || srcObjId) {
+        try {
+          const dl = await runtime.api.cxDownloadFile({ url: srcUrl, objectId: srcObjId, name: srcName });
+          if (dl?.ok && dl.base64) {
+            const origBytes = base64ToUint8(dl.base64);
+            const edited = await editDocxInPlace(origBytes.buffer, replacements);
+            if (edited.appliedCount > 0 || !content) {
+              const outB64 = uint8ToBase64(edited.bytes);
+              actions.push({
+                type: "download_docx",
+                filename,
+                base64: outB64,
+                sizeBytes: edited.bytes.length,
+                label: `下载 ${filename}`
+              });
+              return {
+                ok: true,
+                mode: "inplace",
+                filename,
+                appliedCount: edited.appliedCount,
+                sizeBytes: edited.bytes.length,
+                message: `已基于原文件保留格式完成 ${edited.appliedCount} 处修改，并生成「${filename}」下载卡片发回给用户。`
+              };
+            }
+          }
+        } catch {
+          // Fall back to full rebuild if in-place edit fails and content is provided
+        }
+      }
+    }
+
+    // Mode 2: Build clean standard .docx from full edited/new content
+    if (!content) {
+      return { ok: false, error: "缺少文档正文 content（或未定位到可原地替换的 .docx 原文件）。" };
+    }
+    try {
+      const docxBytes = buildDocxBytes({ title, content });
+      const outB64 = uint8ToBase64(docxBytes);
+      actions.push({
+        type: "download_docx",
+        filename,
+        base64: outB64,
+        sizeBytes: docxBytes.length,
+        label: `下载 ${filename}`
+      });
+      return {
+        ok: true,
+        mode: "generated",
+        filename,
+        sizeBytes: docxBytes.length,
+        message: `已生成 Word 文档「${filename}」并附带下载按钮发回给用户。`
+      };
+    } catch (e) {
+      return { ok: false, error: e?.message || "生成 .docx 文档失败" };
+    }
+  }
+
+  if (name === "open_chaoxing_login") {
+    actions.push({ type: "open_chaoxing", label: "登录学习通账号" });
+    return { ok: true, message: "已提供学习通登录入口按钮。" };
+  }
+
   return { ok: false, error: `未知工具: ${name}` };
 }
 
@@ -498,7 +1018,7 @@ export async function testCustomAiConfig(cfg) {
   }
 }
 
-export async function streamDirectOpenAi({ cfg, messages, contextPayload, signal, onDelta, onStatus, onTool }) {
+export async function streamDirectOpenAi({ cfg, messages, contextPayload, api, cxState, signal, onDelta, onStatus, onTool }) {
   const endpoint = normalizeChatEndpoint(cfg?.baseUrl);
   if (!endpoint || !cfg?.apiKey || !cfg?.model) {
     throw new Error("自定义 AI 配置不完整，请点击右上角设置检查 Base URL、API Key 与模型名称。");
@@ -518,7 +1038,7 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, signal
       model: cfg.model,
       messages: conv,
       temperature: 0.4,
-      max_tokens: 1500,
+      max_tokens: 3000,
       stream: true
     };
     if (withTools) {
@@ -537,7 +1057,7 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, signal
     });
   };
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 6; round++) {
     onStatus?.(round === 0 ? `直连 ${cfg.model}…` : "正在整理工具查询结果…");
     let res = await requestRound(allowTools);
 
@@ -631,7 +1151,7 @@ export async function streamDirectOpenAi({ cfg, messages, contextPayload, signal
         onTool?.(label);
         let fnArgs = {};
         try { fnArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch {}
-        const result = await runClientTool(fnName, fnArgs, actions, toolsUsed);
+        const result = await executeClientTool(fnName, fnArgs, actions, toolsUsed, { api, cxState });
         return {
           role: "tool",
           tool_call_id: tc.id || `call_${round}_${idx}`,

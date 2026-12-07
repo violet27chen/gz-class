@@ -15,35 +15,50 @@ export function ConfirmDialog({title,message,confirmText,onConfirm,close}) {
 export function LegalDialog({close}) {
   return <Dialog title="隐私政策与免责声明" close={close} className="legal-dialog">
     <div className="legal-content">
-      <div className="legal-badge"><Icon name="shield" size={14}/>生效日期：2026 年 12 月 4 日 · 本地加密保护 · 未共享不上传</div>
+      <div className="legal-badge"><Icon name="shield" size={14}/>更新日期：2026 年 12 月 7 日 · 本地加密保护 · 无广告零追踪</div>
       <div className="legal-section">
         <h3>一、服务性质</h3>
-        <p>「广职课表」系独立开发的第三方校园课程查询辅助工具，非学校或教务管理平台运营方的官方产品，与相关机构不存在隶属、授权或代理关系。</p>
+        <p>「广职课表」系独立开发的开源校园课表与学习辅助工具，非学校、教务管理平台或超星学习通的官方产品，与上述机构及运营方不存在隶属、授权或代理关系。</p>
       </div>
       <div className="legal-section">
-        <h3>二、隐私保护与本地数据存储</h3>
+        <h3>二、账号凭据与本地数据存储</h3>
         <ul>
-          <li><strong>凭据本地加密保存</strong>：您输入的账号、密码及登录状态仅通过系统安全加密机制保存于本机设备中，不明文存储，亦不向开发者或任何第三方传输、披露。</li>
-          <li><strong>非共享不上传</strong>：在您未主动启用课表共享功能时，您的课程信息及离线缓存仅留存于个人设备本地，本应用不会向任何外部服务器上传上述数据。</li>
-          <li><strong>自主清除权</strong>：您可随时在应用内退出登录并一键彻底清除本机保存的全部账号凭据与课表缓存。</li>
+          <li><strong>凭据本地加密保存</strong>：您输入的教务系统与学习通账号、密码及登录会话仅通过本机系统安全机制加密存储（桌面端系统加密 / 移动端安全存储），不明文保存，亦不向开发者或任何第三方传输、披露。</li>
+          <li><strong>离线缓存与自主清除</strong>：课表快照、学习通课程/目录/文件预览缓存、自定义课程与备注均保存在您的设备本地。您可随时在应用内退出登录、解绑学习通，或一键彻底清除本机全部账号凭据与本地缓存。</li>
         </ul>
       </div>
       <div className="legal-section">
-        <h3>三、课表共享服务说明</h3>
+        <h3>三、课表共享与云端头像同步</h3>
         <ul>
-          <li><strong>主动开启与脱敏</strong>：共享功能默认关闭。仅经您主动开启后，方将脱敏后的课程安排生成共享链接供同班同学免登录同步；共享内容不含学号、密码及身份凭据，且默认隐藏个人姓名。</li>
-          <li><strong>随时终止与责任自负</strong>：您可随时停止共享并清除已发布的共享内容；请妥善控制共享链接的分发范围，因自行对外传播导致的风险由发起方自行承担。</li>
+          <li><strong>课表共享（默认关闭）</strong>：仅经您主动开启后，方将脱敏后的课程安排发布为共享链接供同学免登录同步；共享数据不含学号、密码及身份凭据，且默认隐藏个人姓名。您可随时停止共享并删除云端内容，因自行对外传播链接产生的风险由发起方自行承担。</li>
+          <li><strong>云端头像同步</strong>：若您主动上传个人头像，应用仅上传压缩后的头像图片以实现多端同步展示，您可随时在账号弹窗中清除。</li>
         </ul>
       </div>
       <div className="legal-section">
-        <h3>四、免责声明与使用规范</h3>
+        <h3>四、AI 课表助手、学习通与文档处理</h3>
         <ul>
-          <li><strong>以学校官方通知为准</strong>：全部课程安排、临时调停课、地点变更及考务信息均以学校教务部门及官方平台发布为准。因网络异常、系统变更、缓存延迟或共享未更新导致的漏课、误课等损失，本应用及开发者不承担法律责任。</li>
-          <li><strong>按现状提供与合法使用</strong>：本应用按「现状」提供服务。请勿在公共设备长期留存登录状态，亦不得将本应用用于干扰校园网络正常运行或侵害他人合法权益的用途。</li>
+          <li><strong>官方托管模式</strong>：仅在您主动向 AI 助手提问时，将当前对话内容、必要课表上下文以及 AI 按需调用的学习通任务/资料摘要发送至服务端大模型接口用于生成回复，绝不传输您的登录密码。</li>
+          <li><strong>自定义直连模式</strong>：请求由您的设备直接发往您自行填写的第三方大模型 API，相关数据处理遵循对应服务商的隐私政策。</li>
+          <li><strong>本地文档读写</strong>：您上传或从学习通拉取的 Word（.docx）、PDF、PPT 等文档均在设备本地解析与编辑，生成的文档直接保存至本机。</li>
         </ul>
       </div>
       <div className="legal-section">
-        <h3>五、开源协议（GNU GPL-3.0）</h3>
+        <h3>五、校园导航、后台提醒与版本更新</h3>
+        <ul>
+          <li><strong>位置权限</strong>：校园地图导航仅在您主动开启定位时读取位置，且仅用于本机实时路线规划与语音提示，不上传、不记录行踪轨迹。</li>
+          <li><strong>通知与更新</strong>：课前提醒与桌面端托盘后台运行完全由您在设置中自主控制；应用仅向公开代码仓库检查版本更新，不收集设备识别码或行为画像。</li>
+        </ul>
+      </div>
+      <div className="legal-section">
+        <h3>六、免责声明与使用规范</h3>
+        <ul>
+          <li><strong>以官方发布为准</strong>：全部课程安排、临时调停课、教室变更、考务信息及学习通作业要求与截止时间，均以学校教务部门及学习通官方页面为准。</li>
+          <li><strong>AI 内容仅供参考</strong>：AI 助手生成的答复、摘要与 Word 文档仅供参考，请务必自行核对后再使用或提交。因网络异常、第三方平台接口变动、缓存延迟、共享未更新或 AI 偏差导致的漏课、误交等损失，本应用及开发者不承担法律责任。</li>
+          <li><strong>合法合规使用</strong>：本应用按「现状」提供服务，请勿在公共设备长期留存登录态，亦不得用于干扰校园网络或第三方平台正常运行。</li>
+        </ul>
+      </div>
+      <div className="legal-section">
+        <h3>七、开源协议（GNU GPL-3.0）</h3>
         <p>本软件基于 <strong>GNU General Public License v3.0 (GPL-3.0)</strong> 开源发布（Copyright © 2026 violet27chen），无广告、无商业追踪。任何修改或衍生版本对外分发时必须同样以 GPL-3.0 协议开放源代码并保留原始版权与协议声明。</p>
       </div>
     </div>
@@ -336,6 +351,7 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
     enabled:n.enabled!==false,
     liveIsland:n.liveIsland!==false,
     closeToTray:n.closeToTray!==false,
+    closeAction:n.closeAction||"ask",
     autoStart:Boolean(n.autoStart),
     ...patch
   });
@@ -372,12 +388,21 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
             <input type="checkbox" className="ios-switch" checked={Boolean(n.calendarSync)} onChange={e=>update({calendarSync:e.target.checked})}/>
           </label>
         </> : <>
-          <label className="pref-row">
+          <div className="pref-row">
             <div className="pref-copy">
-              <strong>关闭窗口时最小化至托盘</strong>
+              <strong>关闭窗口时</strong>
             </div>
-            <input type="checkbox" className="ios-switch" checked={n.closeToTray!==false} onChange={e=>update({closeToTray:e.target.checked})}/>
-          </label>
+            <select
+              className="pref-select"
+              aria-label="关闭窗口行为"
+              value={n.closeAction || "ask"}
+              onChange={e=>update({closeAction:e.target.value,closeToTray:e.target.value==="tray"})}
+            >
+              <option value="ask">每次询问</option>
+              <option value="tray">保留后台运行</option>
+              <option value="quit">直接退出软件</option>
+            </select>
+          </div>
           <label className="pref-row">
             <div className="pref-copy">
               <strong>开机静默自启进托盘</strong>
@@ -507,7 +532,7 @@ export function UpdateDialog({update,pending,platform="desktop",api,close,onRetr
   const checking=Boolean(u.checking || pending);
   const sizeLabel=formatBytes(u.assetSize);
   const resStatus=u.lastResult?.status || "";
-  const curVer=u.currentVersion || "0.0.5";
+  const curVer=u.currentVersion || "0.0.6";
   const plat=u.platform || platform;
   const isAndroid=plat==="android";
   const isWindows=plat==="windows" || plat==="desktop";
@@ -691,6 +716,22 @@ export function AddCustomDialog({defaultWeek,defaultDay,onAdd,close}) {
         <button type="submit" className="btn-primary">{isExam?"保存考试":"添加课程"}</button>
       </footer>
     </form>
+  </Dialog>;
+}
+
+export function ClosePromptDialog({onResolve,close}) {
+  const [remember,setRemember]=useState(false);
+  return <Dialog title="关闭窗口" close={close} className="close-prompt-dialog">
+    <p className="confirm-text">选择退出软件或最小化至系统托盘保留后台运行（可继续接收课前提醒）。</p>
+    <label className="close-remember-row">
+      <input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>
+      <span>下次不再询问</span>
+    </label>
+    <footer>
+      <button type="button" className="btn-ghost" onClick={close}>取消</button>
+      <button type="button" className="btn-danger" onClick={()=>{ close(); onResolve({action:"quit",remember}); }}>退出软件</button>
+      <button type="button" className="btn-primary" onClick={()=>{ close(); onResolve({action:"tray",remember}); }}>保留后台运行</button>
+    </footer>
   </Dialog>;
 }
 

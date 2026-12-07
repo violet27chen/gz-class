@@ -2,9 +2,39 @@
 import { THEME_PALETTES, days } from "./platform.mjs";
 import { isIdbMediaRef, loadMediaEntry } from "./mediaStore.mjs";
 
-const PALETTE_SWATCHES = [
-  "#007AFF", "#FF2D55", "#FF9500", "#AF52DE", "#30B0C7", "#5856D6", "#34C759",
-  "#FF3B30", "#32ADE6", "#A2845E", "#00C7BE", "#D97706", "#E11D48", "#636366"
+// 与 ui/styles/schedule.css .p-0 ~ .p-13 严格一一对应的亮/暗色课程色板
+const CARD_TONES_LIGHT = [
+  { bar: "#007AFF", bg: "rgba(0, 122, 255, 0.11)", ink: "#004999" },
+  { bar: "#FF2D55", bg: "rgba(255, 45, 85, 0.10)", ink: "#9E1432" },
+  { bar: "#FF9500", bg: "rgba(255, 149, 0, 0.12)", ink: "#9A5500" },
+  { bar: "#AF52DE", bg: "rgba(175, 82, 222, 0.11)", ink: "#6A2491" },
+  { bar: "#30B0C7", bg: "rgba(48, 176, 199, 0.12)", ink: "#116475" },
+  { bar: "#5856D6", bg: "rgba(88, 86, 214, 0.11)", ink: "#343299" },
+  { bar: "#34C759", bg: "rgba(52, 199, 89, 0.12)", ink: "#166B2C" },
+  { bar: "#FF3B30", bg: "rgba(255, 59, 48, 0.10)", ink: "#9E1E17" },
+  { bar: "#32ADE6", bg: "rgba(50, 173, 230, 0.12)", ink: "#0F5E87" },
+  { bar: "#A2845E", bg: "rgba(162, 132, 94, 0.13)", ink: "#5E482C" },
+  { bar: "#00C7BE", bg: "rgba(0, 199, 190, 0.12)", ink: "#006E69" },
+  { bar: "#D97706", bg: "rgba(217, 119, 6, 0.11)", ink: "#854602" },
+  { bar: "#E11D48", bg: "rgba(225, 29, 72, 0.10)", ink: "#8C0F2C" },
+  { bar: "#636366", bg: "rgba(99, 99, 102, 0.11)", ink: "#3A3A3C" }
+];
+
+const CARD_TONES_DARK = [
+  { bar: "#0A84FF", bg: "rgba(10, 132, 255, 0.22)", ink: "#8EC5FF" },
+  { bar: "#FF375F", bg: "rgba(255, 55, 95, 0.22)", ink: "#FF9EB2" },
+  { bar: "#FF9F0A", bg: "rgba(255, 159, 10, 0.22)", ink: "#FFD082" },
+  { bar: "#BF5AF2", bg: "rgba(191, 90, 242, 0.22)", ink: "#E0B2FF" },
+  { bar: "#40CBE0", bg: "rgba(64, 203, 224, 0.22)", ink: "#9DE8F5" },
+  { bar: "#5E5CE6", bg: "rgba(94, 92, 230, 0.24)", ink: "#B3B2FF" },
+  { bar: "#30D158", bg: "rgba(48, 209, 88, 0.20)", ink: "#8CEFA3" },
+  { bar: "#FF453A", bg: "rgba(255, 69, 58, 0.22)", ink: "#FFA59E" },
+  { bar: "#64D2FF", bg: "rgba(100, 210, 255, 0.20)", ink: "#ACE6FF" },
+  { bar: "#AC8E68", bg: "rgba(172, 142, 104, 0.24)", ink: "#E0CBB0" },
+  { bar: "#63E6E2", bg: "rgba(99, 230, 226, 0.20)", ink: "#AEF5F2" },
+  { bar: "#F59E0B", bg: "rgba(245, 158, 11, 0.22)", ink: "#FCD38D" },
+  { bar: "#FB7185", bg: "rgba(251, 113, 133, 0.22)", ink: "#FECDD3" },
+  { bar: "#8E8E93", bg: "rgba(142, 142, 147, 0.22)", ink: "#D1D1D6" }
 ];
 
 function drawRoundRect(ctx, x, y, w, h, r) {
@@ -179,9 +209,14 @@ export async function renderTimetablePoster({
   dates = [],
   rows = [],
   columns = [],
+  breaks = [],
+  nowDate = "",
   colorFor,
   displayNameFor,
+  cardBgFor,
+  roomInfoFor,
   wallpaper = null,
+  layout = null,
   cardStyle = "stripe"
 }) {
   const isLock = mode === "lockscreen";
@@ -202,12 +237,19 @@ export async function renderTimetablePoster({
   const hairline = (cs.getPropertyValue("--hairline") || "rgba(60,60,67,0.14)").trim();
   const isDark = ds.theme === "dark";
   const paletteId = ds.palette || "apple";
-  const isLiquidGlass = ds.liquidGlass === "1";
-  const textAlignMode = ds.textAlign === "center" ? "center" : "left";
-  const gridLineStyle = ds.gridLines || "solid";
-  const radiusMode = ds.radius || "normal";
+  const effectiveCardStyle = layout?.cardStyle || cardStyle || ds.cardStyle || "stripe";
+  const isLiquidGlass = Boolean(layout?.liquidGlass ?? (ds.liquidGlass === "1"));
+  const textAlignMode = (layout?.textAlign || ds.textAlign) === "center" ? "center" : "left";
+  const gridLineStyle = layout?.gridLines || ds.gridLines || "solid";
+  const radiusMode = layout?.radius || ds.radius || "normal";
+  const fontScaleKey = layout?.fontScale || ds.fontScale || "md";
+  const fontScale = fontScaleKey === "sm" ? 0.9 : fontScaleKey === "lg" ? 1.12 : 1;
+  const showTeacher = Boolean(layout?.showTeacher ?? (ds.showTeacher === "1"));
+  const showTime = layout?.showTime !== undefined ? layout.showTime !== false : ds.showTime !== "0";
+  const hideBreaks = Boolean(layout?.hideBreaks);
   const cardR = radiusMode === "sharp" ? 4 : radiusMode === "pill" ? (isLock ? 20 : 16) : (isLock ? 14 : 11);
   const palObj = THEME_PALETTES.find((p) => p.id === paletteId) || THEME_PALETTES[THEME_PALETTES.length - 1];
+  const toneSet = isDark ? CARD_TONES_DARK : CARD_TONES_LIGHT;
 
   // 1. 背景底色 + 主题氛围光影/装饰 + 自定义图片/视频壁纸
   ctx.fillStyle = bg;
@@ -221,9 +263,12 @@ export async function renderTimetablePoster({
       if (wallpaper.blur > 0) ctx.filter = `blur(${Math.round(wallpaper.blur * 1.4)}px)`;
       drawCoverMedia(ctx, wpMedia, -24, -24, W + 48, H + 48);
       ctx.restore();
-      const dimAlpha = Math.max(0.08, Math.min(0.78, Number(wallpaper.dim || 20) / 100));
-      ctx.fillStyle = isDark ? `rgba(0,0,0,${dimAlpha})` : `rgba(255,255,255,${dimAlpha})`;
-      ctx.fillRect(0, 0, W, H);
+      const dimVal = wallpaper.dim !== undefined ? Number(wallpaper.dim) : 20;
+      const dimAlpha = Math.max(0, Math.min(0.85, dimVal / 100));
+      if (dimAlpha > 0) {
+        ctx.fillStyle = isDark ? `rgba(0,0,0,${dimAlpha})` : `rgba(255,255,255,${dimAlpha})`;
+        ctx.fillRect(0, 0, W, H);
+      }
     }
   }
 
@@ -301,11 +346,19 @@ export async function renderTimetablePoster({
 
   dayList.forEach((d, idx) => {
     const cx = gridX + periodW + idx * colW + colW / 2;
-    ctx.fillStyle = label;
+    const isTodayCol = Boolean(nowDate && dates[d]?.iso === nowDate);
+    if (isTodayCol) {
+      ctx.save();
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = isDark ? 0.14 : 0.08;
+      ctx.fillRect(gridX + periodW + idx * colW, gridY, colW, headRowH);
+      ctx.restore();
+    }
+    ctx.fillStyle = isTodayCol ? accent : label;
     ctx.font = `700 ${isLock ? 22 : 20}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
     ctx.fillText(days[d] || "", cx, gridY + headRowH * 0.38);
     if (dates[d]?.short) {
-      ctx.fillStyle = label2;
+      ctx.fillStyle = isTodayCol ? accent : label2;
       ctx.font = `500 ${isLock ? 16 : 15}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
       ctx.fillText(dates[d].short, cx, gridY + headRowH * 0.72);
     }
@@ -321,7 +374,34 @@ export async function renderTimetablePoster({
     }
   });
 
-  // 建立 gridRow -> slotIndex 映射
+  // 预加载课程卡片背景图（单课独立背景或全局卡片背景）
+  const cardBgSources = new Set();
+  for (const d of dayList) {
+    for (const g of (columns[d] || [])) {
+      for (const b of (g.blocks || [])) {
+        const src = cardBgFor ? cardBgFor(b.lesson) : (wallpaper?.cardBgImage || "");
+        if (src) cardBgSources.add(src);
+      }
+    }
+  }
+  const cardBgMap = new Map();
+  if (cardBgSources.size) {
+    await Promise.all([...cardBgSources].map(async (src) => {
+      const media = await loadMediaDrawable(src);
+      if (media) cardBgMap.set(src, media);
+    }));
+  }
+
+  // 建立 gridRow -> slotIndex 映射（如有午休/休息带且未隐藏，保留轻量分隔线提示）
+  const breakAfterRow = new Map();
+  if (!hideBreaks && Array.isArray(breaks)) {
+    for (const br of breaks) {
+      if (br && typeof br.gridRow === "number") {
+        breakAfterRow.set(br.gridRow - 1, br.label || (br.kind === "lunch" ? "午休" : "休息"));
+      }
+    }
+  }
+
   const rowToSlot = new Map();
   let curSlot = 0;
   for (const sec of rows) {
@@ -329,13 +409,13 @@ export async function renderTimetablePoster({
     const h = sec.span * slotH;
     for (let k = 0; k < sec.span; k++) rowToSlot.set(sec.gridRow + k, curSlot + k);
     ctx.fillStyle = label2;
-    ctx.font = `600 ${isLock ? 18 : 17}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
+    ctx.font = `600 ${Math.round((isLock ? 18 : 17) * fontScale)}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
     ctx.textAlign = "center";
-    ctx.fillText(sec.start === sec.end ? `${sec.start}节` : `${sec.start}-${sec.end}`, gridX + periodW / 2, startY + h * 0.38);
-    if (sec.startTime) {
+    ctx.fillText(sec.start === sec.end ? `${sec.start}节` : `${sec.start}-${sec.end}`, gridX + periodW / 2, startY + h * (showTime && sec.startTime ? 0.38 : 0.5));
+    if (showTime && sec.startTime) {
       ctx.fillStyle = label2;
       ctx.globalAlpha = 0.75;
-      ctx.font = `400 ${isLock ? 14 : 13}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
+      ctx.font = `400 ${Math.round((isLock ? 14 : 13) * fontScale)}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
       ctx.fillText(sec.startTime, gridX + periodW / 2, startY + h * 0.68);
       ctx.globalAlpha = 1;
     }
@@ -349,12 +429,26 @@ export async function renderTimetablePoster({
       ctx.stroke();
       ctx.restore();
     }
+    const brLabel = breakAfterRow.get(sec.gridRow + sec.span - 1);
+    if (brLabel) {
+      ctx.save();
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.28;
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(gridX, startY + h);
+      ctx.lineTo(gridX + gridW, startY + h);
+      ctx.stroke();
+      ctx.restore();
+    }
     curSlot += sec.span;
   }
 
   // 绘制课程卡片
-  const isFilled = cardStyle === "filled" || cardStyle === "gradient";
-  const cardAlpha = Math.max(0.45, Math.min(1, Number(wallpaper?.cardOpacity ?? 92) / 100));
+  const isFilled = effectiveCardStyle === "filled" || effectiveCardStyle === "gradient";
+  const cardAlpha = Math.max(0.4, Math.min(1, Number(wallpaper?.cardOpacity ?? 92) / 100));
+  const cardBgDim = Math.max(0.1, Math.min(0.85, Number(wallpaper?.cardBgDim ?? 45) / 100));
 
   dayList.forEach((d, colIdx) => {
     const groups = columns[d] || [];
@@ -368,69 +462,116 @@ export async function renderTimetablePoster({
         const bw = laneW - 10;
         const bh = b.relRowSpan * slotH - 10;
         const cIdx = colorFor ? colorFor(b.lesson) : 0;
-        const swatch = PALETTE_SWATCHES[cIdx % PALETTE_SWATCHES.length] || accent;
+        const tone = toneSet[Math.abs(cIdx) % toneSet.length] || { bar: accent, bg: "rgba(0,122,255,0.12)", ink: label };
+        const swatch = tone.bar;
         const name = displayNameFor ? displayNameFor(b.lesson) : (b.lesson.Name || "");
         const room = b.lesson.Room || "";
+        const floorBadge = roomInfoFor ? (roomInfoFor(b.lesson)?.badge || "") : "";
+        const teacher = b.lesson.Teacher || "";
+        const isExam = Boolean(b.lesson.IsExam);
+        const bgSrc = cardBgFor ? cardBgFor(b.lesson) : (wallpaper?.cardBgImage || "");
+        const bgMedia = bgSrc ? cardBgMap.get(bgSrc) : null;
+        const hasCardBg = Boolean(bgMedia);
+        const useWhiteInk = isFilled || hasCardBg;
 
         ctx.save();
         drawRoundRect(ctx, bx, by, bw, bh, cardR);
-        ctx.globalAlpha = cardAlpha;
-        if (cardStyle === "gradient") {
-          const cg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
-          cg.addColorStop(0, swatch);
-          cg.addColorStop(1, accent);
-          ctx.fillStyle = cg;
-          ctx.fill();
-        } else if (isFilled) {
-          ctx.fillStyle = swatch;
-          ctx.fill();
-        } else if (cardStyle === "outline") {
-          ctx.fillStyle = isDark ? "rgba(24,24,28,0.85)" : "rgba(255,255,255,0.92)";
-          ctx.fill();
-          ctx.strokeStyle = swatch;
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = swatch;
-          ctx.globalAlpha = isDark ? 0.28 * cardAlpha : 0.15 * cardAlpha;
-          ctx.fill();
-          if (isLiquidGlass || cardStyle === "glass") {
-            ctx.globalAlpha = isDark ? 0.28 : 0.65;
-            ctx.strokeStyle = isDark ? "rgba(255,255,255,0.26)" : "rgba(255,255,255,0.85)";
-            ctx.lineWidth = 1.5;
+        if (hasCardBg) {
+          ctx.clip();
+          ctx.globalAlpha = cardAlpha;
+          drawCoverMedia(ctx, bgMedia, bx, by, bw, bh);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = `rgba(0,0,0,${cardBgDim})`;
+          ctx.fillRect(bx, by, bw, bh);
+          if (effectiveCardStyle === "topband") {
+            ctx.fillStyle = swatch;
+            ctx.fillRect(bx, by, bw, 5);
+          } else if (effectiveCardStyle === "stripe") {
+            ctx.fillStyle = swatch;
+            ctx.fillRect(bx, by, 5, bh);
+          } else if (effectiveCardStyle === "outline") {
+            ctx.strokeStyle = swatch;
+            ctx.lineWidth = 2.5;
+            drawRoundRect(ctx, bx + 1, by + 1, bw - 2, bh - 2, Math.max(2, cardR - 1));
             ctx.stroke();
           }
+        } else {
           ctx.globalAlpha = cardAlpha;
-          ctx.fillStyle = swatch;
-          if (cardStyle === "topband") {
-            ctx.fillRect(bx, by, bw, 6);
+          if (effectiveCardStyle === "gradient") {
+            const cg = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+            cg.addColorStop(0, swatch);
+            cg.addColorStop(1, accent);
+            ctx.fillStyle = cg;
+            ctx.fill();
+          } else if (isFilled) {
+            ctx.fillStyle = swatch;
+            ctx.fill();
+          } else if (effectiveCardStyle === "outline") {
+            ctx.fillStyle = isDark ? "rgba(24,24,28,0.85)" : "rgba(255,255,255,0.92)";
+            ctx.fill();
+            ctx.strokeStyle = swatch;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
           } else {
-            ctx.fillRect(bx, by, 5, bh);
+            ctx.fillStyle = tone.bg;
+            ctx.fill();
+            if (isLiquidGlass || effectiveCardStyle === "glass") {
+              ctx.globalAlpha = isDark ? 0.28 : 0.68;
+              ctx.strokeStyle = isDark ? "rgba(255,255,255,0.26)" : "rgba(255,255,255,0.88)";
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+            }
+            ctx.globalAlpha = cardAlpha;
+            ctx.fillStyle = swatch;
+            ctx.clip();
+            if (effectiveCardStyle === "topband") {
+              ctx.fillRect(bx, by, bw, 6);
+            } else if (effectiveCardStyle !== "glass") {
+              ctx.fillRect(bx, by, 5, bh);
+            }
           }
         }
         ctx.restore();
 
         // 课程文字
         ctx.save();
-        ctx.beginPath();
         drawRoundRect(ctx, bx + 4, by + 4, bw - 8, bh - 8, Math.max(4, cardR - 3));
         ctx.clip();
         ctx.textAlign = textAlignMode;
         ctx.textBaseline = "top";
+        if (hasCardBg) {
+          ctx.shadowColor = "rgba(0,0,0,0.45)";
+          ctx.shadowBlur = 4;
+          ctx.shadowOffsetY = 1;
+        }
         const textX = textAlignMode === "center" ? bx + bw / 2 : bx + 12;
-        const titleSize = isLock ? (dayList.length <= 5 ? 21 : 17) : (dayList.length <= 5 ? 19 : 16);
+        const baseTitle = isLock ? (dayList.length <= 5 ? 21 : 17) : (dayList.length <= 5 ? 19 : 16);
+        const titleSize = Math.round(baseTitle * fontScale);
+        const displayTitle = isExam ? `[考试] ${name}` : name;
         ctx.font = `700 ${titleSize}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
-        ctx.fillStyle = isFilled ? "#FFFFFF" : (isDark ? "#F5F5F7" : label);
-        const tLines = wrapLines(ctx, name, bw - 22, bh > 120 ? 3 : 2);
-        tLines.forEach((ln, li) => {
-          ctx.fillText(ln, textX, by + 11 + li * (titleSize + 5));
+        ctx.fillStyle = useWhiteInk ? "#FFFFFF" : tone.ink;
+        const maxTitleLines = showTeacher && teacher ? (bh > 135 ? 2 : 1) : (bh > 120 ? 3 : 2);
+        const tLines = wrapLines(ctx, displayTitle, bw - 22, maxTitleLines);
+        let curY = by + 11;
+        tLines.forEach((ln) => {
+          ctx.fillText(ln, textX, curY);
+          curY += titleSize + 5;
         });
-        if (room) {
-          const roomSize = Math.max(12, titleSize - 4);
-          ctx.font = `500 ${roomSize}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
-          ctx.fillStyle = isFilled ? "rgba(255,255,255,0.88)" : label2;
-          const rLines = wrapLines(ctx, room, bw - 22, 1);
-          if (rLines[0]) ctx.fillText(rLines[0], textX, by + bh - roomSize - 11);
+
+        const metaSize = Math.max(11, Math.round((baseTitle - 4) * fontScale));
+        if (showTeacher && teacher && curY + metaSize < by + bh - metaSize - 10) {
+          ctx.font = `500 ${metaSize}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
+          ctx.fillStyle = useWhiteInk ? "rgba(255,255,255,0.85)" : label2;
+          const teaLines = wrapLines(ctx, teacher, bw - 22, 1);
+          if (teaLines[0]) ctx.fillText(teaLines[0], textX, curY + 2);
+        }
+
+        const roomLabel = room ? (floorBadge && bw > 140 ? `${room} · ${floorBadge}` : room) : "";
+        if (roomLabel) {
+          ctx.font = `500 ${metaSize}px "PingFang SC","Microsoft YaHei UI",sans-serif`;
+          ctx.fillStyle = useWhiteInk ? "rgba(255,255,255,0.9)" : label2;
+          const rLines = wrapLines(ctx, roomLabel, bw - 22, 1);
+          if (rLines[0]) ctx.fillText(rLines[0], textX, by + bh - metaSize - 11);
         }
         ctx.restore();
       }
