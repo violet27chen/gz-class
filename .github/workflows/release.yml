@@ -317,21 +317,7 @@ jobs:
         env:
           TAG: ${{ needs.test.outputs.tag }}
         run: |
-          set -euo pipefail
-          ls -lh
-          mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
-          for f in guangzhi-schedule-win-* guangzhi-schedule-mac-* guangzhi-schedule-linux-*; do
-            [[ -f "$f" ]] || continue
-            suffix="${f#guangzhi-schedule-}"
-            mv "$f" "guangzhi-schedule-${TAG}-${suffix}"
-          done
-          # electron-builder emits amd64/x86_64 for Linux x64 deb/rpm. Keep x64 aliases too,
-          # so the legacy download URLs are refreshed instead of staying stale.
-          cp "guangzhi-schedule-${TAG}-linux-amd64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
-          cp "guangzhi-schedule-${TAG}-linux-x86_64.rpm" "guangzhi-schedule-${TAG}-linux-x64.rpm"
-          ls -lh
-          LC_ALL=C sha256sum guangzhi-schedule-"${TAG}"-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          bash ../scripts/normalize-release-assets.sh "${TAG}"
 
       - name: Extract release notes from CHANGELOG.md
         id: notes
@@ -381,16 +367,7 @@ jobs:
         env:
           TAG: ${{ needs.test.outputs.tag }}
         run: |
-          set -euo pipefail
-          mv "广职课表.apk" "guangzhi-schedule-${TAG}-android.apk"
-          for f in guangzhi-schedule-win-* guangzhi-schedule-mac-* guangzhi-schedule-linux-*; do
-            [[ -f "$f" ]] || continue
-            suffix="${f#guangzhi-schedule-}"
-            mv "$f" "guangzhi-schedule-${TAG}-${suffix}"
-          done
-          cp "guangzhi-schedule-${TAG}-linux-amd64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
-          cp "guangzhi-schedule-${TAG}-linux-x86_64.rpm" "guangzhi-schedule-${TAG}-linux-x64.rpm"
-          LC_ALL=C sha256sum guangzhi-schedule-"${TAG}"-* > SHA256SUMS.txt
+          bash ../scripts/normalize-release-assets.sh "${TAG}"
 
       - name: Extract release notes from CHANGELOG.md
         env:
