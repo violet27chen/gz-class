@@ -28,14 +28,6 @@ export const AI_PROVIDER_PRESETS = [
     models: ["qwen3.8-flash", "qwen3.8-max", "qwen4-max", "qwen-plus"]
   },
   {
-    id: "glm",
-    name: "智谱 GLM",
-    tag: "国内直连",
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    defaultModel: "glm-5.4",
-    models: ["glm-5.4", "glm-5.3", "glm-5"]
-  },
-  {
     id: "kimi",
     name: "Kimi",
     tag: "国内直连",

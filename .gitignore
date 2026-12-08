@@ -5,6 +5,8 @@ server/.wrangler/
 ui/bundle.html
 dist/
 dist-out/
+dist-backup-*/
+.workbuddy/
 server/dist/
 android/build/
 android/assets/

@@ -12,3 +12,7 @@ routes = [
 [[kv_namespaces]]
 binding = "SCHEDULES"
 id = "62f93e42752e463692723b060d189964"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.md"]

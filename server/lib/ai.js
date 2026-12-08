@@ -3,9 +3,144 @@ import { CORS_HEADERS, json } from "./common.js";
 
 const DEFAULT_AI_BASE_URL = "https://api.deepseek.com/v1";
 const DEFAULT_AI_MODEL = "deepseek-chat";
+const DEFAULT_AI_MODELS = [
+  "gpt-6-luna",
+  "gpt-5.6-luna",
+  "gemini/gemini-3.5-flash-lite",
+  "gemini/gemini-3.1-flash-lite"
+];
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_TOOL_HISTORY_MESSAGES = 36;
 const MAX_TOOL_ROUNDS = 6;
+const MAX_PROVIDER_ATTEMPTS = 3;
+
+function resolveAiProviders(env) {
+  const apiKey = String(env?.AI_API_KEY || "").trim();
+  const raw = String(env?.AI_PROVIDERS || "").trim();
+  if (raw && !apiKey) {
+    let configured;
+    try { configured = JSON.parse(raw); } catch {
+      return { providers: [], error: "AI_PROVIDERS 必须是合法的 JSON 数组" };
+    }
+    if (!Array.isArray(configured)) {
+      return { providers: [], error: "AI_PROVIDERS 必须是 JSON 数组" };
+    }
+    const providers = configured.slice(0, 8).map((item, index) => {
+      const apiKey = String(item?.apiKey || "").trim();
+      const baseUrl = String(item?.baseUrl || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, "");
+      const model = String(item?.model || "").trim();
+      if (!apiKey || !model || !/^https?:\/\//i.test(baseUrl)) return null;
+      const weight = Number(item?.weight);
+      return {
+        name: String(item?.name || model || `provider-${index + 1}`).trim().slice(0, 48),
+        apiKey,
+        baseUrl,
+        model,
+        weight: Number.isFinite(weight) && weight > 0 ? Math.min(weight, 100) : 1
+      };
+    }).filter(Boolean);
+    return providers.length
+      ? { providers, error: "" }
+      : { providers: [], error: "AI_PROVIDERS 中至少需要一个包含 apiKey 和 model 的有效服务" };
+  }
+
+  if (!apiKey) return { providers: [], error: "" };
+  let models = DEFAULT_AI_MODELS.map((model) => ({ model, weight: 1 }));
+  const modelsRaw = String(env?.AI_MODELS || "").trim();
+  if (modelsRaw) {
+    let configuredModels;
+    try { configuredModels = JSON.parse(modelsRaw); } catch {
+      return { providers: [], error: "AI_MODELS 必须是合法的 JSON 数组" };
+    }
+    if (!Array.isArray(configuredModels)) {
+      return { providers: [], error: "AI_MODELS 必须是 JSON 数组" };
+    }
+    models = configuredModels.slice(0, 32).map((item) => {
+      const model = String(typeof item === "string" ? item : item?.model || "").trim();
+      const weight = Number(typeof item === "object" ? item?.weight : 1);
+      if (!model) return null;
+      return { model, weight: Number.isFinite(weight) && weight > 0 ? Math.min(weight, 100) : 1 };
+    }).filter(Boolean);
+    if (!models.length) return { providers: [], error: "AI_MODELS 中没有有效模型" };
+  }
+  const baseUrl = String(env?.AI_BASE_URL || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, "");
+  return {
+    providers: models.map(({ model, weight }) => ({
+      name: model,
+      apiKey,
+      baseUrl,
+      model,
+      weight
+    })),
+    error: ""
+  };
+}
+
+function weightedProviderOrder(providers) {
+  const remaining = providers.slice();
+  const ordered = [];
+  while (remaining.length) {
+    const total = remaining.reduce((sum, item) => sum + item.weight, 0);
+    const bytes = new Uint32Array(1);
+    const random = globalThis.crypto?.getRandomValues
+      ? (globalThis.crypto.getRandomValues(bytes), bytes[0] / 0x100000000)
+      : Math.random();
+    let pick = random * total;
+    let index = 0;
+    for (; index < remaining.length - 1; index++) {
+      pick -= remaining[index].weight;
+      if (pick < 0) break;
+    }
+    ordered.push(remaining.splice(index, 1)[0]);
+  }
+  return ordered;
+}
+
+async function fetchAiWithFailover(providerOrder, providerState, payloadForProvider, timeoutMs) {
+  const limit = Math.min(providerOrder.length, MAX_PROVIDER_ATTEMPTS);
+  const startingIndex = providerState.index;
+  let lastStatus = 504;
+  for (let index = providerState.index; index < limit; index++) {
+    const provider = providerOrder[index];
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${provider.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${provider.apiKey}`
+        },
+        body: JSON.stringify(payloadForProvider(provider)),
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (response.ok) {
+        providerState.index = index;
+        return { response, provider, switched: index > startingIndex };
+      }
+      lastStatus = response.status;
+      await response.body?.cancel().catch(() => {});
+    } catch {
+      clearTimeout(timer);
+      lastStatus = 504;
+    }
+    providerState.index = index + 1;
+  }
+  return { response: null, provider: null, switched: false, status: lastStatus };
+}
+
+function addModelIdentity(messages, model) {
+  const output = messages.slice();
+  const systemIndex = output.findIndex((message) => message?.role === "system");
+  if (systemIndex < 0) return output;
+  const modelId = String(model || "未知").slice(0, 160);
+  output[systemIndex] = {
+    ...output[systemIndex],
+    content: `${output[systemIndex].content || ""}\n\n【当前模型身份】本轮实际路由模型标识为「${modelId}」。用户询问你是什么模型或当前使用哪个模型时，准确回答这个标识；不要猜测、改写为其他型号，或把网关名称当成底层模型。`
+  };
+  return output;
+}
 
 const DAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
@@ -1217,12 +1352,17 @@ async function runBuiltinFallbackAgent(lastUserText, ctx, env) {
 }
 
 export async function handleAiStatus(env) {
-  const configured = Boolean(String(env?.AI_API_KEY || "").trim());
-  const model = configured ? String(env?.AI_MODEL || DEFAULT_AI_MODEL).trim() : "builtin-schedule-agent";
+  const config = resolveAiProviders(env);
+  const configured = config.providers.length > 0;
+  const models = config.providers.map((provider) => provider.model);
   return json({
     ok: true,
     configured,
-    model,
+    model: !configured ? "builtin-schedule-agent" : models.length === 1 ? models[0] : `${models.length} 个均衡模型`,
+    models,
+    providerCount: models.length,
+    loadBalancing: models.length > 1,
+    ...(config.error ? { configurationError: config.error } : {}),
     capabilities: [
       "query_schedule", "find_free_slots", "get_campus_weather", "web_search",
       "open_campus_navigation", "add_schedule_item", "save_course_note",
@@ -1417,9 +1557,9 @@ function sanitizeAiMessages(rawMessages, clientToolsEnabled) {
 }
 
 function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false) {
-  const apiKey = String(env?.AI_API_KEY || "").trim();
-  const baseUrl = String(env?.AI_BASE_URL || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, "");
-  const model = String(env?.AI_MODEL || DEFAULT_AI_MODEL).trim();
+  const providerConfig = resolveAiProviders(env);
+  const providerOrder = weightedProviderOrder(providerConfig.providers);
+  const providerState = { index: 0 };
   const tools = clientToolsEnabled ? [...AGENT_TOOLS, ...CLIENT_DELEGATED_TOOLS] : AGENT_TOOLS;
   const encoder = new TextEncoder();
 
@@ -1441,7 +1581,12 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
       };
 
       try {
-        if (!apiKey) {
+        if (providerConfig.error) {
+          send({ type: "error", error: providerConfig.error });
+          finish();
+          return;
+        }
+        if (!providerOrder.length) {
           send({ type: "status", text: "正在查询本地课表与校园信息…" });
           const lastUserMsg = [...cleanMessages].reverse().find((m) => m.role === "user");
           const fb = await runBuiltinFallbackAgent(lastUserMsg?.content || "", ctx, env);
@@ -1471,44 +1616,30 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
 
         let hasStreamedText = false;
         let needParagraphSep = false;
+        let activeModel = providerOrder[providerState.index]?.model || DEFAULT_AI_MODEL;
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
           send({ type: "status", text: round === 0 ? "正在思考并调用工具…" : "正在整理查询结果…" });
-          const ctrl = new AbortController();
-          const connectTimer = setTimeout(() => ctrl.abort(), 30000);
-          let llmRes;
-          try {
-            llmRes = await fetch(`${baseUrl}/chat/completions`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${apiKey}`
-              },
-              body: JSON.stringify({
-                model,
-                messages: conv,
-                tools,
-                tool_choice: "auto",
-                temperature: 0.4,
-                max_tokens: clientToolsEnabled ? 2400 : 1500,
-                stream: true
-              }),
-              signal: ctrl.signal
-            });
-          } catch {
-            clearTimeout(connectTimer);
-            send({ type: "error", error: "AI 服务连接超时，请稍后再试。" });
+          const upstream = await fetchAiWithFailover(providerOrder, providerState, (provider) => ({
+            model: provider.model,
+            messages: addModelIdentity(conv, provider.model),
+            tools,
+            tool_choice: "auto",
+            temperature: 0.4,
+            max_tokens: clientToolsEnabled ? 2400 : 1500,
+            stream: true
+          }), 30000);
+          if (!upstream.response) {
+            const error = upstream.status === 504
+              ? "AI 模型组连接超时或暂不可用 请稍后重试"
+              : `所有已配置 AI 模型均返回异常 最后 HTTP ${upstream.status}`;
+            send({ type: "error", error });
             finish();
             return;
           }
-          clearTimeout(connectTimer);
-
-          if (!llmRes.ok) {
-            const errTxt = await llmRes.text().catch(() => "");
-            send({ type: "error", error: `AI 模型接口返回异常（HTTP ${llmRes.status}）${errTxt ? "：" + errTxt.slice(0, 120) : ""}` });
-            finish();
-            return;
-          }
+          const llmRes = upstream.response;
+          activeModel = upstream.provider.model;
+          if (upstream.switched) send({ type: "status", text: `主模型暂不可用 已切换到 ${activeModel}` });
 
           let roundResult;
           const absTimer = setTimeout(() => ctrl.abort(), 110000);
@@ -1541,7 +1672,7 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
               actions,
               toolsUsed: [...new Set(toolsUsed)],
               mode: "llm",
-              model
+              model: activeModel
             });
             finish();
             return;
@@ -1611,7 +1742,7 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
               })),
               actions,
               toolsUsed: [...new Set(toolsUsed)],
-              model
+              model: activeModel
             });
             finish();
             return;
@@ -1626,7 +1757,7 @@ function handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled = false)
           actions,
           toolsUsed: [...new Set(toolsUsed)],
           mode: "llm",
-          model
+          model: activeModel
         });
         finish();
       } catch (err) {
@@ -1665,20 +1796,20 @@ export async function handleAiChat(request, env) {
   }
 
   const ctx = (body?.context && typeof body.context === "object") ? body.context : {};
+  const providerConfig = resolveAiProviders(env);
+  if (providerConfig.error) return json({ ok: false, error: providerConfig.error }, 500);
+  const providerOrder = weightedProviderOrder(providerConfig.providers);
+  const providerState = { index: 0 };
   if (body?.stream === true) {
     return handleAiChatStream(cleanMessages, ctx, env, clientToolsEnabled);
   }
 
-  const apiKey = String(env?.AI_API_KEY || "").trim();
-
-  if (!apiKey) {
+  if (!providerOrder.length) {
     const lastUserMsg = [...cleanMessages].reverse().find((m) => m.role === "user");
     const fb = await runBuiltinFallbackAgent(lastUserMsg?.content || "", ctx, env);
     return json({ ok: true, ...fb });
   }
 
-  const baseUrl = String(env?.AI_BASE_URL || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, "");
-  const model = String(env?.AI_MODEL || DEFAULT_AI_MODEL).trim();
   const tools = clientToolsEnabled ? [...AGENT_TOOLS, ...CLIENT_DELEGATED_TOOLS] : AGENT_TOOLS;
   const actions = [];
   const toolsUsed = [];
@@ -1687,43 +1818,35 @@ export async function handleAiChat(request, env) {
     { role: "system", content: buildSystemPrompt(ctx, clientToolsEnabled) },
     ...cleanMessages
   ];
+  let activeModel = providerOrder[providerState.index]?.model || DEFAULT_AI_MODEL;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 35000);
-    let llmRes;
-    try {
-      llmRes = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          model,
-          messages: conv,
-          tools,
-          tool_choice: "auto",
-          temperature: 0.4,
-          max_tokens: clientToolsEnabled ? 2400 : 1200
-        }),
-        signal: ctrl.signal
-      });
-    } catch (err) {
-      clearTimeout(timer);
-      return json({ ok: false, error: "AI 服务连接超时，请稍后再试。" }, 504);
-    } finally {
-      clearTimeout(timer);
+    const upstream = await fetchAiWithFailover(providerOrder, providerState, (provider) => ({
+      model: provider.model,
+      messages: addModelIdentity(conv, provider.model),
+      tools,
+      tool_choice: "auto",
+      temperature: 0.4,
+      max_tokens: clientToolsEnabled ? 2400 : 1200
+    }), 35000);
+    if (!upstream.response) {
+      const error = upstream.status === 504
+        ? "AI 模型组连接超时或暂不可用 请稍后重试"
+        : `所有已配置 AI 模型均返回异常 最后 HTTP ${upstream.status}`;
+      return json({ ok: false, error }, upstream.status === 504 ? 504 : 502);
     }
+    const llmRes = upstream.response;
+    activeModel = upstream.provider.model;
 
-    if (!llmRes.ok) {
-      const errTxt = await llmRes.text().catch(() => "");
-      return json({ ok: false, error: `AI 模型接口返回异常（HTTP ${llmRes.status}）${errTxt ? "：" + errTxt.slice(0, 120) : ""}` }, 502);
-    }
-
-    const data = await llmRes.json();
+    const data = await llmRes.json().catch(() => null);
     const msg = data?.choices?.[0]?.message;
     if (!msg) {
+      const nextProvider = providerState.index + 1;
+      if (nextProvider < Math.min(providerOrder.length, MAX_PROVIDER_ATTEMPTS)) {
+        providerState.index = nextProvider;
+        round--;
+        continue;
+      }
       return json({ ok: false, error: "AI 模型未返回有效回复" }, 502);
     }
 
@@ -1735,7 +1858,7 @@ export async function handleAiChat(request, env) {
         actions,
         toolsUsed: [...new Set(toolsUsed)],
         mode: "llm",
-        model
+        model: activeModel
       });
     }
 
@@ -1793,7 +1916,7 @@ export async function handleAiChat(request, env) {
         actions,
         toolsUsed: [...new Set(toolsUsed)],
         mode: "llm",
-        model
+        model: activeModel
       });
     }
 
@@ -1806,6 +1929,6 @@ export async function handleAiChat(request, env) {
     actions,
     toolsUsed: [...new Set(toolsUsed)],
     mode: "llm",
-    model
+    model: activeModel
   });
 }

@@ -6,7 +6,8 @@
 //   AMAP_JSCODE  -> 高德安全密钥（通过 wrangler secret put AMAP_JSCODE 设置）
 //   AI_API_KEY   -> OpenAI 兼容大模型 API Key（DeepSeek/千问/豆包/OpenAI 等）
 //   AI_BASE_URL  -> 可选，大模型接口基址（默认 https://api.deepseek.com/v1）
-//   AI_MODEL     -> 可选，大模型名称（默认 deepseek-chat）
+//   AI_PROVIDERS -> 可选，多模型 JSON 配置；按权重分配请求并在失败时切换备用模型
+//   AI_MODELS    -> 可选，同一 AI_API_KEY / AI_BASE_URL 下的模型 JSON 数组；默认使用内置均衡模型池
 //   SEARCH_API_KEY / SEARCH_API_URL -> 可选，联网搜索增强（Tavily / Bocha）
 //
 // 接口规范：
@@ -35,7 +36,7 @@ import { DOWNLOAD_PLATFORMS, handleReleaseDownload, handleUpdateCheck } from "./
 import { handleAmapProxy } from "./lib/amap.js";
 import { AVATAR_ID_RE, handleAvatarDelete, handleAvatarGet, handleAvatarPut } from "./lib/avatar.js";
 import { handleAiChat, handleAiStatus } from "./lib/ai.js";
-import { handleSite } from "./lib/site.js";
+import { handleSite, handleIcon } from "./lib/site.js";
 
 export default {
   async fetch(request, env) {
@@ -52,7 +53,11 @@ export default {
         return await handleAmapProxy(url, env);
       }
 
-      if ((method === "GET" || method === "HEAD") && (pathname === "/" || pathname === "/index.html" || pathname === "/favicon.svg" || pathname === "/favicon.ico")) {
+      if ((method === "GET" || method === "HEAD") && (pathname === "/icon.png" || pathname === "/favicon.svg" || pathname === "/favicon.ico")) {
+        return handleIcon(method);
+      }
+
+      if ((method === "GET" || method === "HEAD") && (pathname === "/" || pathname === "/index.html" || pathname === "/privacy")) {
         return handleSite(pathname, method);
       }
 
@@ -61,7 +66,7 @@ export default {
           ok: true,
           service: "guangzhi-schedule-kv",
           amapConfigured: Boolean(env?.AMAP_KEY && env?.AMAP_JSCODE),
-          aiConfigured: Boolean(String(env?.AI_API_KEY || "").trim()),
+          aiConfigured: Boolean(String(env?.AI_PROVIDERS || "").trim() || String(env?.AI_API_KEY || "").trim()),
           updateSource: `https://github.com/${GITHUB_REPO}/releases/latest`
         });
       }

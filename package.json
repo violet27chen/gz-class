@@ -37,6 +37,7 @@
     "files": [
       "electron/main.cjs",
       "electron/preload.cjs",
+      "electron/chaoxingClient.cjs",
       "electron/schoolClient.cjs",
       "electron/shareClient.cjs",
       "electron/notifier.cjs",
