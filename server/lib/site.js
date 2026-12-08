@@ -10,7 +10,7 @@
 //   handleSite()     路由分发
 import { CORS_HEADERS, escapeHtml } from "./common.js";
 import { ICON_PNG_B64 } from "./icon.js";
-import PRIVACY_MARKDOWN from "../../PRIVACY_AND_DISCLAIMER.md";
+import PRIVACY_MARKDOWN from "./privacyContent.js";
 
 // ───────────────────────────── 图标 ─────────────────────────────
 
