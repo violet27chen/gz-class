@@ -325,6 +325,10 @@ jobs:
             suffix="${f#guangzhi-schedule-}"
             mv "$f" "guangzhi-schedule-${TAG}-${suffix}"
           done
+          # electron-builder emits amd64/x86_64 for Linux x64 deb/rpm. Keep x64 aliases too,
+          # so the legacy download URLs are refreshed instead of staying stale.
+          cp "guangzhi-schedule-${TAG}-linux-amd64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
+          cp "guangzhi-schedule-${TAG}-linux-x86_64.rpm" "guangzhi-schedule-${TAG}-linux-x64.rpm"
           ls -lh
           LC_ALL=C sha256sum guangzhi-schedule-"${TAG}"-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -384,6 +388,8 @@ jobs:
             suffix="${f#guangzhi-schedule-}"
             mv "$f" "guangzhi-schedule-${TAG}-${suffix}"
           done
+          cp "guangzhi-schedule-${TAG}-linux-amd64.deb" "guangzhi-schedule-${TAG}-linux-x64.deb"
+          cp "guangzhi-schedule-${TAG}-linux-x86_64.rpm" "guangzhi-schedule-${TAG}-linux-x64.rpm"
           LC_ALL=C sha256sum guangzhi-schedule-"${TAG}"-* > SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
