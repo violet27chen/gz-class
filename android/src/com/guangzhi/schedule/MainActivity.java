@@ -28,6 +28,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -197,7 +198,14 @@ public final class MainActivity extends Activity {
     private void persistTimetable(JSONObject snap) {
         String json = snap.toString();
         try { store.writeString("timetable.bin", json); } catch (Exception ignored) { }
-        writePlainCache("timetable.cache.json", json);
+        // Widgets only need the schedule, not private AI change history.
+        if (snap.has("SchoolChanges")) {
+            try {
+                JSONObject widgetSnapshot = new JSONObject(json);
+                widgetSnapshot.remove("SchoolChanges");
+                writePlainCache("timetable.cache.json", widgetSnapshot.toString());
+            } catch (JSONException ignored) {}
+        } else writePlainCache("timetable.cache.json", json);
         ScheduleWidgetProvider.refreshAll(this);
         if (calendarSyncEnabled && CalendarSync.hasPermission(this)) {
             int h = snap.optJSONArray("Lessons") != null ? snap.optJSONArray("Lessons").toString().hashCode() : 0;
@@ -1294,7 +1302,8 @@ public final class MainActivity extends Activity {
             share.put("error", shareError);
 
             JSONObject state = new JSONObject();
-            JSONObject snap = saved;
+            boolean authenticated = schoolAuthenticated && !schoolLogoutPending && !isShared;
+            JSONObject snap = authenticated ? saved : null;
             state.put("snapshot", snap == null ? JSONObject.NULL : snap);
             state.put("loading", busy);
             state.put("login", !isShared && needsLogin);
@@ -1304,7 +1313,8 @@ public final class MainActivity extends Activity {
             Object student = (snap != null && !snap.isNull("Student")) ? snap.optJSONObject("Student") : JSONObject.NULL;
             state.put("student", student == null ? JSONObject.NULL : student);
             state.put("hasCredentials", client.hasCredentials());
-            state.put("schoolAuthenticated", schoolAuthenticated && !schoolLogoutPending && !"shared".equals(shareMode));
+            state.put("schoolAuthenticated", authenticated);
+            state.put("supportsSchoolChanges", true);
             state.put("intranet", net);
             state.put("credState", cred);
             state.put("share", share);
@@ -1450,127 +1460,21 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static String normTxt(String s) {
-        return s == null ? "" : s.trim().replaceAll("\\s+", " ");
-    }
-
-    private static String lessonExactSig(JSONObject l) {
-        return normTxt(l.optString("Name")) + "|" + normTxt(l.optString("Day")) + "|"
-                + normTxt(l.optString("Period")) + "|" + normTxt(l.optString("Weeks")) + "|"
-                + normTxt(l.optString("Room")) + "|" + normTxt(l.optString("Teacher"));
-    }
-
-    private static String lessonSlotSig(JSONObject l) {
-        return normTxt(l.optString("Name")) + "|" + normTxt(l.optString("Day")) + "|"
-                + normTxt(l.optString("Period")) + "|" + normTxt(l.optString("Weeks"));
-    }
-
     private void notifyIfTimetableChanged(JSONObject prevSnap, JSONObject nextSnap) {
-        if (prevSnap == null || nextSnap == null) return;
-        String pt = normTxt(prevSnap.optString("Term"));
-        String nt = normTxt(nextSnap.optString("Term"));
-        if (!pt.isEmpty() && !nt.isEmpty() && !pt.equals(nt)) return;
-        org.json.JSONArray prevArr = prevSnap.optJSONArray("Lessons");
-        org.json.JSONArray nextArr = nextSnap.optJSONArray("Lessons");
-        if (prevArr == null || nextArr == null || prevArr.length() == 0 || nextArr.length() == 0) return;
+        notifyTimetableChanges(SchoolChanges.differences(prevSnap, nextSnap));
+    }
 
-        java.util.HashMap<String, Integer> prevCounts = new java.util.HashMap<>();
-        java.util.HashMap<String, Integer> nextCounts = new java.util.HashMap<>();
-        for (int i = 0; i < prevArr.length(); i++) {
-            JSONObject l = prevArr.optJSONObject(i);
-            if (l == null) continue;
-            String sig = lessonExactSig(l);
-            prevCounts.put(sig, prevCounts.containsKey(sig) ? prevCounts.get(sig) + 1 : 1);
-        }
-        for (int i = 0; i < nextArr.length(); i++) {
-            JSONObject l = nextArr.optJSONObject(i);
-            if (l == null) continue;
-            String sig = lessonExactSig(l);
-            nextCounts.put(sig, nextCounts.containsKey(sig) ? nextCounts.get(sig) + 1 : 1);
-        }
-
-        java.util.ArrayList<JSONObject> added = new java.util.ArrayList<>();
-        java.util.ArrayList<JSONObject> removed = new java.util.ArrayList<>();
-        for (int i = 0; i < nextArr.length(); i++) {
-            JSONObject l = nextArr.optJSONObject(i);
-            if (l == null) continue;
-            String sig = lessonExactSig(l);
-            int c = prevCounts.containsKey(sig) ? prevCounts.get(sig) : 0;
-            if (c > 0) prevCounts.put(sig, c - 1);
-            else added.add(l);
-        }
-        for (int i = 0; i < prevArr.length(); i++) {
-            JSONObject l = prevArr.optJSONObject(i);
-            if (l == null) continue;
-            String sig = lessonExactSig(l);
-            int c = nextCounts.containsKey(sig) ? nextCounts.get(sig) : 0;
-            if (c > 0) nextCounts.put(sig, c - 1);
-            else removed.add(l);
-        }
-        if (added.isEmpty() && removed.isEmpty()) return;
-
-        java.util.ArrayList<String> lines = new java.util.ArrayList<>();
-        boolean[] usedA = new boolean[added.size()];
-        boolean[] usedR = new boolean[removed.size()];
-
-        for (int ai = 0; ai < added.size(); ai++) {
-            JSONObject a = added.get(ai);
-            String slotA = lessonSlotSig(a);
-            for (int ri = 0; ri < removed.size(); ri++) {
-                if (usedR[ri]) continue;
-                JSONObject r = removed.get(ri);
-                if (slotA.equals(lessonSlotSig(r))) {
-                    usedA[ai] = true;
-                    usedR[ri] = true;
-                    String oldR = normTxt(r.optString("Room")); if (oldR.isEmpty()) oldR = "待定";
-                    String newR = normTxt(a.optString("Room")); if (newR.isEmpty()) newR = "待定";
-                    String when = (normTxt(a.optString("Day")) + " " + normTxt(a.optString("Period"))).trim();
-                    if (!oldR.equals(newR)) {
-                        lines.add("换教室：《" + normTxt(a.optString("Name")) + "》（" + when + "）" + oldR + " → " + newR);
-                    } else {
-                        lines.add("信息更新：《" + normTxt(a.optString("Name")) + "》（" + when + "）教师变更");
-                    }
-                    break;
-                }
-            }
-        }
-        for (int ai = 0; ai < added.size(); ai++) {
-            if (usedA[ai]) continue;
-            JSONObject a = added.get(ai);
-            String nameA = normTxt(a.optString("Name"));
-            for (int ri = 0; ri < removed.size(); ri++) {
-                if (usedR[ri]) continue;
-                JSONObject r = removed.get(ri);
-                if (nameA.equals(normTxt(r.optString("Name")))) {
-                    usedA[ai] = true;
-                    usedR[ri] = true;
-                    String oldD = (normTxt(r.optString("Day")) + " " + normTxt(r.optString("Period")) + " " + normTxt(r.optString("Room"))).trim();
-                    String newD = (normTxt(a.optString("Day")) + " " + normTxt(a.optString("Period")) + " " + normTxt(a.optString("Room"))).trim();
-                    lines.add("调课：《" + nameA + "》" + oldD + " → " + newD);
-                    break;
-                }
-            }
-        }
-        for (int ai = 0; ai < added.size(); ai++) {
-            if (usedA[ai]) continue;
-            JSONObject a = added.get(ai);
-            lines.add("新增课程：《" + normTxt(a.optString("Name")) + "》（" + normTxt(a.optString("Day")) + " " + normTxt(a.optString("Period")) + "）");
-        }
-        for (int ri = 0; ri < removed.size(); ri++) {
-            if (usedR[ri]) continue;
-            JSONObject r = removed.get(ri);
-            lines.add("取消/调整：《" + normTxt(r.optString("Name")) + "》（原 " + normTxt(r.optString("Day")) + " " + normTxt(r.optString("Period")) + "）");
-        }
+    private void notifyTimetableChanges(java.util.ArrayList<SchoolChanges.Entry> lines) {
         if (lines.isEmpty()) return;
 
         String title = "广职课表 · 检测到 " + lines.size() + " 处课表变动";
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < Math.min(3, lines.size()); i++) {
             if (i > 0) sb.append("\n");
-            sb.append(lines.get(i));
+            sb.append(lines.get(i).line);
         }
         if (lines.size() > 3) sb.append("\n…等共 ").append(lines.size()).append(" 项变动");
-        emitToast("warn", title + "：" + lines.get(0) + (lines.size() > 1 ? (" 等 " + lines.size() + " 处") : ""));
+        emitToast("warn", title + "：" + lines.get(0).line + (lines.size() > 1 ? (" 等 " + lines.size() + " 处") : ""));
         if (notifyEnabled) {
             ClassReminderReceiver.sendChangeAlert(MainActivity.this, title, sb.toString());
         }
@@ -1632,11 +1536,16 @@ public final class MainActivity extends Activity {
                 if (prev != null && next.optString("Term").equals(prev.optString("Term"))) {
                     SchoolClient.mergeClock(next.optJSONObject("Clock"), prev.optJSONObject("Clock"));
                 }
-                persistTimetable(next);
-                saved = next;
-                if (!confirmSchoolVerification(generation)) return;
-                needsLogin = false;
-                notifyIfTimetableChanged(prev, saved);
+                java.util.ArrayList<SchoolChanges.Entry> changes = SchoolChanges.differences(prev, next);
+                JSONObject recorded = SchoolChanges.record(prev, next, changes);
+                synchronized (schoolAuthLock) {
+                    if (!confirmSchoolVerification(generation)) return;
+                    next.put("SchoolChanges", recorded);
+                    persistTimetable(next);
+                    saved = next;
+                    needsLogin = false;
+                }
+                if (recorded.optBoolean("compared")) notifyTimetableChanges(changes);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
                 status = "已同步 · 每 1 小时自动检查调课";
                 client.persistSession();

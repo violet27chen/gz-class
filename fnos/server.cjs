@@ -1,6 +1,7 @@
 "use strict";
 const http = require("node:http"), fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
+const { recordSchoolChanges } = require("./notifier.cjs");
 const { fetchShared, createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared } = require("./shareClient.cjs");
 const { createChaoxingClient } = require("./chaoxingClient.cjs");
 const prefix = "/app/gzschedule";
@@ -41,9 +42,13 @@ function session(uid) {
     let cached={};try{cached=JSON.parse(fs.readFileSync(path.join(dataDir,uid+".json"),"utf8"));}catch{}
     const selected=typeof cached.networkInterface==="string"?cached.networkInterface:"";
     const client = makeClient(selected);
-    users.set(uid,{client,cx:null,authGeneration:0,loginRejected:false,key:cached.key,token:cached.token,state:{snapshot:cached.snapshot||null,loading:false,login:false,status:cached.snapshot?"已读取离线课表，请重新登录或同步":"请登录教务或订阅共享课表",account:"",hasCredentials:false,schoolAuthenticated:false,intranet:{state:"checking",message:"尚未检测"},credState:{state:"none",message:"尚未登录"},auth:{busy:false,error:"",captcha:"",nonce:0},share:{mode:"account",publishEnabled:false,subscribeUrl:"",busy:false,error:"",...cached.share},notify:{enabled:false,platform:"fnos"},toast:null}});
+    users.set(uid,{client,cx:null,authGeneration:0,loginRejected:false,schoolAccount:typeof cached.schoolAccount==="string" ? cached.schoolAccount : "",schoolBaseline:cached.share?.mode !== "shared" && !cached.snapshot?.Student?.IsShared ? cached.snapshot || null : null,key:cached.key,token:cached.token,state:{snapshot:null,supportsSchoolChanges:true,loading:false,login:true,status:cached.snapshot?"已读取离线课表，请重新登录或同步":"请登录教务或订阅共享课表",account:"",hasCredentials:false,schoolAuthenticated:false,intranet:{state:"checking",message:"尚未检测"},credState:{state:"none",message:"尚未登录"},auth:{busy:false,error:"",captcha:"",nonce:0},share:{mode:"account",publishEnabled:false,subscribeUrl:"",busy:false,error:"",...cached.share},notify:{enabled:false,platform:"fnos"},toast:null}});
   }
   const s=users.get(uid);if(s.interface===undefined){let cached={};try{cached=JSON.parse(fs.readFileSync(path.join(dataDir,uid+".json"),"utf8"));}catch{}s.interface=typeof cached.networkInterface==="string"?cached.networkInterface:"";s.activeInterface=s.interface;}s.state.network=networkState(s);return s;
+}
+function publicState(s){
+  const m=s.state;
+  return m.schoolAuthenticated ? m : {...m,snapshot:null,student:null};
 }
 const reply=(res,n,obj)=>{res.writeHead(n,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(obj));};
 async function read(req){let data="";for await(const b of req){data+=b;if(data.length>65536)throw Error("请求过大");}return JSON.parse(data||"{}");}
@@ -74,7 +79,12 @@ async function sync(s, generation = s.authGeneration) {
     }
     if (generation !== s.authGeneration) return;
     m.schoolAuthenticated = Boolean(c.hasCredentials);
-    if (m.schoolAuthenticated) m.credState = {state:"verified",message:"账号已验证"};
+    if (m.schoolAuthenticated) {
+      const previous = s.schoolBaseline;
+      snapshot.SchoolChanges = recordSchoolChanges(previous, snapshot);
+      if (snapshot.Lessons?.length && snapshot.Student?.Id && !snapshot.Student.IsShared) s.schoolBaseline = snapshot;
+      m.credState = {state:"verified",message:"账号已验证"};
+    }
   }
   m.snapshot = snapshot;
   m.student = snapshot?.Student;
@@ -104,6 +114,8 @@ async function act(s,a,p,generation=s.authGeneration){const m=s.state,c=s.client
           return {ok:false,error:m.auth.error};
         }
         if (m.share.mode === "shared" || previous !== username) { m.snapshot = null; m.student = null; }
+        if (s.schoolAccount && s.schoolAccount !== username) s.schoolBaseline = null;
+        s.schoolAccount = username;
         c.saveCredentials(username,p.password);
         s.loginRejected = false;
         m.account = c.savedUsername;
@@ -119,11 +131,11 @@ async function act(s,a,p,generation=s.authGeneration){const m=s.state,c=s.client
     }
     case "refreshCaptcha":m.auth.captcha=await c.refreshCaptcha();break;
     case "cancelLogin":c.clearPendingLogin();m.auth.error="";m.auth.captcha="";break;
-    case "logout":c.clearAuth();s.loginRejected=false;s.client=makeClient(s.activeInterface||s.interface||"");s.cx=null;m.account="";m.hasCredentials=false;m.schoolAuthenticated=false;m.login=true;m.auth={busy:false,error:"",captcha:"",nonce:m.auth.nonce+1};m.credState={state:"none",message:"尚未登录"};m.snapshot=null;m.student=null;m.chaoxing=null;break;
-    case "clearTimetable":m.snapshot=null;m.student=null;break;
+    case "logout":s.schoolBaseline=null;s.schoolAccount="";c.clearAuth();s.loginRejected=false;s.client=makeClient(s.activeInterface||s.interface||"");s.cx=null;m.account="";m.hasCredentials=false;m.schoolAuthenticated=false;m.login=true;m.auth={busy:false,error:"",captcha:"",nonce:m.auth.nonce+1};m.credState={state:"none",message:"尚未登录"};m.snapshot=null;m.student=null;m.chaoxing=null;break;
+    case "clearTimetable":s.schoolBaseline=null;m.snapshot=null;m.student=null;break;
     case "subscribeShare":{const u=String(p.url||p.subscribeUrl||"").trim();const code=u.match(/^(?:https:\/\/class\.violet27chen\.com\/)?([a-zA-Z0-9_-]{4,32})$/)?.[1];if(!code)throw Error("请输入官方共享短链接");m.share.subscribeUrl="https://class.violet27chen.com/"+code;m.share.mode="shared";m.schoolAuthenticated=false;await sync(s,generation);break;}
     case "unsubscribeShare":m.share.mode="account";m.share.subscribeUrl="";m.schoolAuthenticated=false;m.login=true;m.snapshot=null;m.student=null;break;
-    case "startShare":{s.key ||= createShareKey();s.token ||= createShareToken();const r=await publishShared(s.key,buildSharedPayload(m.snapshot,p),{token:s.token});m.share.publishEnabled=true;m.share.publishUrl=r.url;m.share.hideName=p.hideName!==false;m.share.appearance=p.appearance||m.share.appearance||null;break;}
+    case "startShare":{if(!m.schoolAuthenticated || !m.snapshot)throw Error("请先登录教务并同步个人课表");s.key ||= createShareKey();s.token ||= createShareToken();const r=await publishShared(s.key,buildSharedPayload(m.snapshot,p),{token:s.token});m.share.publishEnabled=true;m.share.publishUrl=r.url;m.share.hideName=p.hideName!==false;m.share.appearance=p.appearance||m.share.appearance||null;break;}
     case "stopShare":if(s.key)await deleteShared(s.key,{token:s.token});m.share.publishEnabled=false;m.share.publishUrl="";break;
     case "clearToast":m.toast=null;break;
     case "cxGetState":return {ok:true,state:m.chaoxing||{loggedIn:false,courses:[]}};
@@ -141,10 +153,10 @@ http.createServer(async(req,res)=>{
  if(req.method!=="POST"||![prefix+"/api","/api"].includes(url.pathname)||req.headers["x-gz-request"]!=="1"||!String(req.headers["content-type"]).startsWith("application/json"))return reply(res,404,{ok:false});
   try {
     const {action,payload} = await read(req);
-    if (action === "state") return reply(res,200,{ok:true,state:s.state});
+    if (action === "state") return reply(res,200,{ok:true,state:publicState(s)});
     const logout = action === "logout";
     const cancel = action === "cancelLogin" && s.state.auth.busy;
-    if (s.busy && !logout && !cancel) return reply(res,409,{ok:false,error:"正在处理请求",state:s.state});
+    if (s.busy && !logout && !cancel) return reply(res,409,{ok:false,error:"正在处理请求",state:publicState(s)});
     if (logout || cancel) s.authGeneration++;
     const generation = s.authGeneration;
     const operation = {};
@@ -159,16 +171,16 @@ http.createServer(async(req,res)=>{
         s.state.auth.busy = false;
       }
       const result = await act(s,action,payload||{},generation);
-      if (generation !== s.authGeneration) return reply(res,409,{ok:false,error:"登录状态已更新",state:s.state});
+      if (generation !== s.authGeneration) return reply(res,409,{ok:false,error:"登录状态已更新",state:publicState(s)});
       const file=path.join(dataDir,uid+".json");
-      fs.writeFileSync(file+".tmp",JSON.stringify({snapshot:s.state.snapshot,share:s.state.share,key:s.key,token:s.token,networkInterface:s.interface}),{mode:0o600});
+      fs.writeFileSync(file+".tmp",JSON.stringify({snapshot:s.state.share.mode==="shared" ? s.state.snapshot : s.schoolBaseline,share:s.state.share,key:s.key,token:s.token,networkInterface:s.interface,schoolAccount:s.schoolAccount}),{mode:0o600});
       fs.renameSync(file+".tmp",file);
-      return reply(res,200,{...result,state:s.state,result});
+      return reply(res,200,{...result,state:publicState(s),result});
     } catch (error) {
-      if (generation !== s.authGeneration) return reply(res,409,{ok:false,error:"登录状态已更新",state:s.state});
+      if (generation !== s.authGeneration) return reply(res,409,{ok:false,error:"登录状态已更新",state:publicState(s)});
       if (action === "login") s.state.auth.error = String(error?.message || "登录失败");
       throw error;
     } finally { if (s.busy === operation) s.busy = false; }
   }
- catch(e){s.state.status=String(e.message||"操作失败");s.state.toast={id:Date.now(),kind:"error",message:s.state.status};return reply(res,200,{ok:false,error:s.state.status,state:s.state});}
+ catch(e){s.state.status=String(e.message||"操作失败");s.state.toast={id:Date.now(),kind:"error",message:s.state.status};return reply(res,200,{ok:false,error:s.state.status,state:publicState(s)});}
 }).listen(socket,()=>fs.chmodSync(socket,0o660));

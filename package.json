@@ -11,7 +11,7 @@
     "build:ui": "node ui/build.cjs",
     "build:icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/gen-icon.ps1",
     "start": "node ui/build.cjs && electron .",
-    "test": "node --import ./scripts/register-worker-test-loader.mjs --test ui/clock.test.mjs electron/schoolClient.test.cjs ui/utils/schoolChanges.test.mjs ui/utils/access.test.mjs",
+    "test": "node --import ./scripts/register-worker-test-loader.mjs --test ui/clock.test.mjs electron/schoolClient.test.cjs ui/utils/schoolChanges.test.mjs ui/utils/access.test.mjs fnos/schoolChanges.test.cjs",
     "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
     "build": "node ui/build.cjs && electron-builder --win --publish never",
     "build:portable": "node ui/build.cjs && electron-builder --win portable --x64 --publish never",
