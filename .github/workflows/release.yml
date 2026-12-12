@@ -2,6 +2,8 @@ name: Build & Release
 
 on:
   push:
+    branches:
+      - 'ci/release/**'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -10,6 +12,11 @@ on:
         description: 'Release tag (例如 v0.0.2，留空则自动使用 v<package.json version>)'
         required: false
         default: ''
+      build_only:
+        description: "只构建并验证，不发 Release（无需提前创建标签）"
+        type: boolean
+        required: false
+        default: false
       prerelease:
         description: '标记为预发布版本 (Pre-release)'
         type: boolean
@@ -17,7 +24,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -45,22 +52,33 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Resolve release version & tag
+      - name: Validate the release tag and source commit
         id: meta
         shell: bash
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+          BUILD_ONLY: ${{ inputs.build_only == true || (github.event_name == 'push' && github.ref_type == 'branch') }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
-            TAG="${{ inputs.tag }}"
-          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
-            TAG="${{ github.ref_name }}"
-          else
-            PKG_VER="$(node -p "require('./package.json').version")"
-            TAG="v${PKG_VER}"
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v${VERSION}"
+          if [[ "$REF_TYPE" == tag ]]; then
+            [[ "$TAG" == "$REF_NAME" ]] || { echo "Tag $REF_NAME does not match package.json ($TAG)" >&2; exit 1; }
           fi
-          VERSION="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: ${TAG} (version ${VERSION})"
+          if [[ -n "$DISPATCH_TAG" && "$DISPATCH_TAG" != "$TAG" ]]; then
+            echo "Requested tag $DISPATCH_TAG does not match package.json ($TAG)" >&2
+            exit 1
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || { echo "Invalid release tag: $TAG" >&2; exit 1; }
+          TAG_COMMIT="$(git rev-parse HEAD)"
+          if [[ "$BUILD_ONLY" != true || "$REF_TYPE" == tag ]]; then
+            [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$TAG_COMMIT" ]] || { echo "Tag $TAG must reference the checked-out commit" >&2; exit 1; }
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building $TAG from $TAG_COMMIT (build_only=$BUILD_ONLY)"
 
       - name: Build UI & Run Tests
         run: |
@@ -68,150 +86,148 @@ jobs:
           npm test
 
   build-windows:
-    name: Build Windows (x64 / arm64 / ia32)
+    name: Build Windows (${{ matrix.arch }})
     needs: test
-    runs-on: windows-latest
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            targets: nsis portable msi
+          - arch: arm64
+            targets: nsis portable
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
+      - run: npm run build:ui
 
-      - name: Sync version into package.json
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ needs.test.outputs.version }}
-        run: |
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          if ($env:RELEASE_VERSION -and $pkg.version -ne $env:RELEASE_VERSION) {
-            $pkg.version = $env:RELEASE_VERSION
-            $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -Encoding UTF8
-          }
-
-      - name: Build Windows Setup EXE, MSI & Portable EXE (x64 / arm64 / ia32)
+      - name: Build the Windows packages for this architecture
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run build
+        run: npx --no-install electron-builder --win ${{ matrix.targets }} --${{ matrix.arch }} --publish never
 
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: windows-release
+          name: raw-windows-release-${{ matrix.arch }}
           path: |
-            dist/guangzhi-schedule-win-*.exe
-            dist/guangzhi-schedule-win-*.msi
+            dist/guangzhi-schedule-win-${{ matrix.arch }}-setup.exe
+            dist/guangzhi-schedule-win-${{ matrix.arch }}-portable.exe
+            dist/guangzhi-schedule-win-${{ matrix.arch }}.msi
           if-no-files-found: error
+          overwrite: true
 
   build-linux:
-    name: Build Linux DEB, RPM & AppImage (x64 / arm64)
+    name: Build Linux (${{ matrix.arch }})
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
-      - name: Install RPM packaging tools
+      - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm
+          sudo apt-get install -y rpm fakeroot dpkg-dev
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
+      - run: npm run build:ui
 
-      - name: Sync version into package.json
-        env:
-          RELEASE_VERSION: ${{ needs.test.outputs.version }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const ver = process.env.RELEASE_VERSION;
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            if (ver && pkg.version !== ver) {
-              pkg.version = ver;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n", "utf8");
-            }
-          '
+      - name: Build DEB, RPM and AppImage for this architecture
+        run: npx --no-install electron-builder --linux deb rpm AppImage --${{ matrix.arch }} --publish never
 
-      - name: Build Linux DEB, RPM & AppImage packages
-        run: |
-          npm run build:linux
-          ls -lh dist/
-
-      - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: linux-release
+          name: raw-linux-release-${{ matrix.arch }}
           path: |
-            dist/*.deb
-            dist/*.rpm
-            dist/*.AppImage
+            dist/guangzhi-schedule-linux-*.deb
+            dist/guangzhi-schedule-linux-*.rpm
+            dist/guangzhi-schedule-linux-*.AppImage
           if-no-files-found: error
+          overwrite: true
 
-  build-macos:
-    name: Build macOS DMG & ZIP (Apple Silicon & Intel)
+  build-fnos:
+    name: Build the universal fnOS FPK
     needs: test
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
 
-      - name: Sync version into package.json
-        env:
-          RELEASE_VERSION: ${{ needs.test.outputs.version }}
+      - name: Build fnOS FPK with the pinned packaging tool
         run: |
-          node -e '
-            const fs = require("node:fs");
-            const ver = process.env.RELEASE_VERSION;
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            if (ver && pkg.version !== ver) {
-              pkg.version = ver;
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n", "utf8");
-            }
-          '
+          curl -fsSL https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64 -o "$RUNNER_TEMP/fnpack"
+          echo "54b97fa7b70968c4d05c79840f5daeff508957d0bb2062fdb0376d00d9615c93  $RUNNER_TEMP/fnpack" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/fnpack"
+          FNPACK_BIN="$RUNNER_TEMP/fnpack" npm run build:fnos
 
-      - name: Build macOS DMG & ZIP packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-fnos-release
+          path: dist/guangzhi-schedule-fnos-all.fpk
+          if-no-files-found: error
+          overwrite: true
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: macos-15-intel
+          - arch: arm64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build:ui
+
+      - name: Build DMG and ZIP for this architecture
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          npm run build:mac
-          ls -lh dist/
+        run: npx --no-install electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
 
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: macos-release
+          name: raw-macos-release-${{ matrix.arch }}
           path: |
-            dist/*.dmg
-            dist/*.zip
+            dist/guangzhi-schedule-mac-${{ matrix.arch }}.dmg
+            dist/guangzhi-schedule-mac-${{ matrix.arch }}.zip
           if-no-files-found: error
+          overwrite: true
 
   build-android:
     name: Build Android APK
@@ -268,18 +284,17 @@ jobs:
             if (-not $hasBt) { & $sdkmanager "build-tools;34.0.0" }
           }
 
-      - name: Restore Android signing keystore (if configured in Secrets)
+      - name: Restore the persistent Android release signing keystore
         shell: pwsh
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if ($env:ANDROID_KEYSTORE_BASE64) {
-            $bytes = [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64.Trim())
-            [IO.File]::WriteAllBytes((Join-Path $PWD 'android\gzschedule.jks'), $bytes)
-            Write-Host "Restored persistent release keystore from GitHub Secrets."
-          } else {
-            Write-Host "No ANDROID_KEYSTORE_BASE64 secret found; build script will generate a signing keystore."
+          if (-not $env:ANDROID_KEYSTORE_BASE64) {
+            throw "ANDROID_KEYSTORE_BASE64 is required for publication. Use the same signing key as previous versions; a temporary key would block upgrades."
           }
+          $bytes = [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64.Trim())
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'android\gzschedule.jks'), $bytes)
+          Write-Host "Restored persistent release signing keystore."
 
       - name: Build & Sign Android APK
         shell: pwsh
@@ -292,32 +307,59 @@ jobs:
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: android-release
+          name: raw-android-release
           path: dist/广职课表.apk
           if-no-files-found: error
+          overwrite: true
 
-  release:
-    name: Publish GitHub Release
-    needs: [test, build-windows, build-linux, build-macos, build-android]
-    runs-on: ubuntu-latest
+  prepare-release:
+    name: Verify the complete release asset set
+    needs: [test, build-windows, build-linux, build-fnos, build-macos, build-android]
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v4
 
-      - name: Download built artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: release-assets
-          merge-multiple: true
+          path: downloaded-assets
+          pattern: 'raw-*-release*'
+          merge-multiple: false
 
-      - name: Normalize release asset filenames & generate SHA256SUMS.txt
-        working-directory: release-assets
+      - name: Normalize filenames, fail if incomplete, and generate checksums
         env:
           TAG: ${{ needs.test.outputs.tag }}
         run: |
-          bash ../scripts/normalize-release-assets.sh "${TAG}"
+          mkdir release-assets
+          cd release-assets
+          bash ../scripts/normalize-release-assets.sh "$TAG" ../downloaded-assets
+          sha256sum --check --strict SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release-assets
+          path: release-assets/
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Publish complete GitHub Release
+    if: ${{ inputs.build_only != true && (github.event_name != 'push' || github.ref_type == 'tag') }}
+    needs: [test, prepare-release]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: publish-github-${{ needs.test.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release-assets
+          path: release-assets
 
       - name: Extract release notes from CHANGELOG.md
         id: notes
@@ -328,18 +370,43 @@ jobs:
           node scripts/extract-release-notes.cjs "$TAG" "$REPO" release-notes.md
           if [[ -f release-notes.md ]]; then cat release-notes.md; fi
 
-      - name: Create / Update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.test.outputs.tag }}
-          name: 广职课表 ${{ needs.test.outputs.tag }}
-          prerelease: ${{ inputs.prerelease == true }}
-          body_path: ${{ steps.notes.outputs.has_notes == 'true' && 'release-notes.md' || '' }}
-          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
-          make_latest: true
-          files: |
-            release-assets/guangzhi-schedule-${{ needs.test.outputs.tag }}-*
-            release-assets/SHA256SUMS.txt
+      - name: Upload to a draft, verify every asset, and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.test.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease == true }}
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum --check --strict SHA256SUMS.txt)
+          flags=(--title "广职课表 $TAG")
+          if [[ -s release-notes.md ]]; then
+            flags+=(--notes-file release-notes.md)
+          else
+            flags+=(--generate-notes)
+          fi
+          [[ "$PRERELEASE" == true ]] && flags+=(--prerelease) || true
+          files=(release-assets/guangzhi-schedule-"$TAG"-* release-assets/SHA256SUMS.txt)
+
+          # Never mutate a public release. Its exact asset set is verified on reruns.
+          if metadata="$(gh release view "$TAG" --repo "$REPO" --json databaseId,isDraft)"; then
+            if [[ "$(jq -r .isDraft <<<"$metadata")" == true ]]; then
+              gh release upload "$TAG" --repo "$REPO" --clobber "${files[@]}"
+            fi
+          else
+            gh release create "$TAG" --repo "$REPO" --verify-tag --draft "${flags[@]}" "${files[@]}"
+          fi
+
+          metadata="$(gh release view "$TAG" --repo "$REPO" --json databaseId,isDraft)"
+          release_id="$(jq -er '.databaseId | select(type=="number")' <<<"$metadata")"
+          remote="$RUNNER_TEMP/guangzhi-release-assets.json"
+          gh api "repos/$REPO/releases/$release_id/assets?per_page=100" > "$remote"
+          node scripts/verify-release-assets.cjs release-assets "$remote"
+          if [[ "$(jq -r .isDraft <<<"$metadata")" == true ]]; then
+            latest=true
+            [[ "$PRERELEASE" == true ]] && latest=false || true
+            gh release edit "$TAG" --repo "$REPO" --verify-tag --draft=false --latest="$latest" --prerelease="$PRERELEASE"
+          fi
 
       - name: Warm up Worker auto-update cache
         continue-on-error: true
@@ -347,27 +414,23 @@ jobs:
           curl -fsSL "https://class.violet27chen.com/api/update?refresh=1" || true
 
   sync-cnb:
-    name: Publish CNB Release (Parallel)
-    needs: [test, build-windows, build-linux, build-macos, build-android]
-    runs-on: ubuntu-latest
+    name: Mirror complete assets to CNB
+    if: ${{ inputs.build_only != true && (github.event_name != 'push' || github.ref_type == 'tag') }}
+    needs: [test, prepare-release, release]
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Download built artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
+          name: verified-release-assets
           path: release-assets
-          merge-multiple: true
 
-      - name: Normalize filenames & generate SHA256SUMS.txt
+      - name: Verify checksums before mirroring
         working-directory: release-assets
-        env:
-          TAG: ${{ needs.test.outputs.tag }}
-        run: |
-          bash ../scripts/normalize-release-assets.sh "${TAG}"
+        run: sha256sum --check --strict SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md
         env:

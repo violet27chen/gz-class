@@ -15,6 +15,7 @@ android/gzschedule.jks
 *.keystore
 *.exe
 *.apk
+*.fpk
 .env
 .env.*
 .dev.vars

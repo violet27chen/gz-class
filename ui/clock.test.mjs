@@ -279,3 +279,22 @@ test("Word (.docx) 零依赖文本提取器：支持段落、表格与未压缩 
   assert.ok(editedText.includes("已通航"));
   assert.ok(!editedText.includes("建设中"));
 });
+
+test("部分学校作息逐节兜底：校方时刻、手动覆盖、缺失节次和晚课",()=>{
+  const school={Monday:"2026-09-07",Bells:{1:{Start:"08:20",End:"09:00",Group:"A"},3:{Start:"09:50"},14:{Start:"22:05",End:"22:40",Part:"夜间"}}};
+  const cal=academicCalendar("2026-2027 · 1",school,{Bells:{1:{End:"09:05"},5:null}});
+  assert.deepEqual(cal.Bells[1],{Start:"08:20",End:"09:05",Group:"A",Part:"上午"});
+  assert.deepEqual(cal.Bells[2],GZ_DEFAULT_BELLS[2]);
+  assert.equal(cal.Bells[3].Start,"09:50");
+  assert.equal(cal.Bells[3].End,GZ_DEFAULT_BELLS[3].End);
+  assert.deepEqual(cal.Bells[5],GZ_DEFAULT_BELLS[5]);
+  assert.deepEqual(cal.Bells[10],GZ_DEFAULT_BELLS[10]);
+  assert.equal(cal.Bells[14].End,"22:40");
+  assert.equal(cal.Monday,"2026-09-07");
+  assert.equal(school.Bells[2],undefined);
+});
+
+test("非法或倒序的内网作息不会污染可用的默认时段",()=>{
+  const cal=academicCalendar("2026-2027 · 1",{Bells:{1:{Start:"09:10",End:"99:99"}}},null);
+  assert.deepEqual(cal.Bells[1],GZ_DEFAULT_BELLS[1]);
+});

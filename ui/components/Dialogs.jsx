@@ -100,25 +100,37 @@ export function AboutDialog({api,close,openLegal,onNotify}) {
   </Dialog>;
 }
 
-export function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout,onRequestClear,avatarUrl,onPickAvatar,onClearAvatar}) {
+const CAMPUS_HELP_URL = "http://172.20.1.12/jwglxt/";
+
+export function LoginDialog({model,api,close,openLegal,onRequestLogout,onRequestClear,avatarUrl,onPickAvatar,onClearAvatar,required=false}) {
   const [username,setUsername]=useState("");
   const [password,setPassword]=useState("");
   const [captcha,setCaptcha]=useState("");
   const [showPwd,setShowPwd]=useState(false);
   const [localError,setLocalError]=useState("");
+  const [copyStatus,setCopyStatus]=useState("");
   const startNonce=useRef(model.auth?.nonce||0);
   const auth=model.auth||{};
   const student=model.student||model.snapshot?.Student||null;
   const net=model.intranet||{state:"checking",message:"正在检测校园内网…"};
   const cred=model.credState||{state:"none",message:"尚未登录"};
 
-  useEffect(()=>{ if((auth.nonce||0)!==startNonce.current) close(); },[auth.nonce]);
+  useEffect(()=>{ if(!required && (auth.nonce||0)!==startNonce.current) close?.(); },[auth.nonce,required,close]);
   useEffect(()=>{ if(auth.captcha) setCaptcha(""); },[auth.captcha]);
 
   function handleClose() {
-    if(auth.busy) return;
-    api.cancelLogin();
-    close();
+    if(required || auth.busy) return;
+    api.cancelLogin?.();
+    close?.();
+  }
+  function openCampusHelp(e) {
+    if(typeof api.openCampusHelp==="function") {
+      e.preventDefault();
+      api.openCampusHelp();
+    }
+  }
+  async function copyCampusHelp() {
+    setCopyStatus(await copyText(CAMPUS_HELP_URL,api)?"内网地址已复制":"请长按或手动复制内网地址");
   }
   function submit(e) {
     e.preventDefault();
@@ -132,9 +144,9 @@ export function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout
   const err=localError||auth.error;
   const initial=student?.Name && !student.IsShared ? student.Name.slice(0,1) : "";
 
-  return <Dialog title={model.hasCredentials?"账号与教务连接":"登录教务系统"} close={handleClose} className="login-dialog">
-    <form onSubmit={submit}>
-      <div className="profile-card">
+  const form=<form onSubmit={submit} aria-label="教务账号登录" className={required?"campus-login-form":undefined}>
+      {required&&<div className="campus-login-heading"><h1 id="campus-login-title">登录教务系统</h1><p>使用广西职业技术大学教务账号登录后查看课表。</p></div>}
+      {!required&&<div className="profile-card">
         <button type="button" className="profile-avatar editable" title="点击更换个人头像（登录后自动云端同步，不修改教务系统）" onClick={onPickAvatar}>
           {avatarUrl ? <img src={avatarUrl} alt="个人头像"/> : (initial||<Icon name="user" size={18}/>)}
           <span className="avatar-edit-mask"><Icon name="camera" size={13}/></span>
@@ -147,30 +159,37 @@ export function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout
           <button type="button" className="diag-btn" onClick={onPickAvatar}>更换头像</button>
           {avatarUrl && <button type="button" className="inline-link" onClick={onClearAvatar}>恢复默认</button>}
         </div>
-      </div>
+      </div>}
 
       <div className="diag-box">
         <div className={"diag-row "+net.state}>
           <span className="diag-left"><Icon name={net.state==="offline"?"wifiOff":"wifi"} size={14}/><span>{net.message||"检测内网…"}</span></span>
-          <button type="button" className="diag-btn" disabled={net.state==="checking"} onClick={()=>api.checkIntranet()}>检测</button>
+          <button type="button" className="diag-btn" disabled={net.state==="checking" || auth.busy} onClick={()=>api.checkIntranet?.()}>检测</button>
         </div>
-        <div className={"diag-row cred-"+cred.state}>
+        {(!required || cred.state==="invalid" || cred.state==="captcha")&&<div className={"diag-row cred-"+cred.state}>
           <span className="diag-left"><Icon name={cred.state==="invalid"||cred.state==="captcha"?"alert":"shield"} size={14}/><span>{cred.message||"未登录"}</span></span>
-        </div>
+        </div>}
       </div>
+      {model.notify?.platform==="fnos"&&model.network&&<label>NAS 校园网接口
+        <select className="pref-select" value={model.network.selected||""} disabled={auth.busy} onChange={e=>api.setNetworkInterface?.({address:e.target.value})}>
+          <option value="">自动选择网络接口</option>
+          {(model.network.interfaces||[]).map(i=><option key={i.address} value={i.address}>{i.name} · {i.address}</option>)}
+        </select>
+        <small>当前出口：{model.network.active||"系统默认路由"}。登录需要 NAS 能访问校园网。</small>
+      </label>}
 
       <label>学号 / 教工号
-        <input id="login-user" type="text" autoComplete="username" value={username} disabled={auth.busy} autoFocus={!username} onChange={e=>setUsername(e.target.value)}/>
+        <input id="login-user" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="学生填学号，教职工填教工号" value={username} disabled={auth.busy} autoFocus={!required} onChange={e=>setUsername(e.target.value)}/>
       </label>
       <label>教务密码
         <div className="pwd-wrap">
-          <input id="login-pass" type={showPwd?"text":"password"} autoComplete="current-password" value={password} disabled={auth.busy} autoFocus={!!username} onChange={e=>setPassword(e.target.value)}/>
-          <button type="button" className="pwd-toggle" onClick={()=>setShowPwd(v=>!v)} disabled={auth.busy}>{showPwd?"隐藏":"显示"}</button>
+          <input id="login-pass" type={showPwd?"text":"password"} autoComplete="current-password" placeholder="与学校教务系统的密码相同" value={password} disabled={auth.busy} onChange={e=>setPassword(e.target.value)}/>
+          <button type="button" className="pwd-toggle" onClick={()=>setShowPwd(v=>!v)} aria-label={showPwd?"隐藏密码":"显示密码"} aria-pressed={showPwd} disabled={auth.busy}>{showPwd?"隐藏":"显示"}</button>
         </div>
       </label>
       {auth.captcha&&<label>验证码
         <div className="captcha-row">
-          <input id="login-captcha" type="text" value={captcha} disabled={auth.busy} onChange={e=>setCaptcha(e.target.value)}/>
+          <input id="login-captcha" type="text" autoComplete="off" value={captcha} disabled={auth.busy} onChange={e=>setCaptcha(e.target.value)}/>
           <button type="button" className="captcha-btn" title="点击刷新验证码" disabled={auth.busy} onClick={()=>api.refreshCaptcha()}>
             <img src={auth.captcha} alt="验证码"/>
           </button>
@@ -178,20 +197,45 @@ export function LoginDialog({model,api,close,openShare,openLegal,onRequestLogout
       </label>}
       {err&&<p role="alert">{err}</p>}
       <footer className="login-footer">
-        {model.snapshot?.Lessons?.length>0&&<button type="button" id="dialog-clear-btn" className="btn-ghost" disabled={auth.busy} onClick={onRequestClear}><Icon name="trash" size={14}/>清空课表</button>}
-        {model.hasCredentials&&<button type="button" id="logout-btn" className="btn-danger" disabled={auth.busy} onClick={onRequestLogout}><Icon name="logout" size={14}/>退出登录</button>}
-        <button id="login-submit" className="btn-primary" disabled={auth.busy}>{auth.busy?<><Spinner size={14}/>登录中…</>:"登录并同步"}</button>
+        {!required&&model.snapshot?.Lessons?.length>0&&<button type="button" id="dialog-clear-btn" className="btn-ghost" disabled={auth.busy} onClick={onRequestClear}><Icon name="trash" size={14}/>清空课表</button>}
+        {!required&&model.hasCredentials&&<button type="button" id="logout-btn" className="btn-danger" disabled={auth.busy} onClick={onRequestLogout}><Icon name="logout" size={14}/>退出登录</button>}
+        <button id="login-submit" className="btn-primary" disabled={auth.busy}>{auth.busy?<><Spinner size={14}/>登录中…</>:required?"登录并进入课表":"登录并同步"}</button>
       </footer>
-      <div className="alt-action">
-        <button type="button" className="link-btn" onClick={()=>{handleClose();openShare("import");}}>导入共享短链</button>
-        <span>·</span>
-        <button type="button" className="link-btn" onClick={openLegal}>隐私与免责</button>
-      </div>
-    </form>
-  </Dialog>;
+      <aside className="campus-login-help" aria-label="教务账号帮助">
+        <strong>忘记账号或密码？</strong>
+        <p>连接校园网，打开学校教务系统查看账号帮助；仍无法登录时，联系学校教务部门。</p>
+        <div className="campus-login-help-actions">
+          <a href={CAMPUS_HELP_URL} target="_blank" rel="noopener noreferrer" onClick={openCampusHelp}>{CAMPUS_HELP_URL}</a>
+          <button type="button" className="diag-btn" onClick={copyCampusHelp} aria-label="复制教务内网地址"><Icon name="copy" size={13}/>复制</button>
+        </div>
+        {copyStatus&&<span className="campus-copy-status" role="status">{copyStatus}</span>}
+      </aside>
+      {openLegal&&<div className="alt-action campus-login-legal"><button type="button" className="link-btn" onClick={openLegal}>隐私与免责</button></div>}
+    </form>;
+
+  if(!required) return <Dialog title={model.hasCredentials?"账号与教务连接":"登录教务系统"} close={handleClose} className="login-dialog">{form}</Dialog>;
+  return <main className="campus-login-screen" aria-labelledby="campus-login-title">
+    <div className="campus-login-shell">
+      <section className="campus-login-brand">
+        <div className="campus-login-brandline"><span className="campus-login-mark"><Icon name="calendar" size={22}/></span><strong>广职课表</strong></div>
+        <div className="campus-login-brand-copy">
+          <p className="campus-login-kicker">广西职业技术大学</p>
+          <h2>上课安排，<br/>一眼就懂。</h2>
+        </div>
+        <div className="campus-login-sketch" aria-hidden="true">
+          <div className="campus-login-sketch-top"><span>本周课表</span><Icon name="calendar" size={15}/></div>
+          <div className="campus-login-sketch-grid">
+            {["一","二","三","四","五"].map(day=><span key={day}>{day}</span>)}
+            {[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].map(n=><i key={n} className={n===7?"major":[1,3,4,6,9,11,13,15].includes(n)?"filled":undefined}/>)}
+          </div>
+        </div>
+      </section>
+      <section className="campus-login-content">{form}</section>
+    </div>
+  </main>;
 }
 
-export function ShareDialog({model,api,initialTab="publish",close,openLegal,onNotify}) {
+export function ShareDialog({model,api,appearance,initialTab="publish",close,openLegal,onNotify}) {
   const share=model.share||{};
   const [tab,setTab]=useState(share.mode==="shared"?"import":initialTab);
   const [hideName,setHideName]=useState(share.hideName!==false);
@@ -255,14 +299,14 @@ export function ShareDialog({model,api,initialTab="publish",close,openLegal,onNo
               <button type="button" className="btn-danger" disabled={isBusy} onClick={()=>startAction("stop",()=>api.stopShare())}>
                 {pending==="stop"?<><Spinner size={13}/>停止中…</>:"停止共享"}
               </button>
-              <button type="button" className="btn-ghost" disabled={isBusy} onClick={()=>startAction("update",()=>api.startShare({hideName}))}>
+              <button type="button" className="btn-ghost" disabled={isBusy} onClick={()=>startAction("update",()=>api.startShare({hideName,appearance}))}>
                 {(isBusy && pending!=="stop")?<><Spinner size={13}/>更新中…</>:"立即更新"}
               </button>
             </footer>
           </div>
         ) : (
           <footer>
-            <button type="button" className="btn-primary" disabled={isBusy||!model.snapshot?.Lessons?.length} onClick={()=>startAction("start",()=>api.startShare({hideName}))}>
+            <button type="button" className="btn-primary" disabled={isBusy||!model.snapshot?.Lessons?.length} onClick={()=>startAction("start",()=>api.startShare({hideName,appearance}))}>
               {isBusy?<><Spinner size={14}/>生成中…</>:"开启共享"}
             </button>
           </footer>
@@ -378,6 +422,11 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
     setQqSavedTip(true);
     setTimeout(()=>setQqSavedTip(false),1600);
   };
+  if(n.platform==="fnos") return <Dialog title="飞牛 fnOS 设置" close={close} className="notify-dialog">
+    <div className="notify-box"><p>此版本在 NAS 上运行。启动、停止及升级由飞牛应用中心管理，系统课前通知与桌面小组件请在手机客户端使用。</p>
+      <button type="button" className="btn-primary" onClick={onExportIcs}>导出课表日历</button>
+    </div>
+  </Dialog>;
   return <Dialog title={isAndroid?"上课提醒与通知使用权":"提醒与偏好设置"} close={close} className="notify-dialog">
     <div className="notify-box">
       <div className="pref-group">

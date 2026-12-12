@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { campusTime, weekNumber } from "../clock.mjs";
+import { answerSchoolChangeQuestion } from "../utils/schoolChanges.mjs";
 import { AI_CHAT_API_URL, copyText, formatBytes } from "../utils/platform.mjs";
 import { base64ToUint8 } from "../utils/docxBuilder.mjs";
 import { Icon, Spinner } from "./Primitives.jsx";
@@ -14,6 +15,7 @@ const MAX_MESSAGES_PER_SESSION = 60;
 
 const QUICK_PROMPTS = [
   { label: "今天还有什么课？", text: "今天还有什么课？" },
+  { label: "教务课表有变动吗？", text: "本周教务课表有调课吗？" },
   { label: "查学习通作业与资料", text: "帮我查一下学习通的课程任务、章节进度和课程资料" },
   { label: "找我和 TA 共同空课", text: "帮我查一下我和室友/对象本周有哪些共同空课？" },
   { label: "广职实时天气", text: "查一下广职南宁校园今天的实时天气，需要带伞吗？" },
@@ -108,7 +110,7 @@ function saveSessions(storageKey, sessions) {
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         messages: (s.messages || [])
-          .filter((m) => !m.streaming)
+          .filter((m) => !m.streaming && !m.localOnly)
           .slice(-MAX_MESSAGES_PER_SESSION)
           .map((m) => {
             let next = m;
@@ -492,6 +494,9 @@ export function AiAssistantPanel({
   cxState,
   accountScope = "local",
   contextPayload,
+  schoolChanges,
+  schoolChangesSupported = false,
+  sharedTimetable,
   sharedPayload = null,
   onConsumeShared,
   onNavigate,
@@ -612,9 +617,8 @@ export function AiAssistantPanel({
         const nextMsgs = typeof updater === "function" ? updater(s.messages || []) : updater;
         let nextTitle = s.title;
         if (s.autoTitled !== false) {
-          const firstUser = nextMsgs.find((m) => m && m.role === "user" && m.content);
-          if (firstUser) nextTitle = makeSessionTitle(firstUser.content);
-          else if (!nextMsgs.length) nextTitle = "新对话";
+          const firstUser = nextMsgs.find((m) => m && !m.localOnly && m.role === "user" && m.content);
+          nextTitle = firstUser ? makeSessionTitle(firstUser.content) : "新对话";
         }
         return {
           ...s,
@@ -659,6 +663,16 @@ export function AiAssistantPanel({
     if (sending) return;
     const assistantId = "a-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5);
     stickToBottomRef.current = true;
+    const lastMessage = baseHistory.at(-1);
+    const liveWeek = contextPayload?.monday ? weekNumber(contextPayload.monday, campusTime().date) : null;
+    const localReply = schoolChangesSupported && lastMessage?.role === "user" && !lastMessage.imageUrl && !lastMessage.docText
+      ? answerSchoolChangeQuestion(lastMessage.content, { schoolChanges, shared: sharedTimetable, currentWeek: liveWeek || contextPayload?.now?.week })
+      : null;
+    if (localReply) {
+      updateSessionMessages(sessionId, [...baseHistory.slice(0,-1), {...lastMessage, localOnly:true},
+        { id:assistantId, role:"assistant", content:localReply, localOnly:true, mode:"builtin" }], { touch:true });
+      return;
+    }
     // 先把用户消息写入会话，流式回复只在 liveStream 中用 RAF 批量渲染，结束时一次性落库
     updateSessionMessages(sessionId, baseHistory, { touch: true });
 
@@ -712,7 +726,7 @@ export function AiAssistantPanel({
       };
 
       const apiMsgs = baseHistory
-        .filter((m) => m.role === "user" || m.role === "assistant")
+        .filter((m) => !m.localOnly && (m.role === "user" || m.role === "assistant"))
         .slice(-12)
         .map((m) => {
           if (m.role === "user" && m.imageUrl) {

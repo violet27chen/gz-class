@@ -2006,3 +2006,51 @@ footer {
   color: var(--label);
   font-size: 12.5px;
 }
+
+  /* Standalone campus sign-in: no timetable surface is visible before authentication. */
+  .campus-login-screen{position:fixed;inset:0;z-index:8;overflow:auto;overscroll-behavior:contain;display:flex;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));background:var(--canvas);color:var(--label)}
+  .campus-login-shell{margin:auto;width:min(880px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);background:var(--elevated);border:1px solid var(--hairline);border-radius:24px;overflow:hidden;box-shadow:0 12px 42px rgba(20,39,78,.07)}
+  .campus-login-brand{min-width:0;display:flex;flex-direction:column;justify-content:center;padding:clamp(24px,4.8vw,48px);background:#edf3fd;color:#173057;border-right:1px solid #e1e9f6;gap:33px}
+  .campus-login-brandline{display:flex;align-items:center;gap:10px;font-size:16px;letter-spacing:.025em}
+  .campus-login-mark{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:#2f5eaa;color:#fff}
+  .campus-login-kicker{margin:0 0 8px;font-size:12px;font-weight:600;color:#3a5b86}
+  .campus-login-brand h2{margin:0;font-size:clamp(27px,4.5vw,42px);line-height:1.22;font-weight:700;letter-spacing:-.05em}
+  .campus-login-sketch{max-width:265px;background:rgba(255,255,255,.62);border:1px solid #dce7fa;border-radius:14px;padding:14px;transform:rotate(-4deg)}
+  .campus-login-sketch-top{display:flex;justify-content:space-between;align-items:center;color:#45648e;font-size:12px;font-weight:600;margin-bottom:11px}
+  .campus-login-sketch-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;text-align:center}
+  .campus-login-sketch-grid span{font-size:11px;color:#52709a}
+  .campus-login-sketch-grid i{height:15px;border-radius:4px;background:#f3f6fa}.campus-login-sketch-grid .filled{background:#cfe0fa}.campus-login-sketch-grid .major{background:#5080cb}
+  .campus-login-content{min-width:0;padding:clamp(24px,5vw,48px)}
+  .campus-login-heading{margin-bottom:22px}
+  .campus-login-heading h1{margin:0 0 6px;font-size:clamp(24px,4vw,32px);line-height:1.18;letter-spacing:-.035em}
+  .campus-login-heading p{margin:0;color:var(--label-2);font-size:13px;line-height:1.55}
+  .campus-login-form label{margin:13px 0;gap:7px;color:var(--label);font-weight:600}
+  .campus-login-form input[type=text],.campus-login-form input[type=password]{height:44px}
+  .campus-login-form .pwd-toggle{height:42px}
+  .campus-login-form .diag-box{margin-bottom:16px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas)}
+  .campus-login-form .login-footer{margin-top:16px}
+  .campus-login-form .login-footer .btn-primary{width:100%;height:44px;font-size:14px;font-weight:600;border-radius:10px}
+  .campus-login-help{border-top:1px solid var(--hairline);padding-top:13px;margin-top:17px;color:var(--label-2);font-size:12px;line-height:1.55}
+  .campus-login-help strong{color:var(--label);font-size:12.5px}
+  .campus-login-help p{margin:4px 0 7px}
+  .campus-login-help-actions{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0}
+  .campus-login-help-actions a{color:var(--accent);overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:2px}
+  .campus-login-help-actions .diag-btn{display:inline-flex;align-items:center;gap:4px}
+  .campus-copy-status{display:block;margin-top:5px}
+  .campus-login-legal{justify-content:flex-start}
+  :root[data-theme=dark] .campus-login-brand{background:#172337;color:#edf4ff;border-color:#243750}
+  :root[data-theme=dark] .campus-login-kicker{color:#bad2fa}
+  :root[data-theme=dark] .campus-login-sketch{background:#22344f;border-color:#354963}
+  :root[data-theme=dark] .campus-login-sketch-top,:root[data-theme=dark] .campus-login-sketch-grid span{color:#b0c9f7}
+  :root[data-theme=dark] .campus-login-sketch-grid i{background:#293b55}
+  :root[data-theme=dark] .campus-login-sketch-grid .filled{background:#3a5883}
+  :root[data-theme=dark] .campus-login-sketch-grid .major{background:#7ba6eb}
+  @media(max-width:680px){
+    .campus-login-screen{padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+    .campus-login-shell{max-width:480px;grid-template-columns:minmax(0,1fr);border-radius:18px}
+    .campus-login-brand{padding:17px 20px;gap:0;border-right:0;border-bottom:1px solid #e1e9f6}
+    .campus-login-brand-copy,.campus-login-sketch{display:none}
+    .campus-login-content{padding:23px 20px 20px}
+    .campus-login-heading{margin-bottom:15px}
+    .campus-login-form input[type=text],.campus-login-form input[type=password]{font-size:16px}
+  }

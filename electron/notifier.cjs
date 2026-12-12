@@ -221,6 +221,15 @@ function diffTimetables(prevSnap, nextSnap) {
   }
 
   const lines = [];
+  const entries = [];
+  const record = (line, before, after) => {
+    lines.push(line);
+    const beforeWeeks = normText(before?.Weeks), afterWeeks = normText(after?.Weeks);
+    const weekLabel = beforeWeeks && afterWeeks && beforeWeeks !== afterWeeks
+      ? "（周次：" + beforeWeeks + " → " + afterWeeks + "）"
+      : beforeWeeks || afterWeeks ? "（" + (beforeWeeks || afterWeeks) + "）" : "";
+    entries.push({ name: normText(after?.Name || before?.Name), line: line + weekLabel, beforeWeeks, afterWeeks });
+  };
   const usedRemoved = new Set();
   const usedAdded = new Set();
 
@@ -237,9 +246,9 @@ function diffTimetables(prevSnap, nextSnap) {
       const newRoom = normText(a.Room) || "待定";
       const when = [normText(a.Day), normText(a.Period)].filter(Boolean).join(" ");
       if (oldRoom !== newRoom) {
-        lines.push(`换教室：《${normText(a.Name)}》（${when}）${oldRoom} → ${newRoom}`);
+        record(`换教室：《${normText(a.Name)}》（${when}）${oldRoom} → ${newRoom}`, r, a);
       } else {
-        lines.push(`信息更新：《${normText(a.Name)}》（${when}）任课教师 ${normText(r.Teacher) || "待定"} → ${normText(a.Teacher) || "待定"}`);
+        record(`信息更新：《${normText(a.Name)}》（${when}）任课教师 ${normText(r.Teacher) || "待定"} → ${normText(a.Teacher) || "待定"}`, r, a);
       }
     }
   }
@@ -256,7 +265,7 @@ function diffTimetables(prevSnap, nextSnap) {
       const r = removedPool[ri];
       const oldDesc = [normText(r.Day), normText(r.Period), normText(r.Room)].filter(Boolean).join(" ");
       const newDesc = [normText(a.Day), normText(a.Period), normText(a.Room)].filter(Boolean).join(" ");
-      lines.push(`调课：《${nameA}》${oldDesc} → ${newDesc}`);
+      record(`调课：《${nameA}》${oldDesc} → ${newDesc}`, r, a);
     }
   }
 
@@ -265,19 +274,34 @@ function diffTimetables(prevSnap, nextSnap) {
     if (usedAdded.has(ai)) continue;
     const a = addedPool[ai];
     const desc = [normText(a.Day), normText(a.Period), normText(a.Room)].filter(Boolean).join(" ");
-    lines.push(`新增课程：《${normText(a.Name)}》（${desc}）`);
+    record(`新增课程：《${normText(a.Name)}》（${desc}）`, null, a);
   }
   for (let ri = 0; ri < removedPool.length; ri++) {
     if (usedRemoved.has(ri)) continue;
     const r = removedPool[ri];
     const desc = [normText(r.Day), normText(r.Period)].filter(Boolean).join(" ");
-    lines.push(`取消/调整：《${normText(r.Name)}》（原 ${desc}）`);
+    record(`取消/调整：《${normText(r.Name)}》（原 ${desc}）`, r, null);
   }
 
   const count = lines.length;
   const title = `广职课表 · 检测到 ${count} 处课表变动`;
   const summary = lines.slice(0, 3).join("\n") + (count > 3 ? `\n…等共 ${count} 项变动` : "");
-  return { changed: count > 0, count, lines, title, summary };
+  return { changed: count > 0, count, lines, title, summary, entries };
 }
 
-module.exports = { findDueReminders, findNextClassSummary, beijingNow, diffTimetables };
+// Keep changes from successful personal intranet syncs only. Never mix a shared timetable, user, or term.
+function recordSchoolChanges(previous, next, diff) {
+  const previousId = normText(previous?.Student?.Id);
+  const nextId = normText(next?.Student?.Id);
+  const comparable = Boolean(previousId && previousId === nextId &&
+    !previous?.Student?.IsShared && !next?.Student?.IsShared && normText(next?.Term) &&
+    normText(previous?.Term) === normText(next?.Term) && previous?.Lessons?.length && next?.Lessons?.length);
+  const checkedAt = next?.Saved || new Date().toISOString();
+  if (!comparable) return { checkedAt, compared: false, entries: [] };
+  const changes = diff || diffTimetables(previous, next);
+  const older = previous.SchoolChanges?.entries;
+  const latest = (changes.entries || []).map(e => ({...e, recordedAt: checkedAt}));
+  return { checkedAt, compared: true, entries: [...latest, ...(Array.isArray(older) ? older : [])].slice(0, 40) };
+}
+
+module.exports = { findDueReminders, findNextClassSummary, beijingNow, diffTimetables, recordSchoolChanges };

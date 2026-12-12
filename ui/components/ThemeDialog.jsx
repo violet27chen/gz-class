@@ -462,7 +462,7 @@ export function ThemeDialog({
                 <input
                   type="checkbox"
                   aria-label="开屏水滴动画"
-                  checked={curLayout.splashAnim!==false && !curLayout.reduceMotion}
+                  checked={curLayout.splashAnim===true && !curLayout.reduceMotion}
                   disabled={Boolean(curLayout.reduceMotion)}
                   onChange={e=>updateLayout?.({splashAnim:e.target.checked})}
                 />

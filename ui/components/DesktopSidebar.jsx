@@ -87,11 +87,6 @@ export function DesktopSidebar({
         <button type="button" id="map-btn" className="sb-item" onClick={() => onOpenMap("")}>
           <Icon name="map" size={15} /><span>校园地图与导航</span>
         </button>
-        <button type="button" id="share-btn" className={"sb-item" + ((share.publishEnabled || isSharedMode) ? " active-accent" : "")} onClick={onOpenShare}>
-          <Icon name="share" size={15} />
-          <span>公网共享课表</span>
-          {(share.publishEnabled || isSharedMode) && <i className="sb-dot" />}
-        </button>
         <button type="button" id="notify-btn" className="sb-item" onClick={onOpenNotify}>
           <Icon name="bell" size={15} />
           <span>提醒与偏好</span>

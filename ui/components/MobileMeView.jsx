@@ -38,10 +38,6 @@ export function MobileMeView({
       </div>
 
       <div className="pref-group">
-        <button type="button" className="pref-action" onClick={onOpenShare}>
-          <span><Icon name="share" size={16} />公网共享课表</span>
-          <em>{isSharedMode ? "已订阅" : share.publishEnabled ? "共享中" : ""}<Icon name="right" size={14} /></em>
-        </button>
         <button type="button" className="pref-action" onClick={onOpenNotify}>
           <span><Icon name="bell" size={16} />提醒与通知监听</span>
           <em>{notifyEnabled ? "已开启" : "已关闭"}<Icon name="right" size={14} /></em>

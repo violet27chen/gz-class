@@ -1,6 +1,6 @@
 {
   "name": "guangzhi-schedule",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "广职课表桌面端（React + Electron）",
   "homepage": "https://github.com/violet27chen/gz-class",
   "author": "violet27chen",
@@ -11,13 +11,14 @@
     "build:ui": "node ui/build.cjs",
     "build:icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/gen-icon.ps1",
     "start": "node ui/build.cjs && electron .",
-    "test": "node --test ui/clock.test.mjs electron/schoolClient.test.cjs",
+    "test": "node --import ./scripts/register-worker-test-loader.mjs --test ui/clock.test.mjs electron/schoolClient.test.cjs ui/utils/schoolChanges.test.mjs ui/utils/access.test.mjs",
     "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
     "build": "node ui/build.cjs && electron-builder --win --publish never",
     "build:portable": "node ui/build.cjs && electron-builder --win portable --x64 --publish never",
     "build:setup": "node ui/build.cjs && electron-builder --win nsis --x64 --publish never",
     "build:msi": "node ui/build.cjs && electron-builder --win msi --x64 --publish never",
     "build:linux": "node ui/build.cjs && electron-builder --linux --publish never",
+    "build:fnos": "node fnos/build.cjs",
     "build:mac": "node ui/build.cjs && electron-builder --mac --publish never"
   },
   "devDependencies": {

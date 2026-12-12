@@ -171,18 +171,22 @@ export function academicCalendar(term,school,manual) {
     ? "2026-08-31" : null;
   const schoolBells=school?.Bells||{};
   const manualBells=manual?.Bells||{};
-  const hasSchoolBells=Object.keys(schoolBells).length>0;
-  const base=hasSchoolBells ? schoolBells : GZ_DEFAULT_BELLS;
+  // A partial response must not blank out the rest of the school day.
+  // Keep school data (including the same-term cache from the sync layer) ahead of defaults.
   const merged={};
-  for(const [k,v] of Object.entries({...base,...manualBells})) {
-    if(!v) continue;
-    const def=GZ_DEFAULT_BELLS[k];
-    merged[k]={
-      Start:v.Start,
-      End:v.End,
-      Group:v.Group || def?.Group,
-      Part:v.Part || def?.Part
-    };
+  const periods=new Set([...Object.keys(GZ_DEFAULT_BELLS),...Object.keys(schoolBells),...Object.keys(manualBells)]);
+  const time=value=>typeof value==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)?value:null;
+  for(const k of periods) {
+    const manual=manualBells[k], official=schoolBells[k], fallback=GZ_DEFAULT_BELLS[k];
+    if(!manual&&!official&&!fallback) continue;
+    const times=[manual,official,fallback];
+    let Start=times.map(it=>time(it?.Start)).find(Boolean);
+    let End=times.map(it=>time(it?.End)).find(Boolean);
+    if(Start&&End&&End<=Start){
+      const valid=times.find(it=>time(it?.Start)&&time(it?.End)&&it.Start<it.End);
+      Start=valid?.Start; End=valid?.End;
+    }
+    merged[k]={Start,End,Group:manual?.Group||official?.Group||fallback?.Group,Part:manual?.Part||official?.Part||fallback?.Part};
   }
   return {
     Monday:manual?.Monday || school?.Monday || confirmed,

@@ -128,7 +128,8 @@ function buildSharedPayload(snapshot, options = {}) {
     className,
     sharedBy,
     lessons,
-    clock: snapshot.Clock || { Monday: null, Bells: {} }
+    clock: snapshot.Clock || { Monday: null, Bells: {} },
+    ...(options.appearance ? {appearance:options.appearance} : {})
   };
 }
 

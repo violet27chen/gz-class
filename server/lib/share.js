@@ -1,5 +1,12 @@
 // 公网课表共享 KV 读写与免装 App 网页直看渲染
 import { CORS_HEADERS, DOMAIN, escapeHtml, getEdgeCache, json, sha256Hex } from "./common.js";
+import baseCss from "../../ui/styles/base.css";
+import scheduleCss from "../../ui/styles/schedule.css";
+import { buildCourseColorMap, lessonColorKey, courseToneIndex } from "../../ui/clock.mjs";
+const themeCss = (baseCss.match(/^:root(?:\[data-(?:theme|palette)="[a-z]+"\])*\s*\{[^}]*\}/gm)||[]).join("\n");
+const courseCss = (scheduleCss.match(/^(?::root\[data-theme="dark"\] )?\.p-\d+\s*\{[^}]*\}/gm)||[]).join("\n");
+const palettes = new Set(["apple",...Array.from(themeCss.matchAll(/data-palette="([a-z]+)"/g),m=>m[1])]);
+function normalizeAppearance(raw){const a=raw&&typeof raw==="object"?raw:{};return {theme:["light","dark","auto"].includes(a.theme)?a.theme:"auto",palette:palettes.has(a.palette)?a.palette:"apple",cardStyle:["stripe","filled","gradient","topband","outline","glass"].includes(a.cardStyle)?a.cardStyle:"stripe"};}
 
 export const CODE_RE = /^[a-zA-Z0-9_-]{4,32}$/;
 const MAX_BYTES = 200 * 1024;
@@ -42,7 +49,8 @@ function sanitizePayload(raw) {
     className: String(raw.className || ""),
     sharedBy: String(raw.sharedBy || raw.className || "同班同学"),
     lessons,
-    clock
+    clock,
+    appearance: normalizeAppearance(raw.appearance)
   };
 }
 
@@ -59,7 +67,8 @@ async function computeContentHash(obj) {
     lessons: Array.isArray(obj.lessons) ? obj.lessons : [],
     clock: (obj.clock && typeof obj.clock === "object")
       ? { Monday: obj.clock.Monday || null, Bells: obj.clock.Bells || {} }
-      : { Monday: null, Bells: {} }
+      : { Monday: null, Bells: {} },
+    appearance: normalizeAppearance(obj.appearance)
   });
   return (await sha256Hex(canonical)).slice(0, 24);
 }
@@ -69,26 +78,31 @@ export function renderShareWebPage(code, jsonText) {
   try { data = JSON.parse(jsonText); } catch {}
   const title = `${data.sharedBy || data.className || "同班同学"} 的广职课表`;
   const term = data.term || "广西职业技术大学";
-  const safeJson = String(jsonText || "{}").replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const lessons=Array.isArray(data.lessons)?data.lessons:[];
+  const colors=buildCourseColorMap(lessons);
+  const safeJson = JSON.stringify({...data,lessons:lessons.map(l=>({...l,ColorIndex:colors.get(lessonColorKey(l))??courseToneIndex(l.Name)}))}).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
   const safeCode = escapeHtml(code);
   const safeTitle = escapeHtml(title);
   const safeTerm = escapeHtml(term);
+  const appearance=normalizeAppearance(data.appearance);
 
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+  return `<!DOCTYPE html><html lang="zh-CN" data-theme="${appearance.theme === "dark" ? "dark" : "light"}" data-palette="${appearance.palette}" data-card-style="${appearance.cardStyle}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${safeTitle}</title>
+<script>(function(){const mode=${JSON.stringify(appearance.theme)};const mq=matchMedia('(prefers-color-scheme: dark)');function apply(){document.documentElement.dataset.theme=mode==='auto'?(mq.matches?'dark':'light'):mode;document.documentElement.style.colorScheme=document.documentElement.dataset.theme;}apply();if(mode==='auto')mq.addEventListener?.('change',apply);})();</script>
 <style>
-:root{--accent:#007AFF;--accent-soft:rgba(0,122,255,.11);--canvas:#FFFFFF;--sidebar:#F5F5F7;--line:rgba(60,60,67,.12);--line-soft:rgba(60,60,67,.06);--label:#1D1D1F;--label2:#6E6E73;--label3:#86868B;--fill:rgba(120,120,128,.09)}
-@media(prefers-color-scheme:dark){:root{--accent:#0A84FF;--accent-soft:rgba(10,132,255,.2);--canvas:#000000;--sidebar:#161618;--line:rgba(255,255,255,.12);--line-soft:rgba(255,255,255,.06);--label:#F5F5F7;--label2:#98989D;--label3:#636366;--fill:rgba(255,255,255,.09)}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif;-webkit-font-smoothing:antialiased;background:var(--canvas);color:var(--label)}
+${themeCss}
+${courseCss}
+:root{--line:var(--hairline);--line-soft:var(--hairline-soft);--label2:var(--label-2);--label3:var(--label-3)}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif;-webkit-font-smoothing:antialiased;background:var(--canvas);color:var(--label)}
 .topbar{position:sticky;top:0;z-index:10;background:var(--canvas);border-bottom:1px solid var(--line)}
-.topbar-in{max-width:760px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.topbar-in{max-width:1180px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}.logo{width:30px;height:30px;border-radius:8px;flex:none;display:grid;place-items:center;background:var(--accent);color:#fff;font-size:16px;font-weight:600}
 .title b{display:block;font-size:15px;font-weight:600;letter-spacing:-.02em}.title span{font-size:12px;color:var(--label2)}
 .acts{display:flex;gap:6px;align-items:center}
 .btn{border:0;background:var(--fill);color:var(--label);border-radius:8px;height:32px;padding:0 12px;font-weight:500;font-size:12.5px;cursor:pointer}
 .btn:hover{opacity:.85}.btn.pri{background:var(--accent);color:#fff}
-.wrap{max-width:760px;margin:0 auto;padding:12px 16px 36px}
+.wrap{max-width:1180px;margin:0 auto;padding:18px 20px 36px}
 .spot{background:var(--sidebar);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
 .spot .tag{background:var(--accent-soft);color:var(--accent);font-weight:600;font-size:11px;padding:2px 7px;border-radius:5px}
 .bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
@@ -106,9 +120,12 @@ export function renderShareWebPage(code, jsonText) {
 .card strong{font-size:14.5px;font-weight:600;line-height:1.3}.card p{margin:0;font-size:12px;opacity:.85;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}.meta-it{display:inline-flex;align-items:center;gap:4px}.spot-loc{display:inline-flex;align-items:center;gap:4px;color:var(--label2)}.fl{display:inline-block;padding:0 5px;border-radius:4px;background:rgba(0,0,0,.07);font-size:10px;font-weight:500;margin-left:3px}
 .empty{padding:48px 16px;text-align:center;color:var(--label2);font-size:14px}
 .foot{margin-top:24px;padding-top:14px;border-top:1px solid var(--line-soft);text-align:center;font-size:12px;color:var(--label3)}
+.card{border-left-color:var(--ev-bar);background:var(--ev-bg);color:var(--ev-ink)}
+:root[data-card-style="filled"] .card{background:var(--ev-bar);color:white;border-left-color:transparent}:root[data-card-style="outline"] .card{background:var(--canvas);border:1px solid var(--ev-bar);border-left-width:3px}:root[data-card-style="glass"] .card{background:var(--ev-bg);border:1px solid var(--ev-bar)}:root[data-card-style="gradient"] .card{background:linear-gradient(135deg,var(--ev-bg),var(--accent-soft));border-left:0}:root[data-card-style="topband"] .card{border-left:0;border-top:4px solid var(--ev-bar)}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.grid-day{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--sidebar);padding:6px;display:flex;flex-direction:column;gap:6px}.grid-day h3{font-size:12px;margin:3px;text-align:center;color:var(--label2)}.grid-day .card{padding:9px 7px;min-height:88px;overflow-wrap:anywhere}.grid-day .card strong{font-size:13px}.grid-day .card p{font-size:11px}.grid-day .card .grid-time{font-size:10px;color:inherit;opacity:.8}.day-btn.on .num{background:var(--accent)}.view-switch{display:flex;gap:4px;background:var(--fill);padding:3px;border-radius:10px}.view-switch .btn{background:transparent}.view-switch .btn.on{background:var(--elevated);color:var(--accent)}@media(max-width:680px){.wrap{padding:12px 12px 28px}.topbar-in{padding:10px 12px}.grid{grid-template-columns:repeat(7,minmax(105px,1fr));overflow-x:auto;padding-bottom:6px}.acts{flex-wrap:wrap}.title b{overflow-wrap:anywhere}}
 </style></head><body>
 <div class="topbar"><div class="topbar-in">
-  <div class="brand"><div class="logo">广</div><div class="title"><b>${safeTitle}</b><span>${safeTerm} · 免装 App 网页直看</span></div></div>
+  <div class="brand"><img class="logo" src="/icon.png" alt="广职课表"><div class="title"><b>${safeTitle}</b><span>${safeTerm} · 共享课表</span></div></div>
   <div class="acts">
     <button class="btn" id="copyBtn">复制短码 ${safeCode}</button>
     <button class="btn pri" id="icsBtn">导出 .ics 日历</button>
@@ -124,6 +141,7 @@ export function renderShareWebPage(code, jsonText) {
     <button class="btn" id="nowW">本周</button>
   </div>
   <span id="meta" style="font-size:12px;color:var(--label2)"></span>
+  <div class="view-switch"><button class="btn" id="dayView">日视图</button><button class="btn" id="weekView">周视图</button></div>
 </div>
 <div class="days" id="dayBar"></div>
 <div class="cards" id="list"></div>
@@ -153,7 +171,7 @@ function occ(r,w){for(const part of String(r||"").replace(/\\s/g,"").split(/[,�
 function times(l){const a=ps(l.Period);let s=l.Starts||"",e=l.Ends||"";for(const k of a)if(bells[k]&&bells[k].Start){s=bells[k].Start;break;}for(let i=a.length-1;i>=0;i--)if(bells[a[i]]&&bells[a[i]].End){e=bells[a[i]].End;break;}return {s,e,p0:a[0]||99};}
 const nowD=new Date(Date.now()+8*3600000), todayIso=nowD.toISOString().slice(0,10), nowHm=nowD.toISOString().slice(11,16), todayDay=(nowD.getUTCDay()+6)%7;
 const curWeek=Math.max(1,Math.min(24,Math.floor((Date.parse(todayIso+"T00:00:00Z")-Date.parse(monday+"T00:00:00Z"))/86400000/7)+1));
-let selWeek=curWeek, selDay=todayDay;
+let selWeek=curWeek, selDay=todayDay, view=matchMedia('(min-width: 760px)').matches?'week':'day';
 const sel=document.getElementById("weekSel");
 for(let w=1;w<=24;w++){const o=document.createElement("option");o.value=w;o.textContent=w===curWeek?("本周 · 第 "+w+" 周"):("第 "+w+" 周");sel.appendChild(o);}
 function floorTag(l){
@@ -181,24 +199,20 @@ function render(){
     b.innerHTML='<span class="wk">'+SHORT_DAYS[d]+'</span><span class="num">'+(d+1)+'</span><small>'+(cnt?cnt+"节":"·")+"</small>";
     b.onclick=()=>{selDay=d;render();}; db.appendChild(b);
   }
-  const dList=wList.filter(l=>wd(l.Day)===selDay).map(l=>({l,t:times(l)})).sort((a,b)=>a.t.p0-b.t.p0);
-  const box=document.getElementById("list"); box.innerHTML="";
-  if(!dList.length){box.innerHTML='<div class="empty">'+DAY_NAMES[selDay]+'无课</div>';}
-  else dList.forEach((it,idx)=>{
-    const pal=PALETTES[idx%PALETTES.length];
-    const row=document.createElement("div"); row.className="row";
-    const fb=floorTag(it.l);
-    const isDark=window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches;
-    row.innerHTML='<div class="tm"><b>'+(it.t.s||"--:--")+'</b><span>'+(it.t.e||"")+'</span></div>'
-      +'<div class="card" style="border-left-color:'+pal[0]+';background:'+(isDark?"rgba(10,132,255,.18)":pal[1])+';color:'+(isDark?"#F5F5F7":pal[2])+'">'
-      +'<strong>'+it.l.Name.replace(/</g,"&lt;")+'</strong><p><span class="meta-it">'+PIN_SVG+(it.l.Room||"地点待定").replace(/</g,"&lt;")+(fb?'<span class="fl">'+fb+'</span>':"")+'</span>'+(it.l.Teacher?'<span class="meta-it">'+USER_SVG+it.l.Teacher.replace(/</g,"&lt;")+'</span>':"")+'<span class="meta-it">'+(it.l.Period||"")+' · '+(it.l.Weeks||"")+'</span></p></div>';
-    box.appendChild(row);
-  });
+  document.getElementById('dayView').classList.toggle('on',view==='day');document.getElementById('weekView').classList.toggle('on',view==='week');
+  db.hidden=view==='week';
+  const box=document.getElementById('list');box.replaceChildren();box.className=view==='week'?'grid':'cards';
+  function items(d){return wList.filter(l=>wd(l.Day)===d).map(l=>({l,t:times(l)})).sort((a,b)=>a.t.p0-b.t.p0);}
+  function elem(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!=null)el.textContent=text;return el;}
+  function card(it,grid){const c=elem('div','card p-'+(Number(it.l.ColorIndex)||0));if(grid)c.append(elem('span','grid-time',(it.t.s||'--:--')+'–'+(it.t.e||'')));c.append(elem('strong','',it.l.Name));const p=elem('p');const where=elem('span','meta-it');where.innerHTML=PIN_SVG;where.append(document.createTextNode(it.l.Room||'地点待定'));const fb=floorTag(it.l);if(fb)where.append(elem('span','fl',fb));p.append(where);if(it.l.Teacher){const teacher=elem('span','meta-it');teacher.innerHTML=USER_SVG;teacher.append(document.createTextNode(it.l.Teacher));p.append(teacher);}p.append(elem('span','meta-it',(it.l.Period||'')+' · '+(it.l.Weeks||'')));c.append(p);return c;}
+  if(view==='week'){for(let d=0;d<7;d++){const col=elem('section','grid-day');const date=new Date(Date.parse(monday+'T00:00:00Z')+((selWeek-1)*7+d)*86400000);col.append(elem('h3','',DAY_NAMES[d]+' '+(Number.isFinite(date.getTime())?date.toISOString().slice(5).replace('-','/') : '')));const list=items(d);if(!list.length)col.append(elem('div','empty','无课'));else list.forEach(it=>col.append(card(it,true)));box.append(col);}}
+  else{const list=items(selDay);if(!list.length)box.append(elem('div','empty',DAY_NAMES[selDay]+'无课'));else list.forEach(it=>{const row=elem('div','row'),tm=elem('div','tm');tm.append(elem('b','',it.t.s||'--:--'),elem('span','',it.t.e||''));row.append(tm,card(it,false));box.append(row);});}
   const nextToday=lessons.filter(l=>occ(l.Weeks,curWeek)&&wd(l.Day)===todayDay).map(l=>({l,t:times(l)})).filter(x=>x.t.s&&x.t.s>nowHm).sort((a,b)=>a.t.s.localeCompare(b.t.s))[0];
   const nfb=nextToday?floorTag(nextToday.l):"";
   document.getElementById("spot").innerHTML=nextToday?('<div class="spot"><span class="tag">今日下节课</span><b>'+nextToday.t.s+' '+nextToday.l.Name.replace(/</g,"&lt;")+'</b><span class="spot-loc">'+PIN_SVG+(nextToday.l.Room||"地点待定").replace(/</g,"&lt;")+(nfb?'<span class="fl">'+nfb+'</span>':"")+'</span></div>'):"";
 }
 sel.onchange=()=>{selWeek=+sel.value;render();};
+document.getElementById('dayView').onclick=()=>{view='day';render();};document.getElementById('weekView').onclick=()=>{view='week';render();};
 document.getElementById("prevW").onclick=()=>{if(selWeek>1){selWeek--;render();}};
 document.getElementById("nextW").onclick=()=>{if(selWeek<24){selWeek++;render();}};
 document.getElementById("nowW").onclick=()=>{selWeek=curWeek;selDay=todayDay;render();};
@@ -328,6 +342,7 @@ export async function handlePut(code, request, env) {
     }
   }
 
+  if(!parsed.appearance&&existing?.value){try{parsed.appearance=JSON.parse(existing.value).appearance;}catch{}}
   const clean = sanitizePayload(parsed);
   const contentHash = await computeContentHash(clean);
 

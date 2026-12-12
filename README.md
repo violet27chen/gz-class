@@ -172,11 +172,18 @@ npm run build
 npm run build:mac
 npm run build:linux
 
+# 打包飞牛 fnOS 原生 FPK（需安装 fnpack 1.2.3，或设置 FNPACK_BIN）
+npm run build:fnos
+
 # 编译并签名 Android APK（输出到 dist/）
 npm run build:apk
 ```
 
 ### GitHub Actions 自动构建与发布 Release
+
+飞牛 fnOS 版提供原生 FPK，适用于 x64 / ARM64，依赖应用中心的 Node.js v22 和统一网关（fnOS 1.1.3100 或更新）。在应用中心手动安装 FPK 后，从飞牛桌面打开广职课表。教务登录要求 NAS 能访问校园内网；此版本暂不显示应用内共享入口。教务登录与学习通会话仅保留在 NAS 应用进程内存中，重启后需重新登录。桌面托盘、系统提醒、移动端系统权限及原生更新安装不适用于此版；FPK 升级通过应用中心完成。当前版本尚需 fnOS 真机验收。
+
+FNOS 教务连接支持自动检测或手动选择 NAS 的 IPv4 网络接口（教务登录页）。NAS 需要实际存在通向 172.20.1.12 的校园网路由，例如校园网网卡或已建立的 VPN；仅选择接口不会建立网络连接。
 
 仓库已配置 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，推送版本标签即可自动跑测试并构建全平台安装包发布到 GitHub Releases：
 

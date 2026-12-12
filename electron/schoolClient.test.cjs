@@ -458,7 +458,8 @@ test("Cloudflare KV Worker 全流程：创建、读取、ETag、令牌鉴权、�
   assert.equal(htmlRes.status, 200);
   assert.match(htmlRes.headers.get("Content-Type") || "", /text\/html/);
   const htmlText = await htmlRes.text();
-  assert.match(htmlText, /免装 App 网页直看/);
+  assert.match(htmlText, /<title>[^<]*广职课表</);
+  assert.match(htmlText, /id="icsBtn"/);
   assert.match(htmlText, /导出 \.ics 日历/);
 
   // 4. 错误令牌尝试篡改或删除必须返回 403

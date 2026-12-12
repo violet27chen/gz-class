@@ -59,6 +59,11 @@ public final class MainActivity extends Activity {
     private volatile boolean needsLogin = false;
     private volatile boolean authBusy = false;
     private volatile boolean credentialsRejected = false;
+    private static final String SCHOOL_AUTH_MARKER = "school-auth.bin";
+    private final Object schoolAuthLock = new Object();
+    private volatile int schoolAuthGeneration = 0;
+    private volatile boolean schoolAuthenticated = false;
+    private volatile boolean schoolLogoutPending = false;
     private volatile int loginNonce = 0;
     private volatile String status = "正在读取本地缓存并检测网络…";
     private volatile String authError = "";
@@ -96,6 +101,7 @@ public final class MainActivity extends Activity {
     private volatile String publishError = "";
     private volatile String publishHash = "";
     private volatile boolean hideName = true;
+    private volatile JSONObject shareAppearance = null;
     private volatile String subscribeUrl = "";
     private volatile String subscribeUpdatedAt = "";
     private volatile String sharedBy = "";
@@ -226,6 +232,7 @@ public final class MainActivity extends Activity {
             o.put("publishError", publishError);
             o.put("publishHash", publishHash);
             o.put("hideName", hideName);
+            if (shareAppearance != null) o.put("appearance", shareAppearance);
             o.put("subscribeUrl", subscribeUrl);
             o.put("subscribeUpdatedAt", subscribeUpdatedAt);
             o.put("sharedBy", sharedBy);
@@ -248,6 +255,7 @@ public final class MainActivity extends Activity {
             publishError = o.optString("publishError", "");
             publishHash = o.optString("publishHash", "");
             hideName = o.optBoolean("hideName", true);
+            shareAppearance = o.optJSONObject("appearance");
             subscribeUrl = o.optString("subscribeUrl", "");
             subscribeUpdatedAt = o.optString("subscribeUpdatedAt", "");
             sharedBy = o.optString("sharedBy", "");
@@ -271,9 +279,15 @@ public final class MainActivity extends Activity {
         loadUpdateConfig();
         saved = loadTimetable();
         if (saved != null) ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
-        if (client.hasCredentials()) {
+        String verifiedAccount = store.readString(SCHOOL_AUTH_MARKER);
+        schoolAuthenticated = !"shared".equals(shareMode) && client.hasCredentials()
+                && client.getSavedUsername().equals(verifiedAccount);
+        if (schoolAuthenticated) {
             credState = "verified";
-            credMsg = "已保存账号 " + client.getSavedUsername();
+            credMsg = "已验证账号 " + client.getSavedUsername();
+        } else if (client.hasCredentials()) {
+            credState = "checking";
+            credMsg = "正在验证已保存的教务账号";
         }
         if (saved != null) {
             status = "shared".equals(shareMode)
@@ -1234,6 +1248,7 @@ public final class MainActivity extends Activity {
 
     private void publish() {
         if (!pageReady) return;
+        final int authGeneration = schoolAuthGeneration;
         try {
             boolean isShared = "shared".equals(shareMode) && !subscribeUrl.isEmpty();
 
@@ -1270,6 +1285,7 @@ public final class MainActivity extends Activity {
             share.put("publishUpdatedAt", formatIso(publishUpdatedAt));
             share.put("publishError", publishError);
             share.put("hideName", hideName);
+            if (shareAppearance != null) share.put("appearance", shareAppearance);
             share.put("subscribeUrl", subscribeUrl);
             share.put("subscribeUpdatedAt", formatIso(subscribeUpdatedAt));
             share.put("sharedBy", sharedBy);
@@ -1288,6 +1304,7 @@ public final class MainActivity extends Activity {
             Object student = (snap != null && !snap.isNull("Student")) ? snap.optJSONObject("Student") : JSONObject.NULL;
             state.put("student", student == null ? JSONObject.NULL : student);
             state.put("hasCredentials", client.hasCredentials());
+            state.put("schoolAuthenticated", schoolAuthenticated && !schoolLogoutPending && !"shared".equals(shareMode));
             state.put("intranet", net);
             state.put("credState", cred);
             state.put("share", share);
@@ -1314,7 +1331,7 @@ public final class MainActivity extends Activity {
 
             final String payload = state.toString();
             mainHandler.post(() -> {
-                if (webView != null) {
+                if (webView != null && authGeneration == schoolAuthGeneration) {
                     webView.evaluateJavascript("window.__gzPushState && window.__gzPushState(" + payload + ");", null);
                 }
             });
@@ -1336,6 +1353,25 @@ public final class MainActivity extends Activity {
             intranetMsg = r.message;
             publish();
         });
+    }
+
+    private void clearSchoolVerification() {
+        synchronized (schoolAuthLock) {
+            schoolAuthenticated = false;
+            store.remove(SCHOOL_AUTH_MARKER);
+        }
+    }
+
+    private boolean confirmSchoolVerification(int generation) {
+        synchronized (schoolAuthLock) {
+            if (generation != schoolAuthGeneration || schoolLogoutPending || "shared".equals(shareMode) || !client.hasCredentials()) return false;
+            schoolAuthenticated = true;
+            String account = client.getSavedUsername();
+            if (!account.equals(store.readString(SCHOOL_AUTH_MARKER))) {
+                try { store.writeString(SCHOOL_AUTH_MARKER, account); } catch (Exception ignored) {}
+            }
+            return true;
+        }
     }
 
     private JSONObject fetchWithAutoRelogin() throws Exception {
@@ -1381,6 +1417,7 @@ public final class MainActivity extends Activity {
             c.put("sharedBy", payload.optString("sharedBy", ""));
             c.put("lessons", payload.optJSONArray("lessons") != null ? payload.optJSONArray("lessons") : new org.json.JSONArray());
             c.put("clock", payload.optJSONObject("clock") != null ? payload.optJSONObject("clock") : new JSONObject());
+            c.put("appearance", payload.optJSONObject("appearance") != null ? payload.optJSONObject("appearance") : JSONObject.NULL);
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] dig = md.digest(c.toString().getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(24);
@@ -1397,6 +1434,7 @@ public final class MainActivity extends Activity {
         if (!"account".equals(shareMode) || !publishEnabled || publishKey.isEmpty()) return;
         try {
             JSONObject payload = ShareClient.buildPayload(snap, hideName);
+            if (shareAppearance != null) payload.put("appearance", shareAppearance);
             String digest = sharePayloadDigest(payload);
             // 课表内容实质未变化时不重复推送，避免消耗 Cloudflare KV 每日写入配额
             if (!digest.isEmpty() && digest.equals(publishHash) && !publishUrl.isEmpty()) return;
@@ -1544,8 +1582,9 @@ public final class MainActivity extends Activity {
         if (busy || authBusy) return;
         if (isAuto && autoSyncPaused) return;
         if (!isAuto) autoSyncPaused = false;
+        final int generation = schoolAuthGeneration;
         io.execute(() -> {
-            if (busy || authBusy) return;
+            if (busy || authBusy || schoolLogoutPending || generation != schoolAuthGeneration) return;
             if (isAuto && autoSyncPaused) return;
             if ("shared".equals(shareMode) && !subscribeUrl.isEmpty()) {
                 if (isAuto && System.currentTimeMillis() - lastSharedAutoSyncMs < 60L * 60L * 1000L) return;
@@ -1554,6 +1593,7 @@ public final class MainActivity extends Activity {
                 publish();
                 try {
                     ShareClient.FetchResult res = ShareClient.fetch(subscribeUrl);
+                    if (generation != schoolAuthGeneration || schoolLogoutPending) return;
                     lastSharedAutoSyncMs = System.currentTimeMillis();
                     JSONObject prevSnap = saved;
                     persistTimetable(res.snapshot);
@@ -1577,17 +1617,24 @@ public final class MainActivity extends Activity {
                 return;
             }
 
+            if (credentialsRejected && !schoolAuthenticated) {
+                needsLogin = true;
+                publish();
+                return;
+            }
             busy = true;
             status = "正在连接校园内网获取课表…";
             publish();
             try {
                 JSONObject next = fetchWithAutoRelogin();
+                if (generation != schoolAuthGeneration || schoolLogoutPending) return;
                 JSONObject prev = saved;
                 if (prev != null && next.optString("Term").equals(prev.optString("Term"))) {
                     SchoolClient.mergeClock(next.optJSONObject("Clock"), prev.optJSONObject("Clock"));
                 }
                 persistTimetable(next);
                 saved = next;
+                if (!confirmSchoolVerification(generation)) return;
                 needsLogin = false;
                 notifyIfTimetableChanged(prev, saved);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
@@ -1595,6 +1642,8 @@ public final class MainActivity extends Activity {
                 client.persistSession();
                 pushShareUpdateIfNeeded(next);
             } catch (SchoolClient.SignInRequiredException e) {
+                if (generation != schoolAuthGeneration || schoolLogoutPending) return;
+                clearSchoolVerification();
                 needsLogin = true;
                 intranetState = "ok";
                 intranetMsg = "校园内网已连通";
@@ -1629,9 +1678,16 @@ public final class MainActivity extends Activity {
     }
 
     private void loginAsync(String rawJson) {
-        if (authBusy) return;
+        if (authBusy || schoolLogoutPending) return;
+        final int generation;
+        synchronized (schoolAuthLock) {
+            if (authBusy || schoolLogoutPending) return;
+            generation = ++schoolAuthGeneration;
+            authBusy = true;
+            clearSchoolVerification();
+        }
         io.execute(() -> {
-            if (authBusy) return;
+            if (generation != schoolAuthGeneration || schoolLogoutPending) return;
             String username = "", password = "", captcha = "";
             try {
                 JSONObject obj = new JSONObject(rawJson);
@@ -1640,17 +1696,25 @@ public final class MainActivity extends Activity {
                 captcha = obj.optString("captcha", "").trim();
             } catch (Exception ignored) { }
 
-            authBusy = true;
             authError = "";
             publish();
             try {
                 SchoolClient.LoginResult res = client.login(username, password, captcha, true);
                 intranetState = "ok";
                 intranetMsg = "校园内网已连通";
+                if (generation != schoolAuthGeneration || schoolLogoutPending) return;
                 if ("ok".equals(res.status)) {
+                    if ("shared".equals(shareMode) || !username.equals(client.getSavedUsername())) {
+                        saved = null;
+                        store.remove("timetable.bin");
+                        removePlainCache("timetable.cache.json");
+                        ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
+                        ScheduleWidgetProvider.refreshAll(MainActivity.this);
+                    }
                     client.saveCredentials(username, password);
                     client.persistSession();
                     shareMode = "account";
+                    if (!confirmSchoolVerification(generation)) return;
                     persistShareConfig();
                     credentialsRejected = false;
                     needsLogin = false;
@@ -1665,6 +1729,8 @@ public final class MainActivity extends Activity {
                     syncAsync();
                     return;
                 }
+                credentialsRejected = true;
+                needsLogin = true;
                 authError = res.message.isEmpty() ? "账号或密码不正确，请检查后重试。" : res.message;
                 captchaImage = "needCaptcha".equals(res.status) ? res.captchaImage : "";
                 credState = "needCaptcha".equals(res.status) ? "captcha" : "invalid";
@@ -1680,7 +1746,7 @@ public final class MainActivity extends Activity {
             } catch (Exception e) {
                 authError = e.getMessage() == null ? "登录时出现异常，请稍后重试。" : e.getMessage();
             } finally {
-                if (authBusy) {
+                if (generation == schoolAuthGeneration && authBusy) {
                     authBusy = false;
                     publish();
                 }
@@ -1737,7 +1803,16 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void cancelLogin() {
-            client.clearPendingLogin();
+            synchronized (schoolAuthLock) {
+                if (authBusy && !schoolLogoutPending) {
+                    schoolAuthGeneration++;
+                    authBusy = false;
+                    needsLogin = true;
+                    credentialsRejected = true;
+                    clearSchoolVerification();
+                }
+            }
+            io.execute(() -> client.clearPendingLogin());
             authError = "";
             captchaImage = "";
             publish();
@@ -1777,10 +1852,17 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void logout() {
-            if (authBusy) return;
+            synchronized (schoolAuthLock) {
+                if (schoolLogoutPending) return;
+                schoolLogoutPending = true;
+                schoolAuthGeneration++;
+                authBusy = false;
+                clearSchoolVerification();
+            }
+            publish();
             io.execute(() -> {
-                if (publishEnabled && !publishKey.isEmpty()) ShareClient.delete(publishKey, publishToken);
                 client.clearAuth();
+                if (publishEnabled && !publishKey.isEmpty()) ShareClient.delete(publishKey, publishToken);
                 store.remove("timetable.bin");
                 removePlainCache("timetable.cache.json");
                 ScheduleWidgetProvider.refreshAll(MainActivity.this);
@@ -1810,6 +1892,7 @@ public final class MainActivity extends Activity {
                 loginNonce++;
                 status = "已退出登录，本机保存的账号密码与课表缓存已清除。";
                 emitToast("info", "已退出登录并清除本地账号与课表缓存。");
+                schoolLogoutPending = false;
                 publish();
             });
         }
@@ -1828,13 +1911,16 @@ public final class MainActivity extends Activity {
                 publish();
                 try {
                     boolean nextHide = hideName;
+                    JSONObject nextAppearance = shareAppearance;
                     try {
                         JSONObject o = new JSONObject(json);
                         if (o.has("hideName")) nextHide = o.optBoolean("hideName", true);
+                        if (o.optJSONObject("appearance") != null) nextAppearance = o.optJSONObject("appearance");
                     } catch (Exception ignored) { }
                     String key = publishKey.isEmpty() ? ShareClient.createShareKey() : publishKey;
                     String token = publishToken.isEmpty() ? ShareClient.createShareToken() : publishToken;
                     JSONObject payload = ShareClient.buildPayload(saved, nextHide);
+                    if (nextAppearance != null) payload.put("appearance", nextAppearance);
                     String digest = sharePayloadDigest(payload);
                     ShareClient.PublishResult r = ShareClient.publish(key, payload, token);
                     publishEnabled = true;
@@ -1845,6 +1931,7 @@ public final class MainActivity extends Activity {
                     publishHash = digest;
                     publishError = "";
                     hideName = nextHide;
+                    shareAppearance = nextAppearance;
                     persistShareConfig();
                     emitToast("ok", "公网共享课表已开启！复制链接发给同学即可免登录同步。");
                 } catch (Exception e) {
@@ -1884,8 +1971,10 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void subscribeShare(String json) {
-            if (shareBusy) return;
+            if (shareBusy || schoolLogoutPending) return;
+            final int generation = schoolAuthGeneration;
             io.execute(() -> {
+                if (generation != schoolAuthGeneration || schoolLogoutPending) return;
                 String rawUrl = "";
                 try { rawUrl = new JSONObject(json).optString("url", "").trim(); } catch (Exception ignored) { }
                 shareBusy = true;
@@ -1893,6 +1982,8 @@ public final class MainActivity extends Activity {
                 publish();
                 try {
                     ShareClient.FetchResult res = ShareClient.fetch(rawUrl);
+                    if (generation != schoolAuthGeneration || schoolLogoutPending) return;
+                    clearSchoolVerification();
                     persistTimetable(res.snapshot);
                     saved = res.snapshot;
                     ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
@@ -1918,8 +2009,11 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface
         public void unsubscribeShare() {
-            if (shareBusy) return;
+            if (shareBusy || schoolLogoutPending) return;
+            final int generation = schoolAuthGeneration;
             io.execute(() -> {
+                if (generation != schoolAuthGeneration || schoolLogoutPending || !"shared".equals(shareMode)) return;
+                clearSchoolVerification();
                 shareMode = "account";
                 subscribeUrl = "";
                 subscribeUpdatedAt = "";
@@ -1927,11 +2021,11 @@ public final class MainActivity extends Activity {
                 shareClassName = "";
                 shareError = "";
                 persistShareConfig();
-                if (!client.hasCredentials()) {
-                    saved = null;
-                    store.remove("timetable.bin");
-                    removePlainCache("timetable.cache.json");
+                saved = null;
+                store.remove("timetable.bin");
+                removePlainCache("timetable.cache.json");
                 ScheduleWidgetProvider.refreshAll(MainActivity.this);
+                if (!client.hasCredentials()) {
                     needsLogin = true;
                     credState = "none";
                     credMsg = "尚未登录教务账号";
@@ -2205,6 +2299,14 @@ public final class MainActivity extends Activity {
                 emitToast("info", "已忽略 v" + v + " 版本提醒，下次发布更高版本时再通知你。");
                 publish();
             }
+        }
+
+        @JavascriptInterface
+        public void openCampusHelp() {
+            mainHandler.post(() -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("http://172.20.1.12/jwglxt/"))); }
+                catch (Exception ignored) { }
+            });
         }
 
         @JavascriptInterface

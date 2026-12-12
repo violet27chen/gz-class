@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("gzSchedule", {
   installUpdate() { ipcRenderer.send("gz:installUpdate"); },
   ignoreUpdate(version) { ipcRenderer.send("gz:ignoreUpdate", String(version || "")); },
   openUpdateUrl(url) { ipcRenderer.send("gz:openUpdateUrl", String(url || "")); },
+  openCampusHelp() { ipcRenderer.send("gz:openCampusHelp"); },
   copyText(text) { ipcRenderer.send("gz:copyText", String(text || "")); },
   clearToast() { ipcRenderer.send("gz:clearToast"); },
   setAppIcon(presetId, dataUrl) { ipcRenderer.send("gz:setAppIcon", { presetId: String(presetId || "default"), dataUrl: String(dataUrl || "") }); },

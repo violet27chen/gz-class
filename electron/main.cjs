@@ -9,7 +9,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativ
 const { SecureStore } = require("./store.cjs");
 const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.cjs");
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
-const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables } = require("./notifier.cjs");
+const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables, recordSchoolChanges } = require("./notifier.cjs");
 const {
   shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate,
   detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript, downloadUpdateBinary
@@ -179,6 +179,7 @@ let autoSyncPaused = false;
 let needsLogin = false;
 let authBusy = false;
 let credentialsRejected = false;
+let schoolAuthRevision = 0;
 let loginNonce = 0;
 let status = "正在读取本地缓存并检测网络…";
 let authError = "";
@@ -214,7 +215,8 @@ function sharePayloadDigest(payload) {
     className: String(payload?.className || ""),
     sharedBy: String(payload?.sharedBy || ""),
     lessons: Array.isArray(payload?.lessons) ? payload.lessons : [],
-    clock: payload?.clock || { Monday: null, Bells: {} }
+    clock: payload?.clock || { Monday: null, Bells: {} },
+    appearance: payload?.appearance || null
   });
   return crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 24);
 }
@@ -265,7 +267,8 @@ function removePlainCache(file) {
 function persistTimetable(snap) {
   try { store.writeJson("timetable.bin", snap); } catch {}
   // Also keep a non-sensitive cache file so offline schedule ALWAYS renders even if OS key state changes
-  savePlainCache("timetable.cache.json", snap);
+  const { SchoolChanges: _localChanges, ...offlineSnapshot } = snap;
+  savePlainCache("timetable.cache.json", offlineSnapshot);
 }
 
 function loadTimetable() {
@@ -606,7 +609,7 @@ function showMainWindow() {
 function updateTrayTooltip() {
   if (!tray) return;
   try {
-    const next = findNextClassSummary(saved);
+    const next = schoolSessionAuthenticated() ? findNextClassSummary(saved) : null;
     tray.setToolTip(next ? `广职课表 · 下节课：${next.text}` : "广职课表");
   } catch {}
 }
@@ -739,7 +742,7 @@ function buildDesktopWidgetHtml(snapshot) {
 function refreshDesktopWidget() {
   if (!widgetWin || widgetWin.isDestroyed()) return;
   try {
-    const html = buildDesktopWidgetHtml(saved);
+    const html = buildDesktopWidgetHtml(schoolSessionAuthenticated() ? saved : null);
     widgetWin.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
   } catch {}
 }
@@ -825,8 +828,7 @@ function sendTestNotification() {
   publish();
 }
 
-function notifyIfTimetableChanged(prevSnap, nextSnap) {
-  const diff = diffTimetables(prevSnap, nextSnap);
+function notifyIfTimetableChanged(prevSnap, nextSnap, diff = diffTimetables(prevSnap, nextSnap)) {
   if (!diff.changed) return;
   emitToast("warn", `${diff.title}：${diff.lines[0]}${diff.count > 1 ? ` 等 ${diff.count} 处` : ""}`);
   if (notifyConfig.enabled) {
@@ -834,16 +836,23 @@ function notifyIfTimetableChanged(prevSnap, nextSnap) {
   }
 }
 
+function schoolSessionAuthenticated() {
+  return shareConfig.mode !== "shared" && Boolean(client?.hasCredentials) && !credentialsRejected && !needsLogin && credState.state === "verified";
+}
+
 function buildState() {
   const isShared = shareConfig.mode === "shared" && Boolean(shareConfig.subscribeUrl);
+  const schoolAuthenticated = schoolSessionAuthenticated();
   return {
-    snapshot: saved,
+    snapshot: schoolAuthenticated && !saved?.Student?.IsShared ? saved : null,
+    schoolAuthenticated,
+    supportsSchoolChanges: true,
     loading: busy,
     login: !isShared && needsLogin,
     status,
     updated: saved ? formatUpdated(saved.Saved) : "",
     account: client ? client.savedUsername : "",
-    student: saved?.Student || null,
+    student: schoolAuthenticated && !saved?.Student?.IsShared ? (saved?.Student || null) : null,
     hasCredentials: client ? client.hasCredentials : false,
     intranet: isShared
       ? { state: "shared", latencyMs: 0, message: "公网共享模式 · 无需连接校园内网" }
@@ -858,6 +867,7 @@ function buildState() {
       publishUpdatedAt: formatUpdated(shareConfig.publishUpdatedAt),
       publishError: shareConfig.publishError || "",
       hideName: shareConfig.hideName !== false,
+      appearance: shareConfig.appearance || null,
       subscribeUrl: shareConfig.subscribeUrl || "",
       subscribeUpdatedAt: formatUpdated(shareConfig.subscribeUpdatedAt),
       sharedBy: shareConfig.sharedBy || "",
@@ -910,22 +920,26 @@ async function checkIntranetNow() {
   publish();
 }
 
-async function fetchWithAutoRelogin() {
+async function fetchWithAutoRelogin(current, revision) {
+  const ensureCurrent = () => { if (revision !== schoolAuthRevision) throw new Error("教务会话已更新"); };
   try {
-    const data = await client.fetchTimetable();
+    const data = await current.fetchTimetable();
+    ensureCurrent();
     intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
     credState = { state: "verified", message: "账号密码验证通过" };
     return data;
   } catch (err) {
+    ensureCurrent();
     if (!(err instanceof SignInRequired)) throw err;
-    if (!client.hasCredentials || credentialsRejected) throw err;
+    if (!current.hasCredentials || credentialsRejected) throw err;
   }
-  const login = await client.relogin();
+  const login = await current.relogin();
+  ensureCurrent();
   intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
   if (login.status === "ok") {
     credState = { state: "verified", message: "账号密码验证通过" };
-    try { client.persistSession(); } catch {}
-    return await client.fetchTimetable();
+    try { current.persistSession(); } catch {}
+    return await current.fetchTimetable();
   }
   credentialsRejected = true;
   credState = login.status === "needCaptcha"
@@ -940,7 +954,7 @@ async function fetchWithAutoRelogin() {
 async function pushSharedUpdateIfNeeded(snapshot) {
   if (shareConfig.mode !== "account" || !shareConfig.publishEnabled || !shareConfig.publishKey) return;
   try {
-    const payload = buildSharedPayload(snapshot, { hideName: shareConfig.hideName });
+    const payload = buildSharedPayload(snapshot, { hideName: shareConfig.hideName, appearance:shareConfig.appearance });
     const digest = sharePayloadDigest(payload);
     // 课表内容未变化时不重复推送，避免无谓消耗 Cloudflare KV 免费写入额度
     if (digest && digest === shareConfig.publishHash && shareConfig.publishUrl) return;
@@ -996,11 +1010,15 @@ async function sync(isAuto = false) {
       await syncShared();
       return;
     }
+  if (!client.hasCredentials) { needsLogin = true; publish(); return; }
+  const revision = schoolAuthRevision;
+  const current = client;
   busy = true;
   status = "正在连接校园内网获取课表…";
   publish();
   try {
-    const next = await fetchWithAutoRelogin();
+    const next = await fetchWithAutoRelogin(current, revision);
+    if (revision !== schoolAuthRevision) return;
     if (saved && next.Term === saved.Term && saved.Clock) {
       if (!next.Clock.Monday && saved.Clock.Monday) next.Clock.Monday = saved.Clock.Monday;
       if (saved.Clock.Bells) {
@@ -1014,16 +1032,19 @@ async function sync(isAuto = false) {
       }
     }
     const prevSnap = saved;
+    const diff = diffTimetables(prevSnap, next);
+    next.SchoolChanges = recordSchoolChanges(prevSnap, next, diff);
     persistTimetable(next);
     saved = next;
     needsLogin = false;
-    notifyIfTimetableChanged(prevSnap, saved);
+    notifyIfTimetableChanged(prevSnap, saved, diff);
     checkReminders();
     status = "已同步 · 每 1 小时自动检查调课";
     try { client.persistSession(); } catch { status = "课表已更新，但会话缓存写入失败。"; }
     await pushSharedUpdateIfNeeded(next);
-    syncCxCoursesInBg().catch(() => {});
+    if (revision === schoolAuthRevision) syncCxCoursesInBg().catch(() => {});
   } catch (err) {
+    if (revision !== schoolAuthRevision) return;
     if (err instanceof SignInRequired) {
       needsLogin = true;
       intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
@@ -1032,7 +1053,7 @@ async function sync(isAuto = false) {
           ? { state: "invalid", message: "登录状态已失效，请重新登录" }
           : { state: "none", message: "尚未登录教务账号" };
       }
-      status = err.message || "校园内网已连通，请登录教务账号或导入同学的共享课表链接。";
+      status = err.message || "校园内网已连通，请登录教务账号。";
     } else if (err instanceof NetworkError) {
       intranet = {
         state: "offline",
@@ -1041,15 +1062,19 @@ async function sync(isAuto = false) {
       };
       status = saved
         ? "未连接校园内网 · 当前显示本地离线缓存课表，连网后自动同步。"
-        : "未连接校园内网 · 请连接校园 Wi-Fi，或通过「共享课表」免登录导入同学的公网链接。";
+        : "未连接校园内网 · 请先连接校园 Wi-Fi，再登录教务账号。";
     } else {
       const msg = err && err.message ? err.message : "同步过程发生未知错误";
       status = saved ? `同步失败（${msg}），仍显示本地缓存课表。` : `同步失败：${msg}`;
       emitToast("error", msg);
     }
   } finally {
-    busy = false;
-    publish();
+    if (revision === schoolAuthRevision) {
+      busy = false;
+      refreshDesktopWidget();
+      updateTrayTooltip();
+      publish();
+    }
   }
 }
 
@@ -1058,15 +1083,26 @@ async function loginAndSync(payload) {
   const username = String(payload?.username || "").trim();
   const password = String(payload?.password || "");
   const captcha = String(payload?.captcha || "").trim();
+  // An in-flight sync should not be able to write into the next login’s cookie jar.
+  if (busy) client = new SchoolClient(store, { baseUrl });
+  const current = client;
+  const revision = ++schoolAuthRevision;
+  busy = false;
 
   authBusy = true;
   authError = "";
   publish();
   try {
-    const result = await client.login(username, password, captcha, true);
+    const result = await current.login(username, password, captcha, true);
+    if (revision !== schoolAuthRevision) return;
     intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
     if (result.status === "ok") {
-      client.saveCredentials(username, password);
+      if (current.savedUsername.toLowerCase() !== username.toLowerCase() || saved?.Student?.IsShared) {
+        saved = null;
+        store.remove("timetable.bin");
+        removePlainCache("timetable.cache.json");
+      }
+      current.saveCredentials(username, password);
       try { client.persistSession(); } catch {}
       shareConfig.mode = "account";
       persistShareConfig();
@@ -1088,6 +1124,7 @@ async function loginAndSync(payload) {
       ? { state: "captcha", message: authError }
       : { state: "invalid", message: authError };
   } catch (err) {
+    if (revision !== schoolAuthRevision) return;
     if (err instanceof NetworkError) {
       intranet = { state: "offline", latencyMs: 0, message: "未连接到校园内网（无法访问 172.20.1.12）" };
       authError = err.code === "TIMEOUT" ? "连接校园内网超时，请确认已连校园 Wi-Fi 后重试。" : "无法连接校园内网（172.20.1.12），请确认已连校园网。";
@@ -1095,7 +1132,7 @@ async function loginAndSync(payload) {
       authError = err && err.message ? err.message : "登录时出现异常，请稍后重试。";
     }
   } finally {
-    if (authBusy) {
+    if (revision === schoolAuthRevision && authBusy) {
       authBusy = false;
       publish();
     }
@@ -1116,7 +1153,8 @@ async function startShare(payload) {
     const hideName = payload && typeof payload.hideName === "boolean" ? payload.hideName : shareConfig.hideName;
     const key = shareConfig.publishKey || createShareKey();
     const token = shareConfig.publishToken || createShareToken();
-    const data = buildSharedPayload(saved, { hideName });
+    const appearance=payload?.appearance||shareConfig.appearance;
+    const data = buildSharedPayload(saved, { hideName, appearance });
     const digest = sharePayloadDigest(data);
     const res = await publishShared(key, data, { token });
     shareConfig.publishEnabled = true;
@@ -1127,6 +1165,7 @@ async function startShare(payload) {
     shareConfig.publishHash = digest;
     shareConfig.publishError = "";
     shareConfig.hideName = hideName;
+    shareConfig.appearance = appearance;
     persistShareConfig();
     emitToast("ok", "公网共享课表已开启！复制链接发给同班同学即可免登录同步。");
   } catch (err) {
@@ -1263,13 +1302,17 @@ function clearTimetable() {
 }
 
 function logout() {
-  if (authBusy || !client) return;
+  if (!client) return;
+  ++schoolAuthRevision;
+  authBusy = false;
+  busy = false;
   if (shareConfig.publishEnabled && shareConfig.publishKey) {
     deleteShared(shareConfig.publishKey, { token: shareConfig.publishToken }).catch(() => {});
   }
   cxClient = null;
   cxClientAcct = "";
   client.clearAuth();
+  client = new SchoolClient(store, { baseUrl });
   store.remove("timetable.bin");
   removePlainCache("timetable.cache.json");
   removePlainCache("notified.cache.json");
@@ -1296,6 +1339,7 @@ function logout() {
   captchaImage = "";
   loginNonce++;
   updateTrayTooltip();
+  refreshDesktopWidget();
   status = "已退出登录，本机保存的账号密码与课表缓存已清除。";
   emitToast("info", "已退出登录并清除本地账号与课表缓存。");
   publish();
@@ -1448,6 +1492,10 @@ app.whenReady().then(() => {
   loadNotifyConfig();
   loadUpdateConfig();
   saved = loadTimetable();
+  if (shareConfig.mode === "shared") { shareConfig.mode = "account"; persistShareConfig(); }
+  const cachedStudent = String(saved?.Student?.Id || "").trim().toLowerCase();
+  if (!client.hasCredentials || saved?.Student?.IsShared || (cachedStudent && cachedStudent !== client.savedUsername.toLowerCase())) saved = null;
+  needsLogin = !client.hasCredentials;
   if (client.hasCredentials) {
     credState = { state: "verified", message: `已保存账号 ${client.savedUsername}` };
   }
@@ -1534,6 +1582,7 @@ app.whenReady().then(() => {
   ipcMain.on("gz:openUpdateUrl", safeRun((_, url) => {
     if (isAllowedUpdateUrl(url)) shell.openExternal(String(url));
   }));
+  ipcMain.on("gz:openCampusHelp", safeRun(() => shell.openExternal("http://172.20.1.12/jwglxt/")));
   ipcMain.on("gz:copyText", safeRun((_, text) => {
     try { clipboard.writeText(String(text || "")); } catch {}
   }));

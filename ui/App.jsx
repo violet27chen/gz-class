@@ -12,14 +12,14 @@ import {
   AVATAR_API_BASE, CACHE_KEY, COMPARE_FRIEND_KEY, COMPARE_FRIENDS_KEY, COURSE_NOTES_KEY, COURSE_OVERRIDES_KEY,
   CUSTOM_LESSONS_KEY, LAYOUT_KEY, LAYOUT_PRESETS, PALETTE_KEY, ROOM_FLOORS_KEY,
   THEME_KEY, THEME_PALETTES, USER_AVATAR_ETAG_KEY, USER_AVATAR_KEY,
-  WALLPAPER_KEY, cropAvatarFile, days, readLocalJson, readOfflineSnapshot,
+  WALLPAPER_KEY, cropAvatarFile, days, readLocalJson,
   readSavedLayout, readSavedPalette, readSavedTheme, readSavedWallpaper,
   safeApi, sha256HexSync
 } from "./utils/platform.mjs";
 import { Dialog, ErrorBoundary, Icon, Spinner } from "./components/Primitives.jsx";
 import {
   AboutDialog, AddCustomDialog, ClosePromptDialog, ConfirmDialog, LegalDialog, LoginDialog,
-  ReminderDialog, ShareDialog, UpdateDialog
+  ReminderDialog, UpdateDialog
 } from "./components/Dialogs.jsx";
 import { ThemeDialog } from "./components/ThemeDialog.jsx";
 import { CompareDialog, PosterDialog, StatsDialog } from "./components/FeatureDialogs.jsx";
@@ -38,12 +38,14 @@ import { playWaterSplash, removeBootSplashCurtain } from "./utils/splashAnim.mjs
 import { readSavedAppIcon, saveAppIconConfig } from "./utils/appIcons.mjs";
 import { initLiquidDroplets } from "./utils/liquidDroplet.mjs";
 import { useResolvedMedia } from "./utils/mediaStore.mjs";
+import { canUseTimetable } from "./utils/access.mjs";
 
 function App() {
   const [model,setModel]=useState(()=>({
-    snapshot:readOfflineSnapshot(),
+    snapshot:null,
+    schoolAuthenticated:false,
     loading:true,
-    login:false,
+    login:true,
     status:"正在加载本地缓存并检测网络…",
     updated:"",
     account:"",
@@ -145,7 +147,6 @@ function App() {
   const [updateOpen,setUpdateOpen]=useState(false);
   const [updatePending,setUpdatePending]=useState(false);
   const [loginOpen,setLoginOpen]=useState(false);
-  const [shareTab,setShareTab]=useState(null);
   const [legalOpen,setLegalOpen]=useState(false);
   const [closePromptOpen,setClosePromptOpen]=useState(false);
   const [aboutOpen,setAboutOpen]=useState(false);
@@ -232,7 +233,7 @@ function App() {
 
   useEffect(()=>{
     const initL=readSavedLayout();
-    if(initL.splashAnim!==false && !initL.reduceMotion) {
+    if(initL.splashAnim===true && !initL.reduceMotion) {
       return playWaterSplash();
     }
     removeBootSplashCurtain();
@@ -388,17 +389,14 @@ function App() {
   },[detail]);
 
   useEffect(()=>{
+    // Retire the old renderer cache: native clients publish their own authenticated offline snapshots.
+    try { localStorage.removeItem(CACHE_KEY); } catch {}
     const unsub=api.onState(next=>{
       if(!next || typeof next!=="object") return;
-      if(next.snapshot && Array.isArray(next.snapshot.Lessons)) {
-        try { localStorage.setItem(CACHE_KEY,JSON.stringify(next.snapshot)); } catch {}
-      } else if(next.snapshot===null) {
-        try { localStorage.removeItem(CACHE_KEY); } catch {}
-      }
-      setModel(prev=>({
-        ...prev,
-        ...next,
-        snapshot:next.snapshot!==undefined ? next.snapshot : prev.snapshot
+      const allowed=canUseTimetable(next);
+      setModel(prev=>({ ...prev, ...next, schoolAuthenticated:allowed,
+        snapshot:allowed ? (next.snapshot!==undefined ? next.snapshot : prev.snapshot) : null,
+        student:allowed ? (next.student ?? next.snapshot?.Student ?? null) : null
       }));
     });
     const unsubClose=api.onClosePrompt ? api.onClosePrompt(()=>setClosePromptOpen(true)) : ()=>{};
@@ -466,7 +464,8 @@ function App() {
 
   const dismissToast=()=>{ if(uiToast) setUiToast(null); if(model.toast) api.clearToast(); };
 
-  const snap=model.snapshot;
+  const schoolAuthenticated=canUseTimetable(model);
+  const snap=schoolAuthenticated ? model.snapshot : null;
   const lessons=useMemo(()=>[...(snap?.Lessons||[]),...customLessons],[snap?.Lessons,customLessons]);
   const share=model.share||{mode:"account"};
   const isSharedMode=share.mode==="shared";
@@ -558,7 +557,7 @@ function App() {
   },[dates,now.date]);
 
   const avatarIdentity=useMemo(()=>{
-    if(isSharedMode) return null;
+    if(!schoolAuthenticated || isSharedMode) return null;
     const rawAcc=String(model.account || snap?.Student?.Id || "").trim();
     if(!rawAcc) return null;
     if(model.login && !model.hasCredentials && !snap) return null;
@@ -572,7 +571,7 @@ function App() {
       storageKey:`${USER_AVATAR_KEY}:${id}`,
       etagKey:`${USER_AVATAR_ETAG_KEY}:${id}`
     };
-  },[isSharedMode,model.account,model.login,model.hasCredentials,snap?.Student?.Id,snap?.Student?.Name,snap?.Student?.IsShared]);
+  },[schoolAuthenticated,isSharedMode,model.account,model.login,model.hasCredentials,snap?.Student?.Id,snap?.Student?.Name,snap?.Student?.IsShared]);
 
   // 登录教务账号后自动同步云端头像（不触碰教务系统，仅走 Cloudflare Worker）
   useEffect(()=>{
@@ -707,7 +706,6 @@ function App() {
     api.checkUpdate?.();
   };
   const triggerCheckIntranet=()=>{
-    if(isSharedMode) { setShareTab("import"); return; }
     notifyUi("loading","正在检测校园内网…");
     api.checkIntranet();
   };
@@ -764,7 +762,9 @@ function App() {
     confirmText:"退出登录",
     run:()=>{
       try { localStorage.removeItem(CACHE_KEY); } catch {}
-      setDetail(null); setLoginOpen(false); setShareTab(null); api.logout();
+      setDetail(null); setLoginOpen(false); setUiToast(null);
+      setModel(m=>({...m,schoolAuthenticated:false,snapshot:null,student:null,account:"",hasCredentials:false,login:true}));
+      api.logout();
     }
   });
 
@@ -978,6 +978,7 @@ function App() {
 
   // 首次导入/同步课表加载幕帘：平滑淡入 -> 导入中常驻 -> 导入成功后交叉淡入就绪态 -> 丝绸缓拉揭幕
   useEffect(()=>{
+    if(!schoolAuthenticated) return;
     const clearTimers=()=>{
       for(const id of curtainTimersRef.current) clearTimeout(id);
       curtainTimersRef.current=[];
@@ -1029,18 +1030,39 @@ function App() {
         return {...cur,phase:"fadeout"};
       });
     }
-  },[lessons.length,model.loading,model.share?.busy,model.hasCredentials,model.login,loginOpen,week,student?.ClassName,snap?.Term]);
+  },[schoolAuthenticated,lessons.length,model.loading,model.share?.busy,model.hasCredentials,model.login,loginOpen,week,student?.ClassName,snap?.Term]);
 
   useEffect(()=>{
+    if(!schoolAuthenticated) return;
+    let alive=true;
     api.cxGetState?.().then(res=>{
-      if(res?.ok && res.state) setCxState(res.state);
+      if(alive && res?.ok && res.state) setCxState(res.state);
     }).catch(()=>{});
+    return ()=>{alive=false;};
+  },[schoolAuthenticated]);
+
+  useEffect(()=>{
+    if(schoolAuthenticated) return;
+    setDetail(null); setLoginOpen(false); setImportCurtain(null); setAiOpen(false); setSharedAiPayload(null);
+    setCompareOpen(false); setCxOpen(false); setAboutOpen(false); setNotifyOpen(false);
+    setThemeOpen(false); setStatsOpen(false); setPosterOpen(false); setAddCustomOpen(false);
+    setMapState(null); setConfirmAction(null); setMoreOpen(false);
+    setCxState({loggedIn:false,accountKey:"local",phone:"",uid:"",courses:[],updatedAt:0});
+  },[schoolAuthenticated]);
+
+  useEffect(()=>{
     const disposeDroplets=initLiquidDroplets();
     return ()=>{
       disposeDroplets();
       for(const id of curtainTimersRef.current) clearTimeout(id);
     };
   },[]);
+
+  if(!schoolAuthenticated) return <>
+    <LoginDialog required model={model} api={api} openLegal={()=>setLegalOpen(true)}/>
+    {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
+    {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
+  </>;
 
   return <div className={"app-shell"+(isMobile?" is-mobile":"")+(isMini?" is-mini":"")+(sidebarOpen?"":" sidebar-collapsed")+(importCurtain?" is-curtain-"+importCurtain.phase:"")}>
     <ImportCurtain
@@ -1079,7 +1101,6 @@ function App() {
         focusLesson={focusLesson} liveLesson={liveLesson} activeBreak={activeBreak} nextInfo={nextInfo}
         onOpenDetail={setDetail} onOpenMap={room=>setMapState({room})}
         aiOpen={aiOpen} onToggleAi={toggleAiDesktop} share={share} isSharedMode={isSharedMode}
-        onOpenShare={()=>setShareTab(isSharedMode?"import":"publish")}
         notifyEnabled={model.notify?.enabled!==false} onOpenNotify={()=>setNotifyOpen(true)}
         onOpenAddCustom={()=>setAddCustomOpen(true)} onOpenCompare={()=>setCompareOpen(true)}
         cxLoggedIn={cxState.loggedIn} onOpenCx={()=>setCxOpen(true)}
@@ -1088,7 +1109,7 @@ function App() {
         avatarIdentity={avatarIdentity} avatarUrl={avatarUrl} userInitial={userInitial}
         onPickAvatar={triggerPickAvatar} displayUser={displayUser}
         netDotClass={netDotClass} netShortText={netShortText}
-        onOpenAccount={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}
+        onOpenAccount={()=>setLoginOpen(true)}
       />
     )}
 
@@ -1204,7 +1225,6 @@ function App() {
           <div className="tbn-group">
             <button type="button" className={"tbn-pill"+(aiOpen?" active":"")} onClick={toggleAiDesktop}><Icon name="sparkle" size={13}/><span>AI 助手</span></button>
             <button type="button" className="tbn-pill" onClick={()=>setMapState({room:""})}><Icon name="map" size={13}/><span>地图</span></button>
-            <button type="button" className={"tbn-pill"+((share.publishEnabled||isSharedMode)?" active":"")} onClick={()=>setShareTab(isSharedMode?"import":"publish")}><Icon name="share" size={13}/><span>共享</span></button>
             <button type="button" className="tbn-pill" onClick={()=>setNotifyOpen(true)}><Icon name="bell" size={13}/><span>提醒</span></button>
             <button type="button" className="tbn-pill" onClick={()=>setThemeOpen(true)}><Icon name="palette" size={13}/><span>{activePalette.name}</span></button>
           </div>
@@ -1217,7 +1237,7 @@ function App() {
                 {!liveLesson && nextInfo && <em>{formatCountdown(nextInfo.minutesUntil)}</em>}
               </button>
             )}
-            <button type="button" className="tbn-pill" onClick={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}>
+            <button type="button" className="tbn-pill" onClick={()=>setLoginOpen(true)}>
               <Icon name="user" size={13}/><span>{displayUser}</span>
             </button>
           </div>
@@ -1269,6 +1289,9 @@ function App() {
               cxState={cxState}
               accountScope={avatarIdentity?.id || "local"}
               contextPayload={aiContextPayload}
+              schoolChanges={snap?.SchoolChanges}
+              schoolChangesSupported={model.supportsSchoolChanges===true}
+              sharedTimetable={isSharedMode}
               sharedPayload={sharedAiPayload}
               onConsumeShared={()=>setSharedAiPayload(null)}
               onNavigate={room=>setMapState({room})}
@@ -1286,8 +1309,7 @@ function App() {
               avatarIdentity={avatarIdentity} share={share} notifyEnabled={model.notify?.enabled!==false}
               themeSummary={themeSummary} hasLessons={lessons.length>0} hasCredentials={model.hasCredentials}
               updated={model.updated} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}
-              onOpenAccount={()=>isSharedMode?setShareTab("import"):setLoginOpen(true)}
-              onOpenShare={()=>setShareTab(isSharedMode?"import":"publish")}
+              onOpenAccount={()=>setLoginOpen(true)}
               onOpenNotify={()=>setNotifyOpen(true)} onOpenTheme={()=>setThemeOpen(true)}
               onOpenCompare={()=>setCompareOpen(true)} cxLoggedIn={cxState.loggedIn} onOpenCx={()=>setCxOpen(true)} onOpenStats={()=>setStatsOpen(true)}
               onOpenPoster={()=>setPosterOpen(true)} onCheckIntranet={triggerCheckIntranet}
@@ -1300,7 +1322,6 @@ function App() {
               <h2>{waitingForWeek?"待校准校历":snap?"本周无课":net.state==="offline"?"未连接校园网":"广职课表"}</h2>
               {!snap && <div className="empty-actions">
                 <button type="button" className="btn-primary" onClick={()=>setLoginOpen(true)}>登录教务</button>
-                <button type="button" className="btn-ghost" onClick={()=>setShareTab("import")}><Icon name="share" size={14}/>导入共享短链</button>
               </div>}
             </div>
           ) : (view==="all" || (isMobile && mobileTab==="all")) ? (
@@ -1500,6 +1521,9 @@ function App() {
             cxState={cxState}
             accountScope={avatarIdentity?.id || "local"}
             contextPayload={aiContextPayload}
+            schoolChanges={snap?.SchoolChanges}
+            schoolChangesSupported={model.supportsSchoolChanges===true}
+            sharedTimetable={isSharedMode}
             sharedPayload={sharedAiPayload}
             onConsumeShared={()=>setSharedAiPayload(null)}
             onNavigate={room=>setMapState({room})}
@@ -1596,12 +1620,11 @@ function App() {
       </div>
     </div>}
 
-    {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openShare={t=>setShareTab(t)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable} avatarUrl={avatarUrl} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}/>}
-    {shareTab&&<ShareDialog model={model} api={api} initialTab={shareTab} close={()=>setShareTab(null)} openLegal={()=>setLegalOpen(true)} onNotify={notifyUi}/>}
+    {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable} avatarUrl={avatarUrl} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
     {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
     {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} appIcon={appIcon} onUpdateAppIcon={updateAppIcon} onPinCustomIcon={(label,dataUrl)=>api.pinCustomShortcut?.(label,dataUrl)} isAndroid={model.notify?.platform==="android"} isMobile={isMobile} onPreviewSplash={()=>{setThemeOpen(false);playWaterSplash({force:true,motion:layout});}} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
-    {compareOpen&&<CompareDialog myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}
+    {compareOpen&&<CompareDialog allowShareImport={false} myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}
     {cxOpen&&<ChaoxingDialog cxState={cxState} api={api} onStateChange={setCxState} onNotify={notifyUi} close={()=>setCxOpen(false)}/>}
     {statsOpen&&<StatsDialog lessons={lessons} currentWeek={week||activeViewWeek||1} nowDay={now.day} nowDate={now.date} calendar={calendar} holidaySwaps={holidaySwaps} onAddHolidaySwap={addHolidaySwap} onRemoveHolidaySwap={removeHolidaySwap} onAddExam={()=>{setStatsOpen(false);setAddCustomOpen(true);}} displayNameFor={displayNameFor} close={()=>setStatsOpen(false)}/>}
     {posterOpen&&<PosterDialog weekTitle={weekTitleText} subtitle={[student?.ClassName||snap?.Term||"",monthHeading].filter(Boolean).join(" · ")} visibleDayIndices={visibleDayIndices} dates={dates} rows={rows} columns={columns} breaks={breaks} nowDate={now.date} colorFor={colorFor} displayNameFor={displayNameFor} cardBgFor={cardBgFor} roomInfoFor={roomInfoFor} wallpaper={wallpaper} layout={layout} palette={palette} themeMode={themeMode} cardStyle={layout.cardStyle} api={api} onNotify={notifyUi} close={()=>setPosterOpen(false)}/>}

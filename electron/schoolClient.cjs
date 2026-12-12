@@ -208,6 +208,7 @@ function defaultTransport(urlStr, opts) {
     const req = mod.request(u, {
       method: opts.method || "GET",
       headers: opts.headers || {},
+      ...(opts.localAddress ? { localAddress: opts.localAddress, family: 4 } : {}),
       timeout: opts.timeout || 18000
     }, res => {
       const chunks = [];
@@ -243,7 +244,7 @@ class SchoolClient {
   constructor(store, options = {}) {
     this.store = store;
     this.baseUrl = (options.baseUrl || DEFAULT_BASE).replace(/\/$/, "");
-    this.transport = options.transport || defaultTransport;
+    this.transport = options.transport || ((url, opts) => defaultTransport(url, { ...opts, localAddress: options.localAddress || undefined }));
     this.origin = new URL(this.baseUrl).origin;
     this.host = new URL(this.baseUrl).hostname;
     this.homeUrl = `${this.baseUrl}/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N253508&layout=default`;

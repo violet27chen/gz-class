@@ -53,6 +53,7 @@ async function fetchLatestViaWebFallback() {
   let macArm64Url = "", macX64Url = "", macArm64ZipUrl = "", macX64ZipUrl = "";
   let linuxDebUrl = "", linuxArm64DebUrl = "", linuxRpmUrl = "", linuxArm64RpmUrl = "";
   let linuxAppImageUrl = "", linuxArm64AppImageUrl = "";
+  let fnosUrl = "";
   if (assetsRes.ok) {
     const html = await assetsRes.text();
     const re = new RegExp(`href="(\\/${GITHUB_REPO.replace("/", "\\/")}\\/releases\\/download\\/[^"]+)"`, "g");
@@ -99,6 +100,7 @@ async function fetchLatestViaWebFallback() {
         if (isArm64) { if (!linuxArm64AppImageUrl) linuxArm64AppImageUrl = full; }
         else if (!linuxAppImageUrl) linuxAppImageUrl = full;
       }
+      if (low.endsWith("-fnos-all.fpk")) fnosUrl = full;
     }
   }
   const exeUrl = exePortableUrl || exeAnyUrl;
@@ -147,7 +149,8 @@ async function fetchLatestViaWebFallback() {
     linuxRpm: mkFallback(`guangzhi-schedule-${tag}-linux-x64.rpm`, "linux-rpm", linuxRpmUrl),
     linuxArm64Rpm: mkFallback(`guangzhi-schedule-${tag}-linux-arm64.rpm`, "linux-arm64-rpm", linuxArm64RpmUrl),
     linuxAppImage: mkFallback(`guangzhi-schedule-${tag}-linux-x64.AppImage`, "linux-appimage", linuxAppImageUrl),
-    linuxArm64AppImage: mkFallback(`guangzhi-schedule-${tag}-linux-arm64.AppImage`, "linux-arm64-appimage", linuxArm64AppImageUrl)
+    linuxArm64AppImage: mkFallback(`guangzhi-schedule-${tag}-linux-arm64.AppImage`, "linux-arm64-appimage", linuxArm64AppImageUrl),
+    fnos: mkFallback(`guangzhi-schedule-${tag}-fnos-all.fpk`, "fnos", fnosUrl)
   };
 }
 
@@ -212,6 +215,7 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
       const appImageAssets = assets.filter(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".appimage"));
       const linuxAppImageAsset = appImageAssets.find(a => isX64OrDefault(a.name)) || appImageAssets[0] || null;
       const linuxArm64AppImageAsset = appImageAssets.find(a => isArm64Name(a.name)) || null;
+      const fnosAsset = assets.find(a => typeof a?.name === "string" && a.name.toLowerCase().endsWith("-fnos-all.fpk")) || null;
       const checksumAsset = assets.find(a => typeof a?.name === "string" && /^sha256sums/i.test(a.name)) || null;
       const wrapAsset = (a, slug) => a ? {
         name: a.name,
@@ -245,7 +249,8 @@ async function fetchLatestReleaseMeta(env, forceRefresh = false) {
         linuxRpm: wrapAsset(linuxRpmAsset, "linux-rpm"),
         linuxArm64Rpm: wrapAsset(linuxArm64RpmAsset, "linux-arm64-rpm"),
         linuxAppImage: wrapAsset(linuxAppImageAsset, "linux-appimage"),
-        linuxArm64AppImage: wrapAsset(linuxArm64AppImageAsset, "linux-arm64-appimage")
+        linuxArm64AppImage: wrapAsset(linuxArm64AppImageAsset, "linux-arm64-appimage"),
+        fnos: wrapAsset(fnosAsset, "fnos")
       };
     }
   } catch {}
@@ -288,7 +293,8 @@ export const DOWNLOAD_PLATFORMS = {
   "linux-rpm": { field: "linuxRpm", mime: "application/x-rpm", ext: "linux-x64.rpm", friendly: (v) => `guangzhi-schedule-${v}-linux-x64.rpm` },
   "linux-arm64-rpm": { field: "linuxArm64Rpm", mime: "application/x-rpm", ext: "linux-arm64.rpm", friendly: (v) => `guangzhi-schedule-${v}-linux-arm64.rpm` },
   "linux-appimage": { field: "linuxAppImage", mime: "application/octet-stream", ext: "linux-x64.AppImage", friendly: (v) => `guangzhi-schedule-${v}-linux-x64.AppImage` },
-  "linux-arm64-appimage": { field: "linuxArm64AppImage", mime: "application/octet-stream", ext: "linux-arm64.AppImage", friendly: (v) => `guangzhi-schedule-${v}-linux-arm64.AppImage` }
+  "linux-arm64-appimage": { field: "linuxArm64AppImage", mime: "application/octet-stream", ext: "linux-arm64.AppImage", friendly: (v) => `guangzhi-schedule-${v}-linux-arm64.AppImage` },
+  "fnos": { field: "fnos", mime: "application/octet-stream", ext: "fnos-all.fpk", friendly: (v) => `guangzhi-schedule-${v}-fnos-all.fpk` }
 };
 
 async function isCnbAssetReady(cnbUrl) {

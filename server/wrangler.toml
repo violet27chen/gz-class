@@ -15,4 +15,5 @@ id = "62f93e42752e463692723b060d189964"
 
 [[rules]]
 type = "Text"
-globs = ["**/*.md"]
+globs = ["**/*.md", "**/*.css"]
+fallthrough = true

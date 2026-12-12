@@ -43,7 +43,7 @@ function persistSavedFriends(list) {
 }
 
 // ==================== 1. 宿舍 / 小组多人空课雷达（支持 2–6 人） ====================
-export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, onNotify }) {
+export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, onNotify, allowShareImport=true }) {
   const [friends, setFriends] = useState(() => loadSavedFriends());
   const [selectedIds, setSelectedIds] = useState(() => loadSavedFriends().slice(0, 5).map((f) => f.id));
   const [inputUrl, setInputUrl] = useState("");
@@ -170,7 +170,7 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
 
   return (
     <Dialog title="宿舍 / 小组多人空课雷达" close={close} className="feature-dialog compare-dialog">
-      <form className="cmp-import-form" onSubmit={importFriend}>
+      {allowShareImport && <form className="cmp-import-form" onSubmit={importFriend}>
         <div className="cmp-import-row">
           <input
             type="text"
@@ -192,8 +192,8 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
             <span>添加</span>
           </button>
         </div>
-      </form>
-      {err && <p className="err-msg">{err}</p>}
+      </form>}
+      {allowShareImport && err && <p className="err-msg">{err}</p>}
 
       {friends.length > 0 && (
         <div className="cmp-friend-bar">
@@ -221,7 +221,7 @@ export function CompareDialog({ myLessons, currentWeek, displayNameFor, close, o
       {!selectedFriends.length ? (
         <div className="cmp-empty">
           <div className="agenda-empty-icon"><Icon name="user" size={22}/></div>
-          <strong>输入舍友或同学的共享短链</strong>
+          <strong>{allowShareImport?"输入舍友或同学的共享短链":"暂无同学课表可对比"}</strong>
         </div>
       ) : (
         <div className="cmp-body">

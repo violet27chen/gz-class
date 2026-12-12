@@ -222,6 +222,7 @@ nav a.l:hover{color:#000}
 .seg{display:flex;width:fit-content;max-width:100%;margin:0 auto 28px;padding:3px;border-radius:999px;background:#e8e8ed}
 .seg button{border:0;background:none;color:var(--ink);padding:8px 22px;border-radius:999px;font-size:14px;font-weight:500;cursor:pointer;font-family:inherit;transition:background .25s,box-shadow .25s}
 .seg button.on{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
+@media(max-width:480px){#tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;width:100%;border-radius:16px}#tabs button{min-width:0;padding:8px 2px}}
 .pk{border-top:1px solid var(--line)}
 .pk a,.pk div.no{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 4px;border-bottom:1px solid var(--line)}
 .pk .t{font-weight:600;font-size:17px;display:flex;align-items:center;gap:8px}
@@ -514,7 +515,7 @@ const BODY = String.raw`
   <div class="chapters">
     <div class="chap rv"><span class="no">01</span><h3>背景和痛点</h3><p>教务查课、学习通查作业、班群看通知、地图找教室。每件事都要单独打开一个入口，临时调课还容易漏掉。</p></div>
     <div class="chap rv"><span class="no">02</span><h3>服务对象和目标</h3><p>面向广西职业技术大学在校学生。少手工整理课程，随时查课、找教室、管理学习任务。</p></div>
-    <div class="chap rv"><span class="no">03</span><h3>实现方式</h3><p>React 共用一套界面，Electron 桌面端与 Android 原生各取所长，直接连接教务、学习通与校内路网。</p></div>
+    <div class="chap rv"><span class="no">03</span><h3>实现方式</h3><p>React 共用一套界面，覆盖 Electron 桌面端、Android 原生端与飞牛 fnOS 网页端，连接教务、学习通与校内路网。</p></div>
     <div class="chap rv"><span class="no">04</span><h3>项目特色</h3><p>按本校校历和作息计算周次，从教室号解析楼层并衔接语音导航，课程、任务与多人空课互相联动。</p></div>
   </div>
 </div></section>
@@ -606,14 +607,14 @@ const BODY = String.raw`
 <section class="stats" id="stats">
   <div><b data-n="22">22</b><span>套界面主题</span></div>
   <div><b data-n="6">6</b><span>款液态玻璃图标</span></div>
-  <div><b data-n="4">4</b><span>个平台</span></div>
+  <div><b data-n="5">5</b><span>个平台</span></div>
   <div><b data-n="6">6</b><span>人同时对比空课</span></div>
 </section>
 
 <section class="pad bg2" id="more"><div class="wrap">
   <p class="eyebrow rv">更多能力</p>
   <h2 class="big rv">为什么选择广职课表</h2>
-  <p class="sec-sub rv">打开就看课表，没有广告和校园社交信息流<br>免费开源，支持 Windows macOS Linux 和 Android</p>
+  <p class="sec-sub rv">打开就看课表，没有广告和校园社交信息流<br>免费开源，支持 Windows macOS Linux Android 和飞牛 fnOS</p>
 
   <div class="bento">
     <div class="card wide spot rv">
@@ -642,7 +643,7 @@ const BODY = String.raw`
 
     <div class="card wide spot rv">
       <div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3c3 3 3 15 0 18M3 12h18"/></svg></div>
-      <div class="tx"><h3>主题、图标与小组件</h3><p>22 套主题与 6 款图标随心切换，动态背景支持图片、GIF 与视频壁纸。桌面端有悬浮小课表，Android 有桌面小组件。</p></div>
+      <div class="tx"><h3>主题、图标与小组件</h3><p>22 套主题与 6 款图标随心切换，共享网页同步发布者的配色与课表样式。桌面端有悬浮小课表，Android 有桌面小组件。</p></div>
       <div class="viz"><div class="swatches">
         <i style="background:#0071e3"></i><i style="background:#30d158"></i><i style="background:#ff9f0a"></i>
         <i style="background:#bf5af2"></i><i style="background:#ff375f"></i><i style="background:#1d1d1f"></i>
@@ -962,14 +963,18 @@ const SCRIPT = String.raw`
       ["linuxArm64Rpm","linux-arm64-rpm","RPM ARM64","ARM64 发行版",0],
       ["linuxAppImage","linux-appimage","AppImage x64","通用单文件",0],
       ["linuxArm64AppImage","linux-arm64-appimage","AppImage ARM64","通用单文件",0]]},
+    {id:"fnos",name:"fnOS",items:[
+      ["fnos","fnos","FPK 安装包","应用中心手动安装 x64 / ARM64",1]]},
     {id:"android",name:"Android",items:[
-      ["android","android","APK 通用安装包","支持应用内自动更新",1]]}
+      ["android","android","APK 通用安装包","支持应用内自动更新",1]]},
+    {id:"harmony",name:"HarmonyOS",items:[]}
   ];
   var NOTES={
     mac:"未做苹果开发者签名，首次打开请到系统设置的隐私与安全性中点击仍要打开",
     android:"首次安装需允许浏览器或文件管理器安装未知应用",
     windows:"未做代码签名，SmartScreen 可能提示，选择更多信息后点仍要运行",
-    linux:"AppImage 需先赋予可执行权限 chmod +x 文件名"
+    linux:"AppImage 需先赋予可执行权限 chmod +x 文件名",
+    fnos:"通过飞牛应用中心手动安装 FPK 依赖 Node.js v22 教务直连需 NAS 接入校园网"
   };
   var meta=null,cur="windows";
   function size(n){return n>0?(n/1048576).toFixed(1)+" MB":""}
@@ -977,13 +982,19 @@ const SCRIPT = String.raw`
     var tabs=qs("#tabs");tabs.replaceChildren();
     G.forEach(function(g){
       var b=document.createElement("button");
-      b.textContent=g.name;b.type="button";
+      b.textContent=g.name;b.type="button";b.setAttribute("aria-pressed",String(g.id===cur));
       if(g.id===cur)b.className="on";
       b.onclick=function(){cur=g.id;render()};
       tabs.appendChild(b);
     });
     var pk=qs("#pk");pk.replaceChildren();
     var g=G.filter(function(x){return x.id===cur})[0];
+    if(!g.items.length){
+      var empty=document.createElement("div");empty.className="no";
+      var label=document.createElement("div");label.className="t";label.textContent="HarmonyOS 原生版暂未发布";
+      var state=document.createElement("span");state.className="go";state.textContent="暂无安装包";
+      empty.appendChild(label);empty.appendChild(state);pk.appendChild(empty);
+    }
     g.items.forEach(function(it){
       var a=meta&&meta[it[0]];
       var el=document.createElement(a?"a":"div");
@@ -1002,6 +1013,7 @@ const SCRIPT = String.raw`
   }
   function detect(){
     var ua=navigator.userAgent||"",p=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||"";
+    if(/HarmonyOS|OpenHarmony/i.test(p+" "+ua))return "harmony";
     if(/android/i.test(ua))return "android";
     if(/iPhone|iPad/i.test(ua))return "ios";
     if(/Mac/i.test(p+ua))return "mac";
@@ -1018,9 +1030,11 @@ const SCRIPT = String.raw`
   var os=detect();
   if(G.some(function(g){return g.id===os}))cur=os;
   render();
+  if(os==="harmony")applyMain("");
 
   function applyMain(arch){
     var a=qs("#mainDl");
+    if(os==="harmony"){a.textContent="查看 HarmonyOS";a.href="#download";return}
     if(os==="ios"){a.textContent="iOS 暂不支持";a.removeAttribute("href");return}
     var k=pick(os,arch);
     if(meta&&meta[k[0]]){
