@@ -3,6 +3,7 @@ package com.guangzhi.schedule;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -60,7 +61,7 @@ public final class MainActivity extends Activity {
     private volatile boolean needsLogin = false;
     private volatile boolean authBusy = false;
     private volatile boolean credentialsRejected = false;
-    private static final String SCHOOL_AUTH_MARKER = "school-auth.bin";
+    static final String SCHOOL_AUTH_MARKER = "school-auth.bin";
     private final Object schoolAuthLock = new Object();
     private volatile int schoolAuthGeneration = 0;
     private volatile boolean schoolAuthenticated = false;
@@ -81,6 +82,7 @@ public final class MainActivity extends Activity {
     private volatile JSONObject toast = null;
     private volatile int toastSeq = 0;
     private volatile boolean notifyEnabled = true;
+    private volatile boolean keepAliveEnabled = true;
     private volatile boolean dailyBriefingEnabled = false;
     private volatile boolean calendarSyncEnabled = false;
     private volatile String pendingShareJson = null;
@@ -207,6 +209,7 @@ public final class MainActivity extends Activity {
             } catch (JSONException ignored) {}
         } else writePlainCache("timetable.cache.json", json);
         ScheduleWidgetProvider.refreshAll(this);
+        syncKeepAliveService();
         if (calendarSyncEnabled && CalendarSync.hasPermission(this)) {
             int h = snap.optJSONArray("Lessons") != null ? snap.optJSONArray("Lessons").toString().hashCode() : 0;
             if (h != lastCalendarHash) {
@@ -279,6 +282,7 @@ public final class MainActivity extends Activity {
         client = new SchoolClient(store);
         SharedPreferences np = getSharedPreferences("gz_notify_prefs", MODE_PRIVATE);
         notifyEnabled = np.getBoolean("enabled", true);
+        keepAliveEnabled = np.getBoolean("keep_alive", true);
         dailyBriefingEnabled = np.getBoolean("daily_briefing", false);
         calendarSyncEnabled = np.getBoolean("calendar_sync", false);
         calendarSyncedCount = np.getInt("calendar_synced_count", 0);
@@ -302,6 +306,7 @@ public final class MainActivity extends Activity {
                     ? "已加载本地缓存（公网共享模式），正在检查更新…"
                     : "已加载本地缓存课表，正在连接教务系统…";
         }
+        syncKeepAliveService();
 
         webView = new WebView(this);
         webView.setFitsSystemWindows(true);
@@ -1071,12 +1076,19 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void syncKeepAliveService() {
+        boolean active = keepAliveEnabled && schoolAuthenticated && !schoolLogoutPending && saved != null;
+        ScheduleKeepAliveService.syncState(this, active);
+        QqNoticeListenerService.ensureBound(this);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         mainHandler.removeCallbacks(pollTask);
         mainHandler.postDelayed(pollTask, POLL_MS);
         if (saved != null) ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
+        syncKeepAliveService();
         if (pageReady) {
             publish();
             if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync();
@@ -1096,7 +1108,13 @@ public final class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         webView.evaluateJavascript("(function(){var d=document.querySelector('dialog[open]');if(d){d.querySelector('.icon-close')?.click();return '1';}return '0';})()", val -> {
-            if (!"\"1\"".equals(val)) super.onBackPressed();
+            if (!"\"1\"".equals(val)) {
+                if (keepAliveEnabled && schoolAuthenticated) {
+                    moveTaskToBack(true);
+                } else {
+                    super.onBackPressed();
+                }
+            }
         });
     }
 
@@ -1321,6 +1339,7 @@ public final class MainActivity extends Activity {
             state.put("toast", toast == null ? JSONObject.NULL : toast);
             JSONObject notifyObj = new JSONObject();
             notifyObj.put("enabled", notifyEnabled);
+            notifyObj.put("keepAlive", keepAliveEnabled);
             notifyObj.put("dailyBriefing", dailyBriefingEnabled);
             notifyObj.put("calendarSync", calendarSyncEnabled);
             notifyObj.put("calendarPermOk", CalendarSync.hasPermission(this));
@@ -1776,6 +1795,7 @@ public final class MainActivity extends Activity {
                 removePlainCache("timetable.cache.json");
                 ScheduleWidgetProvider.refreshAll(MainActivity.this);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
+                ScheduleKeepAliveService.stop(MainActivity.this);
                 shareMode = "account";
                 publishEnabled = false;
                 publishKey = "";
@@ -1953,6 +1973,7 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject o = new JSONObject(json);
                 if (o.has("enabled")) notifyEnabled = o.optBoolean("enabled", true);
+                if (o.has("keepAlive")) keepAliveEnabled = o.optBoolean("keepAlive", true);
                 if (o.has("dailyBriefing")) dailyBriefingEnabled = o.optBoolean("dailyBriefing", false);
                 if (o.has("calendarSync")) {
                     boolean wantCal = o.optBoolean("calendarSync", false);
@@ -1982,11 +2003,13 @@ public final class MainActivity extends Activity {
                 }
                 getSharedPreferences("gz_notify_prefs", MODE_PRIVATE).edit()
                         .putBoolean("enabled", notifyEnabled)
+                        .putBoolean("keep_alive", keepAliveEnabled)
                         .putBoolean("daily_briefing", dailyBriefingEnabled)
                         .apply();
-                if (notifyEnabled) mainHandler.post(() -> requestNotificationPermissionIfNeeded());
+                if (notifyEnabled || keepAliveEnabled) mainHandler.post(() -> requestNotificationPermissionIfNeeded());
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
                 ClassReminderReceiver.scheduleDailyBriefing(MainActivity.this, notifyEnabled && dailyBriefingEnabled);
+                syncKeepAliveService();
                 publish();
             } catch (Exception ignored) { }
         }
@@ -2094,6 +2117,9 @@ public final class MainActivity extends Activity {
                     } else if ("alarm".equals(k) && Build.VERSION.SDK_INT >= 31) {
                         i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
                         i.setData(Uri.parse("package:" + getPackageName()));
+                    } else if ("autostart".equals(k)) {
+                        openOemAutostartSetting();
+                        return;
                     } else if ("installApk".equals(k)) {
                         openUnknownAppSourcesSetting();
                         return;
@@ -2113,6 +2139,38 @@ public final class MainActivity extends Activity {
                     } catch (Exception ignored) { }
                 }
             });
+        }
+
+        private void openOemAutostartSetting() {
+            String[][] targets = new String[][] {
+                    {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+                    {"com.miui.securitycenter", "com.miui.powercenter.PowerSettings"},
+                    {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                    {"com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                    {"com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"},
+                    {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                    {"com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"},
+                    {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
+                    {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
+                    {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+                    {"com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"},
+                    {"com.meizu.safe", "com.meizu.safe.security.SHOW_APPSEC"}
+            };
+            PackageManager pm = getPackageManager();
+            for (String[] pair : targets) {
+                try {
+                    Intent candidate = new Intent();
+                    candidate.setComponent(new ComponentName(pair[0], pair[1]));
+                    candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (pm.resolveActivity(candidate, 0) != null) {
+                        startActivity(candidate);
+                        return;
+                    }
+                } catch (Exception ignored) { }
+            }
+            Intent fb = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            fb.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(fb);
         }
 
         @JavascriptInterface

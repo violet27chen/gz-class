@@ -4,6 +4,14 @@ const { SchoolClient, SignInRequired } = require("./schoolClient.cjs");
 const { recordSchoolChanges } = require("./notifier.cjs");
 const { fetchShared, createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared } = require("./shareClient.cjs");
 const { createChaoxingClient } = require("./chaoxingClient.cjs");
+const { shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate } = require("./updater.cjs");
+function readAppVersion(){
+  try{const v=JSON.parse(fs.readFileSync(path.join(__dirname,"version.json"),"utf8"))?.version;if(v)return String(v).trim();}catch{}
+  try{const m=String(fs.readFileSync(path.join(__dirname,"..","manifest"),"utf8")||"").match(/^version=(.+)$/m);if(m&&m[1])return m[1].trim();}catch{}
+  try{const v=JSON.parse(fs.readFileSync(path.join(__dirname,"..","package.json"),"utf8"))?.version;if(v)return String(v).trim();}catch{}
+  return "0.1.0";
+}
+const appVersion = readAppVersion();
 const prefix = "/app/gzschedule";
 const socket = process.env.SOCKET_PATH;
 if (!socket) throw new Error("SOCKET_PATH required");
@@ -42,13 +50,75 @@ function session(uid) {
     let cached={};try{cached=JSON.parse(fs.readFileSync(path.join(dataDir,uid+".json"),"utf8"));}catch{}
     const selected=typeof cached.networkInterface==="string"?cached.networkInterface:"";
     const client = makeClient(selected);
-    users.set(uid,{client,cx:null,authGeneration:0,loginRejected:false,schoolAccount:typeof cached.schoolAccount==="string" ? cached.schoolAccount : "",schoolBaseline:cached.share?.mode !== "shared" && !cached.snapshot?.Student?.IsShared ? cached.snapshot || null : null,key:cached.key,token:cached.token,state:{snapshot:null,supportsSchoolChanges:true,loading:false,login:true,status:cached.snapshot?"已读取离线课表，请重新登录或同步":"请登录教务或订阅共享课表",account:"",hasCredentials:false,schoolAuthenticated:false,intranet:{state:"checking",message:"尚未检测"},credState:{state:"none",message:"尚未登录"},auth:{busy:false,error:"",captcha:"",nonce:0},share:{mode:"account",publishEnabled:false,subscribeUrl:"",busy:false,error:"",...cached.share},notify:{enabled:false,platform:"fnos"},toast:null}});
+    users.set(uid,{uid,client,cx:null,authGeneration:0,loginRejected:false,schoolAccount:typeof cached.schoolAccount==="string" ? cached.schoolAccount : "",schoolBaseline:cached.share?.mode !== "shared" && !cached.snapshot?.Student?.IsShared ? cached.snapshot || null : null,key:cached.key,token:cached.token,updateConfig:{lastAutoCheckAt:Number(cached.update?.lastAutoCheckAt||0),ignoredVersion:String(cached.update?.ignoredVersion||""),cachedRemote:cached.update?.cachedRemote&&typeof cached.update.cachedRemote==="object"?cached.update.cachedRemote:null},updateChecking:false,updatePromise:null,updateDialogNonce:0,updateLastResult:null,state:{snapshot:null,supportsSchoolChanges:true,loading:false,login:true,status:cached.snapshot?"已读取离线课表，请重新登录或同步":"请登录教务或订阅共享课表",account:"",hasCredentials:false,schoolAuthenticated:false,intranet:{state:"checking",message:"尚未检测"},credState:{state:"none",message:"尚未登录"},auth:{busy:false,error:"",captcha:"",nonce:0},share:{mode:"account",publishEnabled:false,subscribeUrl:"",busy:false,error:"",...cached.share},notify:{enabled:false,platform:"fnos"},toast:null}});
   }
   const s=users.get(uid);if(s.interface===undefined){let cached={};try{cached=JSON.parse(fs.readFileSync(path.join(dataDir,uid+".json"),"utf8"));}catch{}s.interface=typeof cached.networkInterface==="string"?cached.networkInterface:"";s.activeInterface=s.interface;}s.state.network=networkState(s);return s;
 }
+function saveSession(uid, s){
+  const file=path.join(dataDir,uid+".json");
+  fs.writeFileSync(file+".tmp",JSON.stringify({snapshot:s.state.share.mode==="shared" ? s.state.snapshot : s.schoolBaseline,share:s.state.share,key:s.key,token:s.token,networkInterface:s.interface,schoolAccount:s.schoolAccount,update:s.updateConfig}),{mode:0o600});
+  fs.renameSync(file+".tmp",file);
+}
+function buildUpdateState(s){
+  const ev=evaluateUpdateState(appVersion,s.updateConfig?.cachedRemote||null,s.updateConfig?.ignoredVersion||"");
+  const pkgAsset=ev.fnos||null;
+  return {
+    ...ev,
+    platform:"fnos",
+    installMode:"fnos",
+    checking:Boolean(s.updateChecking),
+    dialogNonce:Number(s.updateDialogNonce||0),
+    lastResult:s.updateLastResult||null,
+    downloadUrl:(pkgAsset&&(pkgAsset.url||pkgAsset.directUrl))||ev.htmlUrl||"",
+    directDownloadUrl:(pkgAsset&&pkgAsset.directUrl)||"",
+    assetSize:pkgAsset?Number(pkgAsset.size||0):0,
+    installState:"idle",
+    installProgress:0,
+    downloadedBytes:0,
+    totalBytes:0,
+    installMessage:""
+  };
+}
 function publicState(s){
-  const m=s.state;
-  return m.schoolAuthenticated ? m : {...m,snapshot:null,student:null};
+  const m=s.state, update=buildUpdateState(s);
+  return m.schoolAuthenticated ? {...m,update} : {...m,update,snapshot:null,student:null};
+}
+async function runUpdateCheck(uid, s, manual = false){
+  if(!manual && !shouldRunAutoCheck(s.updateConfig.lastAutoCheckAt)) return;
+  if(s.updatePromise){
+    if(manual) s.updateLastResult=null;
+    await s.updatePromise;
+    if(manual && s.updateLastResult==null){
+      s.updateDialogNonce++;
+      const ev=buildUpdateState(s);
+      s.updateLastResult={status:ev.hasUpdate?"available":"up_to_date",message:"",nonce:s.updateDialogNonce};
+    }
+    return;
+  }
+  s.updateChecking=true;
+  if(manual) s.updateLastResult=null;
+  s.updatePromise=(async()=>{
+    try{
+      const remote=await fetchLatestUpdate({timeoutMs:12000});
+      s.updateConfig.cachedRemote=remote;
+      s.updateConfig.lastAutoCheckAt=Date.now();
+      try{saveSession(uid,s);}catch{}
+      if(manual){
+        s.updateDialogNonce++;
+        const ev=buildUpdateState(s);
+        s.updateLastResult={status:ev.hasUpdate?"available":"up_to_date",message:"",nonce:s.updateDialogNonce};
+      }
+    }catch(err){
+      if(manual){
+        s.updateDialogNonce++;
+        s.updateLastResult={status:"error",message:err?.message||"无法连接更新服务",nonce:s.updateDialogNonce};
+      }
+    }finally{
+      s.updateChecking=false;
+      s.updatePromise=null;
+    }
+  })();
+  await s.updatePromise;
 }
 const reply=(res,n,obj)=>{res.writeHead(n,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(obj));};
 async function read(req){let data="";for await(const b of req){data+=b;if(data.length>65536)throw Error("请求过大");}return JSON.parse(data||"{}");}
@@ -94,7 +164,7 @@ async function sync(s, generation = s.authGeneration) {
 }
 async function act(s,a,p,generation=s.authGeneration){const m=s.state,c=s.client;
   switch(a){
-    case "ready":case "checkIntranet":{await probe(s,generation);if(a==="ready"&&generation===s.authGeneration&&(m.share.mode==="shared"||s.client.hasCredentials&&m.intranet.state==="ok"))await sync(s,generation);break;}
+    case "ready":case "checkIntranet":{await probe(s,generation);if(a==="ready"&&generation===s.authGeneration){runUpdateCheck(s.uid,s,false).catch(()=>{});if(m.share.mode==="shared"||s.client.hasCredentials&&m.intranet.state==="ok")await sync(s,generation);}break;}
     case "setNetworkInterface":{const address=String(p.address||"");if(address&&!interfaces().some(i=>i.address===address))throw Error("该网络接口不存在");s.interface=address;const next=makeClient(address);if(c.hasCredentials)next.saveCredentials(c.savedCredentials.username,c.savedCredentials.password);s.client=next;s.activeInterface=address;m.network=networkState(s);await probe(s,generation);break;}
     case "sync":case "online":await sync(s,generation);break;
     case "login": {
@@ -154,6 +224,12 @@ http.createServer(async(req,res)=>{
   try {
     const {action,payload} = await read(req);
     if (action === "state") return reply(res,200,{ok:true,state:publicState(s)});
+    if (action === "checkUpdate") { await runUpdateCheck(uid, s, true); return reply(res,200,{ok:true,state:publicState(s)}); }
+    if (action === "ignoreUpdate") {
+      const v=String(payload?.version??payload??"").trim().replace(/^[vV]/,"");
+      if(v){s.updateConfig.ignoredVersion=v;saveSession(uid,s);s.state.toast={id:Date.now(),kind:"info",message:"已忽略 v"+v+" 版本提醒，下次发布更高版本时再通知你。"};}
+      return reply(res,200,{ok:true,state:publicState(s)});
+    }
     const logout = action === "logout";
     const cancel = action === "cancelLogin" && s.state.auth.busy;
     if (s.busy && !logout && !cancel) return reply(res,409,{ok:false,error:"正在处理请求",state:publicState(s)});
@@ -172,9 +248,7 @@ http.createServer(async(req,res)=>{
       }
       const result = await act(s,action,payload||{},generation);
       if (generation !== s.authGeneration) return reply(res,409,{ok:false,error:"登录状态已更新",state:publicState(s)});
-      const file=path.join(dataDir,uid+".json");
-      fs.writeFileSync(file+".tmp",JSON.stringify({snapshot:s.state.share.mode==="shared" ? s.state.snapshot : s.schoolBaseline,share:s.state.share,key:s.key,token:s.token,networkInterface:s.interface,schoolAccount:s.schoolAccount}),{mode:0o600});
-      fs.renameSync(file+".tmp",file);
+      saveSession(uid, s);
       return reply(res,200,{...result,state:publicState(s),result});
     } catch (error) {
       if (generation !== s.authGeneration) return reply(res,409,{ok:false,error:"登录状态已更新",state:publicState(s)});

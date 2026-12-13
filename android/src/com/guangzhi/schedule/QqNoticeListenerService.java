@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
@@ -106,6 +107,25 @@ public final class QqNoticeListenerService extends NotificationListenerService {
 
         long ts = sbn.getPostTime() > 0 ? sbn.getPostTime() : System.currentTimeMillis();
         appendMessage(this, title, body, subText, pkg, ts);
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                requestRebind(new ComponentName(this, QqNoticeListenerService.class));
+            } catch (Exception ignored) { }
+        }
+    }
+
+    public static void ensureBound(Context ctx) {
+        if (ctx == null || Build.VERSION.SDK_INT < 24) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+            if (!sp.getBoolean(KEY_ENABLED, false) || !isListenerEnabled(ctx)) return;
+            requestRebind(new ComponentName(ctx, QqNoticeListenerService.class));
+        } catch (Exception ignored) { }
     }
 
     private static String safeStr(CharSequence cs) {

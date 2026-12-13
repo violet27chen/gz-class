@@ -68,6 +68,7 @@ function evaluateUpdateState(currentVersion, remote, ignoredVersion = "") {
     linuxArm64Rpm: remote?.linuxArm64Rpm || null,
     linuxAppImage: remote?.linuxAppImage || null,
     linuxArm64AppImage: remote?.linuxArm64AppImage || null,
+    fnos: remote?.fnos || null,
     android: remote?.android || null
   };
 }
@@ -123,7 +124,8 @@ function buildCnbReleasePayload(tag, assetNames = [], notes = "") {
     `guangzhi-schedule-${cleanTag}-linux-x64.rpm`,
     `guangzhi-schedule-${cleanTag}-linux-arm64.rpm`,
     `guangzhi-schedule-${cleanTag}-linux-x64.AppImage`,
-    `guangzhi-schedule-${cleanTag}-linux-arm64.AppImage`
+    `guangzhi-schedule-${cleanTag}-linux-arm64.AppImage`,
+    `guangzhi-schedule-${cleanTag}-fnos-all.fpk`
   ];
   const isArm64 = (l) => /arm64|aarch64/.test(l);
   const isIa32 = (l) => /ia32|win32|x86(?!_64)/.test(l);
@@ -152,6 +154,7 @@ function buildCnbReleasePayload(tag, assetNames = [], notes = "") {
   const linuxArm64Rpm = find((l) => l.endsWith(".rpm") && isArm64(l));
   const linuxAppImage = find((l) => l.endsWith(".appimage") && isX64OrDefault(l)) || find((l) => l.endsWith(".appimage"));
   const linuxArm64AppImage = find((l) => l.endsWith(".appimage") && isArm64(l));
+  const fnos = find((l) => l.endsWith("-fnos-all.fpk")) || find((l) => l.endsWith(".fpk"));
 
   const wrap = (fileName) => fileName ? {
     name: fileName,
@@ -186,7 +189,8 @@ function buildCnbReleasePayload(tag, assetNames = [], notes = "") {
     linuxRpm: wrap(linuxRpm),
     linuxArm64Rpm: wrap(linuxArm64Rpm),
     linuxAppImage: wrap(linuxAppImage),
-    linuxArm64AppImage: wrap(linuxArm64AppImage)
+    linuxArm64AppImage: wrap(linuxArm64AppImage),
+    fnos: wrap(fnos)
   };
 }
 

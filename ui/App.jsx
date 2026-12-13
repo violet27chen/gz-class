@@ -38,26 +38,30 @@ import { playWaterSplash, removeBootSplashCurtain } from "./utils/splashAnim.mjs
 import { readSavedAppIcon, saveAppIconConfig } from "./utils/appIcons.mjs";
 import { initLiquidDroplets } from "./utils/liquidDroplet.mjs";
 import { useResolvedMedia } from "./utils/mediaStore.mjs";
-import { canUseTimetable } from "./utils/access.mjs";
+import { canUseTimetable, resolveAccessView } from "./utils/access.mjs";
 
 function App() {
-  const [model,setModel]=useState(()=>({
-    snapshot:null,
-    schoolAuthenticated:false,
-    loading:true,
-    login:true,
-    status:"正在加载本地缓存并检测网络…",
-    updated:"",
-    account:"",
-    student:null,
-    hasCredentials:false,
-    intranet:{state:"checking",latencyMs:0,message:"正在检测校园内网…"},
-    credState:{state:"none",message:"尚未验证账号"},
-    share:{mode:"account",publishEnabled:false,publishUrl:"",subscribeUrl:"",busy:false,error:""},
-    toast:null,
-    notify:{enabled:true,closeToTray:true,autoStart:false},
-    auth:{busy:false,error:"",captcha:"",nonce:0}
-  }));
+  const [model,setModel]=useState(()=>{
+    const hasHostBridge=typeof window!=="undefined" && Boolean(window.gzSchedule);
+    return {
+      snapshot:null,
+      schoolAuthenticated:false,
+      hydrated:!hasHostBridge,
+      loading:true,
+      login:true,
+      status:"正在加载本地缓存并检测网络…",
+      updated:"",
+      account:"",
+      student:null,
+      hasCredentials:false,
+      intranet:{state:"checking",latencyMs:0,message:"正在检测校园内网…"},
+      credState:{state:"none",message:"尚未验证账号"},
+      share:{mode:"account",publishEnabled:false,publishUrl:"",subscribeUrl:"",busy:false,error:""},
+      toast:null,
+      notify:{enabled:true,closeToTray:true,autoStart:false},
+      auth:{busy:false,error:"",captcha:"",nonce:0}
+    };
+  });
   const [uiToast,setUiToast]=useState(null);
   const [now,setNow]=useState(()=>campusTime());
   const [view,setView]=useState("current"); // "current" | "all" | "1".."30"
@@ -391,10 +395,16 @@ function App() {
   useEffect(()=>{
     // Retire the old renderer cache: native clients publish their own authenticated offline snapshots.
     try { localStorage.removeItem(CACHE_KEY); } catch {}
+    const hasHostBridge=typeof window!=="undefined" && Boolean(window.gzSchedule);
+    let bootTimer=hasHostBridge ? setTimeout(()=>{
+      bootTimer=0;
+      setModel(prev=>prev.hydrated ? prev : {...prev,hydrated:true});
+    },2500) : 0;
     const unsub=api.onState(next=>{
       if(!next || typeof next!=="object") return;
+      if(bootTimer) { clearTimeout(bootTimer); bootTimer=0; }
       const allowed=canUseTimetable(next);
-      setModel(prev=>({ ...prev, ...next, schoolAuthenticated:allowed,
+      setModel(prev=>({ ...prev, ...next, hydrated:true, schoolAuthenticated:allowed,
         snapshot:allowed ? (next.snapshot!==undefined ? next.snapshot : prev.snapshot) : null,
         student:allowed ? (next.student ?? next.snapshot?.Student ?? null) : null
       }));
@@ -427,6 +437,7 @@ function App() {
     window.addEventListener("unhandledrejection",onRej);
     return ()=>{
       clearInterval(id); clearTimeout(prefetchTimer);
+      if(bootTimer) clearTimeout(bootTimer);
       if(ro) ro.disconnect();
       if(window.__gzOnViewportChange===onResize) delete window.__gzOnViewportChange;
       window.removeEventListener("focus",tick);
@@ -763,7 +774,7 @@ function App() {
     run:()=>{
       try { localStorage.removeItem(CACHE_KEY); } catch {}
       setDetail(null); setLoginOpen(false); setUiToast(null);
-      setModel(m=>({...m,schoolAuthenticated:false,snapshot:null,student:null,account:"",hasCredentials:false,login:true}));
+      setModel(m=>({...m,hydrated:true,schoolAuthenticated:false,snapshot:null,student:null,account:"",hasCredentials:false,login:true}));
       api.logout();
     }
   });
@@ -1058,7 +1069,12 @@ function App() {
     };
   },[]);
 
-  if(!schoolAuthenticated) return <>
+  const accessView=resolveAccessView(model,model.hydrated);
+  if(accessView==="boot") return <>
+    <main className="app-boot-gate" aria-busy="true"/>
+    {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
+  </>;
+  if(accessView==="login") return <>
     <LoginDialog required model={model} api={api} openLegal={()=>setLegalOpen(true)}/>
     {legalOpen&&<LegalDialog close={()=>setLegalOpen(false)}/>}
     {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}

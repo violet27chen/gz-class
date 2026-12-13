@@ -364,6 +364,10 @@ export function AndroidPermissionChecklist({n,api,showNextAlarm=false}) {
       {n.batteryOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("battery")}>去授权</button>}
     </div>
     <div className="pref-row">
+      <div className="pref-copy"><strong>自启动与后台运行权限</strong></div>
+      <button type="button" className="diag-btn" onClick={()=>api.openSystemSetting?.("autostart")}>去设置</button>
+    </div>
+    <div className="pref-row">
       <div className="pref-copy"><strong>精确闹钟唤醒</strong></div>
       {n.exactAlarmOk ? <span className="perm-ok">已开启</span> : <button type="button" className="diag-btn warn" onClick={()=>api.openSystemSetting?.("alarm")}>去授权</button>}
     </div>
@@ -424,7 +428,16 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
   };
   if(n.platform==="fnos") return <Dialog title="飞牛 fnOS 设置" close={close} className="notify-dialog">
     <div className="notify-box"><p>此版本在 NAS 上运行。启动、停止及升级由飞牛应用中心管理，系统课前通知与桌面小组件请在手机客户端使用。</p>
-      <button type="button" className="btn-primary" onClick={onExportIcs}>导出课表日历</button>
+      <div className="pref-group">
+        <button type="button" className="pref-action" onClick={onExportIcs}>
+          <span><Icon name="download" size={15}/>导出标准 .ics 日历文件</span>
+          <Icon name="right" size={14}/>
+        </button>
+        <button type="button" className="pref-action" disabled={Boolean(model.update?.checking)} onClick={onCheckUpdate}>
+          <span>{model.update?.checking?<Spinner size={14}/>:<Icon name="sync" size={15}/>}{model.update?.checking?"正在检查更新…":"检查软件更新"}</span>
+          <Icon name="right" size={14}/>
+        </button>
+      </div>
     </div>
   </Dialog>;
   return <Dialog title={isAndroid?"上课提醒与通知使用权":"提醒与偏好设置"} close={close} className="notify-dialog">
@@ -441,6 +454,17 @@ export function ReminderDialog({model,api,close,onExportIcs,onCheckUpdate}) {
           }}/>
         </label>
         {isAndroid ? <>
+          <label className="pref-row">
+            <div className="pref-copy">
+              <strong>常驻后台保护（通知栏课表）</strong>
+              <span>通知栏静默显示课表，防止退出后被系统杀后台</span>
+            </div>
+            <input type="checkbox" className="ios-switch" checked={n.keepAlive!==false} onChange={e=>{
+              const on=e.target.checked;
+              update({keepAlive:on});
+              if(on && n.notifPermOk===false) api.openSystemSetting?.("notifPerm");
+            }}/>
+          </label>
           <label className="pref-row">
             <div className="pref-copy">
               <strong>每日早报与睡前预览</strong>
@@ -642,15 +666,16 @@ export function UpdateDialog({update,pending,platform="desktop",api,close,onRetr
   const checking=Boolean(u.checking || pending);
   const sizeLabel=formatBytes(u.assetSize);
   const resStatus=u.lastResult?.status || "";
-  const curVer=u.currentVersion || "0.0.7";
+  const curVer=u.currentVersion || "0.1.0";
   const plat=u.platform || platform;
   const isAndroid=plat==="android";
+  const isFnos=plat==="fnos";
   const isWindows=plat==="windows" || plat==="desktop";
   const installState=u.installState || "idle";
   const isBusy=installState==="downloading" || installState==="restarting";
   const pct=Number.isFinite(u.installProgress) ? u.installProgress : -1;
   const needUnknownPerm=isAndroid && (u.canInstallUnknownApps===false || installState==="need_permission");
-  const canAutoInstall=Boolean(u.downloadUrl && typeof api?.installUpdate==="function");
+  const canAutoInstall=Boolean(!isFnos && u.downloadUrl && typeof api?.installUpdate==="function");
   const openAllowedUrl=typeof api?.openUpdateUrl==="function" ? (url)=>api.openUpdateUrl(url) : null;
 
   if(checking) {
@@ -701,6 +726,16 @@ export function UpdateDialog({update,pending,platform="desktop",api,close,onRetr
           </div>
         )}
 
+        {isFnos && (
+          <div className="update-perm-tip">
+            <Icon name="shield" size={15}/>
+            <div className="upt-copy">
+              <strong>飞牛 NAS 手动升级</strong>
+              <span>下载 .fpk 安装包后，请在飞牛应用中心「手动安装」上传覆盖升级。</span>
+            </div>
+          </div>
+        )}
+
         {(installState==="downloading" || installState==="restarting" || installState==="installing") && (
           <div className="update-prog-box">
             <div className="update-prog-track">
@@ -727,7 +762,7 @@ export function UpdateDialog({update,pending,platform="desktop",api,close,onRetr
             </button>
           ) : (
             <button type="button" className="btn-primary" onClick={()=>{api.openUpdateUrl?.(u.downloadUrl||u.htmlUrl);close();}}>
-              <Icon name="download" size={14}/>立即下载
+              <Icon name="download" size={14}/>{isFnos ? "下载新版 .fpk" : "立即下载"}
             </button>
           )}
         </footer>

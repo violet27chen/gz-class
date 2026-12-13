@@ -35,11 +35,15 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
 
     private static final String ACTION_PRE_CLASS = "com.guangzhi.schedule.ACTION_PRE_CLASS";
     private static final String ACTION_DAILY_BRIEFING = "com.guangzhi.schedule.ACTION_DAILY_BRIEFING";
+    private static final String ACTION_KEEP_ALIVE_RESTART = "com.guangzhi.schedule.ACTION_KEEP_ALIVE_RESTART";
+    private static final String ACTION_WIDGET_TICK = "com.guangzhi.schedule.ACTION_WIDGET_TICK";
 
     private static final int ALARM_PRE_BASE = 2701;   // 2701..2705 (pre-arm next 5 classes)
     private static final int ALARM_MAX_SLOTS = 5;
     private static final int ALARM_BRIEFING_MORNING = 2720;
     private static final int ALARM_BRIEFING_NIGHT = 2721;
+    private static final int ALARM_BOUNDARY = 2730;
+    private static final int ALARM_RESTART = 2731;
     private static final int NOTIF_ALERT_ID = 3001;
     private static final int NOTIF_BRIEFING_ID = 3008;
     private static final int NOTIF_TEST_ID = 9001;
@@ -143,6 +147,44 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         }
         cancelCode(ctx, am, ALARM_BRIEFING_MORNING, ACTION_DAILY_BRIEFING);
         cancelCode(ctx, am, ALARM_BRIEFING_NIGHT, ACTION_DAILY_BRIEFING);
+        cancelCode(ctx, am, ALARM_BOUNDARY, ACTION_WIDGET_TICK);
+    }
+
+    static void scheduleKeepAliveRestart(Context ctx) {
+        if (ctx == null || !ScheduleKeepAliveService.isEnabled(ctx)) return;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent i = new Intent(ctx, ClassReminderReceiver.class);
+        i.setAction(ACTION_KEEP_ALIVE_RESTART);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, ALARM_RESTART, i, flags);
+        scheduleAt(ctx, am, System.currentTimeMillis() + 2000L, pi, false);
+    }
+
+    static void scheduleBoundaryRefresh(Context ctx, JSONObject snapshot) {
+        if (ctx == null) return;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        cancelCode(ctx, am, ALARM_BOUNDARY, ACTION_WIDGET_TICK);
+        if (snapshot == null) return;
+        long now = System.currentTimeMillis();
+        Upcoming live = findLiveNow(snapshot, now);
+        long boundaryMs = -1L;
+        if (live != null && live.endMs > now) {
+            boundaryMs = live.endMs;
+        } else {
+            List<Upcoming> next = findUpcomingList(snapshot, now, null, 1);
+            if (!next.isEmpty() && next.get(0).startMs > now) {
+                boundaryMs = next.get(0).startMs;
+            }
+        }
+        if (boundaryMs > now) {
+            Intent i = new Intent(ctx, ClassReminderReceiver.class);
+            i.setAction(ACTION_WIDGET_TICK);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, ALARM_BOUNDARY, i, flags);
+            scheduleAt(ctx, am, boundaryMs + 2000L, pi, false);
+        }
     }
 
     static void scheduleDailyBriefing(Context ctx, boolean briefingEnabled) {
@@ -266,6 +308,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         }
         SharedPreferences prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         scheduleDailyBriefing(ctx, prefs.getBoolean("daily_briefing", false));
+        scheduleBoundaryRefresh(ctx, snapshot);
         String lastKey = prefs.getString("last_notified_key", "");
         long now = System.currentTimeMillis();
 
@@ -360,12 +403,28 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
 
             if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                     || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
+                    || "android.intent.action.QUICKBOOT_POWERON".equals(action)
+                    || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)
                     || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                     || Intent.ACTION_TIME_CHANGED.equals(action)
                     || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
-                    || "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)) {
+                    || "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)
+                    || ACTION_KEEP_ALIVE_RESTART.equals(action)) {
                 JSONObject snap = loadCachedSnapshot(ctx);
-                if (snap != null) scheduleNext(ctx, snap, enabled);
+                if (snap != null) {
+                    scheduleNext(ctx, snap, enabled);
+                    if (ScheduleKeepAliveService.isEnabled(ctx)) {
+                        ScheduleKeepAliveService.startFromBackground(ctx);
+                    }
+                }
+                QqNoticeListenerService.ensureBound(ctx);
+                return;
+            }
+
+            if (ACTION_WIDGET_TICK.equals(action)) {
+                JSONObject snap = loadCachedSnapshot(ctx);
+                ScheduleKeepAliveService.refreshIfRunning(ctx);
+                if (snap != null) scheduleBoundaryRefresh(ctx, snap);
                 return;
             }
 
@@ -378,6 +437,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
                     fireDailyBriefing(ctx, intent.getStringExtra("slot"));
                     scheduleDailyBriefing(ctx, true);
                 }
+                ScheduleKeepAliveService.refreshIfRunning(ctx);
                 return;
             }
 
@@ -404,12 +464,13 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
 
             JSONObject snap = loadCachedSnapshot(ctx);
             if (snap != null) scheduleNext(ctx, snap, true);
+            ScheduleKeepAliveService.refreshIfRunning(ctx);
         } finally {
             try { if (wl != null && wl.isHeld()) wl.release(); } catch (Exception ignored) { }
         }
     }
 
-    private static JSONObject loadCachedSnapshot(Context ctx) {
+    static JSONObject loadCachedSnapshot(Context ctx) {
         try {
             File f = new File(ctx.getFilesDir(), "timetable.cache.json");
             if (!f.exists()) return null;
@@ -453,7 +514,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         return monday;
     }
 
-    private static Upcoming findLiveNow(JSONObject snapshot, long nowMs) {
+    static Upcoming findLiveNow(JSONObject snapshot, long nowMs) {
         if (snapshot == null) return null;
         JSONArray lessons = snapshot.optJSONArray("Lessons");
         if (lessons == null || lessons.length() == 0) return null;
@@ -490,7 +551,7 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         return null;
     }
 
-    private static List<Upcoming> findUpcomingList(JSONObject snapshot, long nowMs, String skipKey, int limit) {
+    static List<Upcoming> findUpcomingList(JSONObject snapshot, long nowMs, String skipKey, int limit) {
         List<Upcoming> out = new ArrayList<>();
         if (snapshot == null) return out;
         JSONArray lessons = snapshot.optJSONArray("Lessons");

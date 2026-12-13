@@ -26,8 +26,9 @@ ctl_stop=true
  put("config/privilege",JSON.stringify({defaults:{"run-as":"package"},username:"gzschedule",groupname:"gzschedule"},null,4));
  put("config/resource","{}");
  put("app/ui/config",JSON.stringify({".url":{"gzschedule.main":{title:"广职课表",icon:"images/icon_{0}.png",type:"iframe",protocol:"",gatewayPrefix:"/app/gzschedule",gatewaySocket:"app.sock",url:"/app/gzschedule",allUsers:true}}},null,4));
- for(const f of ["schoolClient.cjs","termClock.cjs","shareClient.cjs","chaoxingClient.cjs","notifier.cjs"])copy("electron/"+f,"app/"+f);
+ for(const f of ["schoolClient.cjs","termClock.cjs","shareClient.cjs","chaoxingClient.cjs","notifier.cjs","updater.cjs"])copy("electron/"+f,"app/"+f);
  for(const f of ["server.cjs","bridge.js"])copy("fnos/"+f,"app/"+f);
+ put("app/version.json",JSON.stringify({version:pkg.version}));
  copy("ui/bundle.html","app/bundle.html");copy("LICENSE","LICENSE");
  for(const sz of [64,256]){copy(`fnos/icon_${sz}.png`,sz===64?"ICON.PNG":"ICON_256.PNG");copy(`fnos/icon_${sz}.png`,`app/ui/images/icon_${sz}.png`);}
  put("cmd/main",fs.readFileSync(path.join(root,"fnos/main.sh"),"utf8").replace(/\r\n/g,"\n"),0o755);

@@ -804,6 +804,22 @@ test("自动更新防骚扰策略：严格 SemVer 比较、12 小时冷却、忽
     assert.doesNotMatch(raced.notes, /旧版本内容/);
     assert.match(raced.windowsSetup.url, /^https:\/\/cnb\.cool\/comfyui27\/gz-class\/-\/releases\/download\/v0\.0\.4\/guangzhi-schedule-v0\.0\.4-win-x64-setup\.exe$/);
     assert.match(raced.android.url, /^https:\/\/cnb\.cool\/comfyui27\/gz-class\/-\/releases\/download\/v0\.0\.4\/guangzhi-schedule-v0\.0\.4-android\.apk$/);
+
+    // 7. 验证默认 CNB 负载包含 fnos .fpk 并由 evaluateUpdateState 透传
+    const fnosMeta = await fetchLatestUpdate({
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes("class.violet27chen.com/api/update")) throw new Error("offline");
+        if (u.endsWith("/-/releases/latest")) return new Response("", { status: 307, headers: { Location: "/comfyui27/gz-class/-/releases/tag/v0.0.10" } });
+        if (u.endsWith("/SHA256SUMS.txt")) return new Response("dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  guangzhi-schedule-v0.0.10-fnos-all.fpk\n", { status: 200 });
+        return new Response("", { status: 404 });
+      },
+      timeoutMs: 4000
+    });
+    assert.match(fnosMeta.fnos?.url || "", /guangzhi-schedule-v0\.0\.10-fnos-all\.fpk$/);
+    const fnosEv = evaluateUpdateState("0.0.9", fnosMeta, "");
+    assert.equal(fnosEv.hasUpdate, true);
+    assert.equal(fnosEv.fnos?.name, "guangzhi-schedule-v0.0.10-fnos-all.fpk");
   } finally {
     globalThis.fetch = origFetch;
   }
