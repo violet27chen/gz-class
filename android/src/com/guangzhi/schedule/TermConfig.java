@@ -253,7 +253,108 @@ final class TermConfig {
         return null;
     }
 
+    private static int cnSemesterNum(String ch) {
+        if ("一".equals(ch)) return 1;
+        if ("二".equals(ch)) return 2;
+        if ("三".equals(ch)) return 3;
+        if ("四".equals(ch)) return 4;
+        if ("五".equals(ch)) return 5;
+        return 0;
+    }
+
+    private static int parseSemesterText(String text) {
+        if (text == null) return 0;
+        String s = text.trim();
+        if (s.isEmpty()) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("第?\\s*([一二三四五1-5])\\s*学期").matcher(s);
+        if (m.find()) {
+            String g = m.group(1);
+            int cn = cnSemesterNum(g);
+            if (cn > 0) return cn;
+            try { return Integer.parseInt(g); } catch (Exception ignored) { return 0; }
+        }
+        if (s.matches("[1-5]")) {
+            try { return Integer.parseInt(s); } catch (Exception ignored) { return 0; }
+        }
+        return cnSemesterNum(s);
+    }
+
+    static int semesterOrder(JSONObject option) {
+        if (option == null) return 0;
+        int byLabel = parseSemesterText(str(option, "label"));
+        if (byLabel > 0) return byLabel;
+        return parseSemesterText(str(option, "value"));
+    }
+
+    static JSONObject guessTermForDate(JSONObject config, String today) {
+        JSONObject cfg = cleanTermConfig(config);
+        String day = normalizeDate(today);
+        if (day.isEmpty()) day = beijingDate();
+        int year = Integer.parseInt(day.substring(0, 4));
+        int month = Integer.parseInt(day.substring(5, 7));
+        String xnm = String.valueOf(month >= 8 ? year : year - 1);
+        String xqm = (month >= 8 || month <= 2) ? "1" : "2";
+        String yearValue = xnm;
+        String yearLabel = xnm;
+        JSONArray years = cfg.optJSONArray("years");
+        if (years != null && years.length() > 0) {
+            JSONObject exact = null;
+            JSONObject nearest = null;
+            int nearestDiff = Integer.MAX_VALUE;
+            for (int i = 0; i < years.length(); i++) {
+                JSONObject o = years.optJSONObject(i);
+                if (o == null) continue;
+                String v = str(o, "value");
+                if (v.equals(xnm)) { exact = o; break; }
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{4}").matcher(v);
+                if (m.find()) {
+                    int diff = Math.abs(Integer.parseInt(m.group()) - Integer.parseInt(xnm));
+                    if (diff < nearestDiff) { nearestDiff = diff; nearest = o; }
+                }
+            }
+            JSONObject chosen = exact != null ? exact : nearest;
+            if (chosen != null) {
+                yearValue = str(chosen, "value");
+                yearLabel = str(chosen, "label");
+            }
+        }
+        int wantSem = "1".equals(xqm) ? 1 : 2;
+        String termValue = xqm;
+        String termLabel = "1".equals(xqm) ? "第一学期" : "第二学期";
+        JSONArray terms = cfg.optJSONArray("termOptions");
+        if (terms != null && terms.length() > 0) {
+            JSONObject chosen = null;
+            for (int i = 0; i < terms.length(); i++) {
+                JSONObject o = terms.optJSONObject(i);
+                if (o != null && semesterOrder(o) == wantSem) { chosen = o; break; }
+            }
+            if (chosen == null) {
+                for (int i = 0; i < terms.length(); i++) {
+                    JSONObject o = terms.optJSONObject(i);
+                    if (o != null && str(o, "value").equals(xqm)) { chosen = o; break; }
+                }
+            }
+            if (chosen != null) {
+                termValue = str(chosen, "value");
+                termLabel = str(chosen, "label");
+            }
+        }
+        String key = termKey(yearValue, termValue);
+        JSONObject existing = findTerm(cfg, key);
+        if (existing != null) return existing;
+        JSONObject raw = new JSONObject();
+        put(raw, "xnm", yearValue);
+        put(raw, "xqm", termValue);
+        put(raw, "yearLabel", yearLabel);
+        put(raw, "termLabel", termLabel);
+        return cleanTerm(raw);
+    }
+
     static JSONObject resolveTerm(JSONObject config, String today) {
+        return resolveTerm(config, today, "", null);
+    }
+
+    static JSONObject resolveTerm(JSONObject config, String today, String portalDefaultKey, JSONArray publishedKeys) {
         JSONObject cfg = cleanTermConfig(config);
         String day = normalizeDate(today);
         if (day.isEmpty()) day = beijingDate();
@@ -271,41 +372,88 @@ final class TermConfig {
                 }
             }
             if (hit == null) return null;
-            JSONObject r = new JSONObject();
-            put(r, "term", hit);
-            put(r, "source", "manual");
-            return r;
+            return packResolved(hit, "manual");
         }
         JSONArray list = cfg.optJSONArray("list");
-        if (list == null) return null;
         List<JSONObject> dated = new ArrayList<>();
-        for (int i = 0; i < list.length(); i++) {
-            JSONObject t = list.optJSONObject(i);
-            if (t != null && !str(t, "startDate").isEmpty()) dated.add(t);
+        if (list != null) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject t = list.optJSONObject(i);
+                if (t != null && !str(t, "startDate").isEmpty()) dated.add(t);
+            }
         }
-        if (dated.isEmpty()) return null;
-        JSONObject covering = null;
-        for (JSONObject t : dated) {
+        for (int i = 1; i < dated.size(); i++) {
+            JSONObject cur = dated.get(i);
+            int j = i - 1;
+            while (j >= 0 && str(dated.get(j), "startDate").compareTo(str(cur, "startDate")) > 0) {
+                dated.set(j + 1, dated.get(j));
+                j--;
+            }
+            dated.set(j + 1, cur);
+        }
+        // Known/learned term dates win; a term holds through vacations until the next term starts.
+        for (int i = dated.size() - 1; i >= 0; i--) {
+            JSONObject t = dated.get(i);
             String start = str(t, "startDate");
             String end = str(t, "endDate");
             if (end.isEmpty()) end = defaultEndDate(start);
-            if (day.compareTo(start) >= 0 && day.compareTo(end) <= 0) {
-                if (covering == null || start.compareTo(str(covering, "startDate")) > 0) covering = t;
+            String limit = end;
+            if (i + 1 < dated.size()) {
+                String nextStart = str(dated.get(i + 1), "startDate");
+                if (nextStart.compareTo(start) > 0) {
+                    String beforeNext = addDays(nextStart, -1);
+                    if (beforeNext.compareTo(limit) > 0) limit = beforeNext;
+                }
             }
+            if (day.compareTo(start) >= 0 && day.compareTo(limit) <= 0) return packResolved(t, "auto");
         }
-        if (covering != null) return packResolved(covering, "auto");
-        JSONObject past = null;
+        JSONObject guessed = guessTermForDate(cfg, day);
+        JSONObject recent = null;
         for (JSONObject t : dated) {
-            String start = str(t, "startDate");
-            if (day.compareTo(start) >= 0 && (past == null || start.compareTo(str(past, "startDate")) > 0)) past = t;
+            if (day.compareTo(str(t, "startDate")) >= 0) recent = t;
         }
-        if (past != null) return packResolved(past, "nearest");
-        JSONObject future = null;
-        for (JSONObject t : dated) {
-            String start = str(t, "startDate");
-            if (future == null || start.compareTo(str(future, "startDate")) < 0) future = t;
+        String portalKey = portalDefaultKey == null ? "" : portalDefaultKey.trim();
+        JSONObject portalTerm = rawTermForKey(cfg, portalKey);
+        if (guessed != null) {
+            String guessedKey = str(guessed, "key");
+            JSONObject guessedDated = findTerm(cfg, guessedKey);
+            if (guessedDated != null && str(guessedDated, "startDate").compareTo(day) > 0) {
+                if (recent != null && !str(recent, "key").equals(guessedKey)) return packResolved(recent, "hold");
+                return packResolved(guessed, "time");
+            }
+            if (hasKey(publishedKeys, guessedKey)) return packResolved(guessed, "time");
+            if (!portalKey.isEmpty() && portalKey.equals(guessedKey)) return packResolved(guessed, "time");
+            if (portalTerm != null && hasKey(publishedKeys, portalKey)) {
+                if (recent != null && str(portalTerm, "key").equals(str(recent, "key"))) return packResolved(recent, "hold");
+                return packResolved(portalTerm, "portal");
+            }
+            if (recent != null && !str(recent, "key").equals(guessedKey)) return packResolved(recent, "hold");
+            if (portalTerm != null && !str(portalTerm, "key").equals(guessedKey)) return packResolved(portalTerm, "portal");
+            return packResolved(guessed, "time");
         }
-        return future == null ? null : packResolved(future, "nearest");
+        if (dated.isEmpty()) return null;
+        if (recent != null) return packResolved(recent, "nearest");
+        return packResolved(dated.get(0), "nearest");
+    }
+
+    private static boolean hasKey(JSONArray keys, String key) {
+        if (keys == null || key == null || key.isEmpty()) return false;
+        for (int i = 0; i < keys.length(); i++) {
+            if (key.equals(String.valueOf(keys.opt(i)))) return true;
+        }
+        return false;
+    }
+
+    private static JSONObject rawTermForKey(JSONObject cfg, String key) {
+        if (key == null || key.isEmpty()) return null;
+        JSONObject existing = findTerm(cfg, key);
+        if (existing != null) return existing;
+        String[] parts = splitKey(key);
+        if (parts[0].isEmpty() || parts[1].isEmpty()) return null;
+        JSONObject raw = new JSONObject();
+        put(raw, "xnm", parts[0]);
+        put(raw, "xqm", parts[1]);
+        return cleanTerm(raw);
     }
 
     private static JSONObject packResolved(JSONObject term, String source) {

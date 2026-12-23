@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {academicCalendar,buildColorMap,campusTime,findNextLesson,formatCountdown,GZ_DEFAULT_BELLS,lessonColorKey,lessonsForView,level,weekNumber,occurs,parseRoomInfo,periods} from "./clock.mjs";
+import {academicCalendar,buildColorMap,guessTermMonday,campusTime,findNextLesson,formatCountdown,GZ_DEFAULT_BELLS,lessonColorKey,lessonsForView,level,weekNumber,occurs,parseRoomInfo,periods} from "./clock.mjs";
 import {timetable} from "./timetable.mjs";
 import {CAMPUS_GATES,OFFICIAL_BUILDINGS,buildAmapVoicePrompt,planCampusRoute,trackRouteProgress} from "./campusRouter.mjs";
 const calendar={Monday:"2026-09-07",Bells:{1:{Start:"08:00",End:"08:45"},2:{Start:"08:55",End:"09:40"}}};
@@ -24,7 +24,7 @@ test("北京时间跨周和课程自带时段",()=>{
   assert.equal(level({...lesson,Starts:"08:00",Ends:"09:00"},{Monday:calendar.Monday},now("08:59")),"live");
   assert.equal(level(lesson,{Monday:calendar.Monday},now("08:59")),"weekly");
 });
-test("广西职大当前学期离线从第14周切换到第15周，其他学期不沿用校准日期",()=>{
+test("学期周一按日期动态推算：当前学期第14周切第15周，其他年份同样可用",()=>{
   const rules=["12-14周(双),15-16周","14周,19周","15-17周","另行通知"].map(Weeks=>({Weeks}));
   const current=academicCalendar("2026-2027 · 1",{},null);
   assert.equal(current.Monday,"2026-08-31");
@@ -33,7 +33,9 @@ test("广西职大当前学期离线从第14周切换到第15周，其他学期�
   assert.deepEqual(lessonsForView(rules,"current",15),[rules[0],rules[2]]);
   assert.deepEqual(lessonsForView(rules,"all",14),rules);
   assert.deepEqual(lessonsForView(rules,"current",null),[]);
-  assert.equal(academicCalendar("2026-2027 · 2",{},null).Monday,null);
+  assert.equal(academicCalendar("2026-2027 · 2",{},null).Monday,"2027-02-22");
+  assert.equal(guessTermMonday("2031-2032 学年 · 第一学期"),"2031-09-01");
+  assert.equal(guessTermMonday("2031-2032 学年 · 第二学期"),"2032-02-23");
   assert.equal(academicCalendar("2026-2027 · 1",{Monday:"2026-09-07"},{}).Monday,"2026-09-07");
 });
 test("两节、四节、晚课与大节行划分",()=>{

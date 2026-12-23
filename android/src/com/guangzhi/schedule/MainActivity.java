@@ -266,13 +266,62 @@ public final class MainActivity extends Activity {
         try { writePlainCache("timetable.terms.json", termCache.toString()); } catch (Exception ignored) { }
     }
 
+    private JSONArray publishedTermKeys() {
+        JSONArray keys = new JSONArray();
+        try {
+            java.util.Iterator<String> it = termCache.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject snap = termCache.optJSONObject(k);
+                JSONArray lessons = snap == null ? null : snap.optJSONArray("Lessons");
+                if (lessons != null && lessons.length() > 0) keys.put(k);
+            }
+        } catch (Exception ignored) { }
+        if (saved != null) {
+            String sk = TermConfig.str(saved, "TermKey");
+            JSONArray lessons = saved.optJSONArray("Lessons");
+            if (!sk.isEmpty() && lessons != null && lessons.length() > 0) {
+                boolean exists = false;
+                for (int i = 0; i < keys.length(); i++) {
+                    if (sk.equals(String.valueOf(keys.opt(i)))) { exists = true; break; }
+                }
+                if (!exists) keys.put(sk);
+            }
+        }
+        return keys;
+    }
+
+    private JSONObject resolveForSync(JSONObject fetched) {
+        JSONArray published = publishedTermKeys();
+        String portal = saved == null ? "" : TermConfig.str(saved, "DefaultTermKey");
+        if (fetched != null) {
+            String nk = TermConfig.str(fetched, "TermKey");
+            JSONArray lessons = fetched.optJSONArray("Lessons");
+            if (!nk.isEmpty() && lessons != null && lessons.length() > 0) {
+                boolean exists = false;
+                for (int i = 0; i < published.length(); i++) {
+                    if (nk.equals(String.valueOf(published.opt(i)))) { exists = true; break; }
+                }
+                if (!exists) published.put(nk);
+            }
+            String nd = TermConfig.str(fetched, "DefaultTermKey");
+            if (!nd.isEmpty()) portal = nd;
+        }
+        return TermConfig.resolveTerm(termConfig, TermConfig.beijingDate(), portal, published);
+    }
+
+    private JSONObject resolveActiveTerm(String day) {
+        String portalKey = saved == null ? "" : TermConfig.str(saved, "DefaultTermKey");
+        return TermConfig.resolveTerm(termConfig, day, portalKey, publishedTermKeys());
+    }
+
     private void clearTermCache() {
         termCache = new JSONObject();
         removePlainCache("timetable.terms.json");
     }
 
     private boolean activateResolvedTerm(boolean allowSync) {
-        JSONObject res = TermConfig.resolveTerm(termConfig, TermConfig.beijingDate());
+        JSONObject res = resolveActiveTerm(TermConfig.beijingDate());
         JSONObject term = res == null ? null : res.optJSONObject("term");
         String desiredKey = term == null ? "" : TermConfig.str(term, "key");
         if (desiredKey.isEmpty()) {
@@ -358,7 +407,7 @@ public final class MainActivity extends Activity {
         if ("shared".equals(shareMode)) return;
         io.execute(() -> {
             if (!"auto".equals(TermConfig.str(termConfig, "mode"))) return;
-            JSONObject res = TermConfig.resolveTerm(termConfig, day);
+            JSONObject res = resolveActiveTerm(day);
             JSONObject term = res == null ? null : res.optJSONObject("term");
             if (term == null) return;
             String key = TermConfig.str(term, "key");
@@ -429,7 +478,7 @@ public final class MainActivity extends Activity {
         loadTermConfig();
         loadTermCache();
         saved = loadTimetable();
-        JSONObject startupRes = TermConfig.resolveTerm(termConfig, TermConfig.beijingDate());
+        JSONObject startupRes = resolveActiveTerm(TermConfig.beijingDate());
         JSONObject startupTerm = startupRes == null ? null : startupRes.optJSONObject("term");
         if (startupTerm != null) {
             String startupKey = TermConfig.str(startupTerm, "key");
@@ -1702,21 +1751,43 @@ public final class MainActivity extends Activity {
             status = "正在连接校园内网获取课表…";
             publish();
             try {
-                JSONObject resolution = TermConfig.resolveTerm(termConfig, TermConfig.beijingDate());
+                JSONObject resolution = resolveActiveTerm(TermConfig.beijingDate());
                 JSONObject targetTerm = resolution == null ? null : resolution.optJSONObject("term");
                 String prefXnm = targetTerm == null ? "" : TermConfig.str(targetTerm, "xnm");
                 String prefXqm = targetTerm == null ? "" : TermConfig.str(targetTerm, "xqm");
                 String requestedKey = !prefXnm.isEmpty() && !prefXqm.isEmpty() ? prefXnm + "|" + prefXqm : "";
                 JSONObject next = fetchWithAutoRelogin(prefXnm, prefXqm);
                 if (generation != schoolAuthGeneration || schoolLogoutPending) return;
-                JSONObject prev = saved;
                 if (next.has("TermOptions")) {
                     JSONObject learned = TermConfig.mergeOptions(termConfig, next.optJSONObject("TermOptions"));
                     if (!learned.toString().equals(termConfig.toString())) {
                         termConfig = learned;
                         persistTermConfig();
                     }
+                    JSONObject retry = resolveForSync(next);
+                    JSONObject retryTerm = retry == null ? null : retry.optJSONObject("term");
+                    String retryKey = "";
+                    if (retryTerm != null) {
+                        String rxnm = TermConfig.str(retryTerm, "xnm");
+                        String rxqm = TermConfig.str(retryTerm, "xqm");
+                        if (!rxnm.isEmpty() && !rxqm.isEmpty()) retryKey = rxnm + "|" + rxqm;
+                    }
+                    if (!retryKey.isEmpty() && !retryKey.equals(requestedKey) && !retryKey.equals(TermConfig.str(next, "TermKey"))) {
+                        prefXnm = TermConfig.str(retryTerm, "xnm");
+                        prefXqm = TermConfig.str(retryTerm, "xqm");
+                        requestedKey = retryKey;
+                        next = fetchWithAutoRelogin(prefXnm, prefXqm);
+                        if (generation != schoolAuthGeneration || schoolLogoutPending) return;
+                        if (next.has("TermOptions")) {
+                            JSONObject learnedAgain = TermConfig.mergeOptions(termConfig, next.optJSONObject("TermOptions"));
+                            if (!learnedAgain.toString().equals(termConfig.toString())) {
+                                termConfig = learnedAgain;
+                                persistTermConfig();
+                            }
+                        }
+                    }
                 }
+                JSONObject prev = saved;
                 String nextTermKey = TermConfig.str(next, "TermKey");
                 if (!nextTermKey.isEmpty()) {
                     JSONObject seeded = TermConfig.seedTermFromSnapshot(termConfig, next);

@@ -176,10 +176,18 @@ function toMinutes(hhmm) {
   return m ? Number(m[1])*60+Number(m[2]) : null;
 }
 
-// 广西职业技术大学校历校准：2026-12-03 为第 14 教学周。
+// 校历兜底：仅当教务未返回 Clock.Monday 且用户未配置日期时，按学期名称动态推算第 1 周周一。
+export function guessTermMonday(term) {
+  const s=String(term||"").trim();
+  const m=s.match(/(\d{4})\s*[-–—]\s*(\d{4})/);
+  if(!m) return null;
+  const y=Number(m[1]);
+  const second=/(?:第二学期|第2学期|·\s*2$|\|\s*2$)/.test(s);
+  return mondayOfDate(second?`${y+1}-02-23`:`${y}-09-01`) || null;
+}
+
 export function academicCalendar(term,school,manual) {
-  const confirmed=/^2026\s*[-–—]\s*2027(?:\s*学年)?\s*·\s*(?:1|第一学期|第1学期)$/.test((term||"").trim())
-    ? "2026-08-31" : null;
+  const confirmed=guessTermMonday(term);
   const schoolBells=school?.Bells||{};
   const manualBells=manual?.Bells||{};
   // A partial response must not blank out the rest of the school day.

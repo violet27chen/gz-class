@@ -12,7 +12,7 @@ const { createShareKey, createShareToken, buildSharedPayload, publishShared, del
 const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables, recordSchoolChanges } = require("./notifier.cjs");
 const {
   beijingDate, cleanTermConfig, resolveTerm, mergeOptions, seedTermFromSnapshot,
-  applyTermToSnapshot, mondayOf, defaultEndDate
+  applyTermToSnapshot, mondayOf, defaultEndDate, guessTermMonday
 } = require("./termConfig.cjs");
 const {
   shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate,
@@ -311,8 +311,20 @@ function clearTermCache() {
   removePlainCache("timetable.terms.json");
 }
 
+function publishedTermKeys() {
+  const keys = new Set();
+  for (const [key, snap] of Object.entries(termCache)) {
+    if (snap && Array.isArray(snap.Lessons) && snap.Lessons.length) keys.add(key);
+  }
+  if (saved && saved.TermKey && Array.isArray(saved.Lessons) && saved.Lessons.length) keys.add(String(saved.TermKey));
+  return keys;
+}
+
 function activeTermResolution(today = beijingDate()) {
-  return resolveTerm(termConfig, today);
+  return resolveTerm(termConfig, today, {
+    portalDefaultKey: String(saved?.DefaultTermKey || ""),
+    published: publishedTermKeys()
+  });
 }
 
 function termEntryForKey(key) {
@@ -502,7 +514,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.1.1";
+  const cur = app.getVersion ? app.getVersion() : "0.1.2";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
@@ -841,7 +853,7 @@ function buildDesktopWidgetHtml(snapshot) {
   const items = [];
   let title = `广职课表 · ${dayNames[dow]}`;
   if (snapshot && Array.isArray(snapshot.Lessons)) {
-    const mon = snapshot?.Clock?.Monday || (/^2026\s*[-–—]\s*2027/.test(String(snapshot.Term || "")) ? "2026-08-31" : "");
+    const mon = snapshot?.Clock?.Monday || guessTermMonday(snapshot?.Term || "");
     const w = mon ? Math.floor((Date.parse(todayIso + "T00:00:00Z") - Date.parse(mon + "T00:00:00Z")) / 86400000 / 7) + 1 : 0;
     if (w > 0) title = `广职课表 · ${dayNames[dow]} 第${w}周`;
     const bells = snapshot?.Clock?.Bells || {};
@@ -1164,19 +1176,40 @@ async function sync(isAuto = false) {
   publish();
   try {
     const resolution = activeTermResolution();
-    const targetTerm = resolution?.term || null;
-    const termTarget = targetTerm ? { xnm: targetTerm.xnm, xqm: targetTerm.xqm } : null;
-    const requestedKey = termTarget ? `${termTarget.xnm}|${termTarget.xqm}` : "";
-    const next = await fetchWithAutoRelogin(current, revision, termTarget);
+    let targetTerm = resolution?.term || null;
+    let requestedKey = targetTerm ? `${targetTerm.xnm}|${targetTerm.xqm}` : "";
+    let next = await fetchWithAutoRelogin(current, revision, targetTerm ? { xnm: targetTerm.xnm, xqm: targetTerm.xqm } : null);
     if (revision !== schoolAuthRevision) return;
-    const prevSnap = saved;
     if (next.TermOptions && typeof next.TermOptions === "object") {
       const merged = mergeOptions(termConfig, next.TermOptions);
       if (JSON.stringify(merged) !== JSON.stringify(termConfig)) {
         termConfig = merged;
         persistTermConfig();
       }
+      // Learning the portal's real semester codes (e.g. 3/12 instead of 1/2) may change the
+      // target; refetch once when the resolved semester differs from what came back.
+      const published = publishedTermKeys();
+      if (next.TermKey && Array.isArray(next.Lessons) && next.Lessons.length) published.add(String(next.TermKey));
+      const retry = resolveTerm(termConfig, beijingDate(), {
+        portalDefaultKey: String(next.DefaultTermKey || saved?.DefaultTermKey || ""),
+        published
+      });
+      const retryKey = retry?.term ? `${retry.term.xnm}|${retry.term.xqm}` : "";
+      if (retryKey && retryKey !== requestedKey && retryKey !== String(next.TermKey || "")) {
+        targetTerm = retry.term;
+        requestedKey = retryKey;
+        next = await fetchWithAutoRelogin(current, revision, { xnm: targetTerm.xnm, xqm: targetTerm.xqm });
+        if (revision !== schoolAuthRevision) return;
+        if (next.TermOptions && typeof next.TermOptions === "object") {
+          const mergedAgain = mergeOptions(termConfig, next.TermOptions);
+          if (JSON.stringify(mergedAgain) !== JSON.stringify(termConfig)) {
+            termConfig = mergedAgain;
+            persistTermConfig();
+          }
+        }
+      }
     }
+    const prevSnap = saved;
     if (next.TermKey) {
       const beforeSeed = JSON.stringify(termConfig);
       termConfig = seedTermFromSnapshot(termConfig, next);

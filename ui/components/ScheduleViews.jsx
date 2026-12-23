@@ -25,8 +25,9 @@ export function MiniMonthCalendar({monday,activeWeek,currentWeek,nowDate,selecte
   },[monday,activeWeek,currentWeek,nowDate]);
 
   const {year,month,cells}=useMemo(()=>{
-    const parts=String(anchorIso||"2026-12-01").split("-").map(Number);
-    const y=parts[0]||2026, m=parts[1]||12;
+    const parts=String(anchorIso||nowDate||"").split("-").map(Number);
+    const now=new Date();
+    const y=parts[0]||now.getFullYear(), m=parts[1]||(now.getMonth()+1);
     const firstMs=Date.UTC(y,m-1,1);
     const firstDow=(new Date(firstMs).getUTCDay()+6)%7; // 0=Mon..6=Sun
     const startMs=firstMs-firstDow*86400000;

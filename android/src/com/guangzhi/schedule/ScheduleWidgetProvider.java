@@ -182,13 +182,30 @@ public final class ScheduleWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    private static String mondayOfMonthDay(int year, int month, int dayOfMonth) {
+        java.util.Calendar cal = new java.util.Calendar.Builder()
+                .setTimeZone(TimeZone.getTimeZone("UTC"))
+                .setDate(year, month - 1, dayOfMonth)
+                .build();
+        int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+        int offset = (dow + 5) % 7;
+        cal.add(java.util.Calendar.DATE, -offset);
+        return String.format(Locale.US, "%04d-%02d-%02d", cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH));
+    }
+
     private static String resolveMonday(JSONObject snap) {
         JSONObject clk = snap.optJSONObject("Clock");
         if (clk != null) {
             String m = clk.optString("Monday", "");
             if (m != null && m.matches("\\d{4}-\\d{2}-\\d{2}")) return m;
         }
-        return "2026-08-31";
+        // Dynamic fallback: the current academic year's first week, never a fixed year.
+        java.util.Calendar now = java.util.Calendar.getInstance(TimeZone.getTimeZone("GMT+8"), Locale.US);
+        int year = now.get(java.util.Calendar.YEAR);
+        int month = now.get(java.util.Calendar.MONTH) + 1;
+        if (month <= 2) return mondayOfMonthDay(year - 1, 9, 1);
+        if (month <= 8) return mondayOfMonthDay(year, 2, 23);
+        return mondayOfMonthDay(year, 9, 1);
     }
 
     private static int computeWeek(String mondayIso, String todayIso) {

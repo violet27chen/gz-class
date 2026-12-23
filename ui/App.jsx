@@ -735,7 +735,10 @@ function App() {
       notifyUi("warn","当前暂无课程可导出，请先同步或添加课程。");
       return;
     }
-    const {filename,content,eventCount}=buildIcsCalendar(lessons,calendar,{term:snap?.Term||"2026-2027",noteLookup:getNote});
+    const nowDateObj = new Date();
+    const nowYearNum = nowDateObj.getFullYear();
+    const academicStart = nowDateObj.getMonth() + 1 >= 9 ? nowYearNum : nowYearNum - 1;
+    const {filename,content,eventCount}=buildIcsCalendar(lessons,calendar,{term:snap?.Term||`${academicStart}-${academicStart+1}`,noteLookup:getNote});
     if(!eventCount || !content) {
       notifyUi("warn","未解析到带日期的有效课程，请先同步完整校历。");
       return;

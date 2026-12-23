@@ -504,12 +504,25 @@ public final class ClassReminderReceiver extends BroadcastReceiver {
         return bells;
     }
 
+    private static String mondayOfMonthDay(int year, int month, int dayOfMonth) {
+        Calendar cal = new Calendar.Builder().setTimeZone(TimeZone.getTimeZone("UTC")).setDate(year, month - 1, dayOfMonth).build();
+        int dow = cal.get(Calendar.DAY_OF_WEEK); // Sunday=1 ... Saturday=7
+        int offset = (dow + 5) % 7; // Monday=0 ... Sunday=6
+        cal.add(Calendar.DATE, -offset);
+        return String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH));
+    }
+
     static String resolveMonday(JSONObject snapshot) {
         String term = snapshot.optString("Term", "").trim();
         JSONObject clock = snapshot.optJSONObject("Clock");
         String monday = (clock != null && !clock.isNull("Monday")) ? clock.optString("Monday", "") : "";
-        if (monday.isEmpty() && term.matches("^2026\\s*[-–—]\\s*2027(?:\\s*学年)?\\s*·\\s*(?:1|第一学期|第1学期)$")) {
-            monday = "2026-08-31";
+        if (monday.isEmpty()) {
+            Matcher ym = Pattern.compile("(\\d{4})").matcher(term);
+            if (ym.find()) {
+                int startYear = Integer.parseInt(ym.group(1));
+                boolean secondTerm = term.matches(".*(?:第二学期|第2学期|·\\s*2$|\\|2$).*");
+                monday = secondTerm ? mondayOfMonthDay(startYear + 1, 2, 23) : mondayOfMonthDay(startYear, 9, 1);
+            }
         }
         return monday;
     }

@@ -75,9 +75,22 @@ function toMinutes(hhmm) {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
+function guessTermMonday(term) {
+  const s = String(term || "").trim();
+  const m = s.match(/(\d{4})\s*[-–—]\s*(\d{4})/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const second = /(?:第二学期|第2学期|·\s*2$|\|\s*2$)/.test(s);
+  const anchor = second ? `${y + 1}-02-23` : `${y}-09-01`;
+  const dt = new Date(anchor + "T00:00:00Z");
+  if (Number.isNaN(dt.getTime())) return null;
+  const offset = (dt.getUTCDay() + 6) % 7;
+  return new Date(dt.getTime() - offset * 86400000).toISOString().slice(0, 10);
+}
+
 function resolveCalendar(snapshot) {
   const term = String(snapshot?.Term || "").trim();
-  const confirmed = /^2026\s*[-–—]\s*2027(?:\s*学年)?\s*·\s*(?:1|第一学期|第1学期)$/.test(term) ? "2026-08-31" : null;
+  const confirmed = guessTermMonday(term);
   const schoolBells = snapshot?.Clock?.Bells || {};
   const bells = Object.keys(schoolBells).length > 0 ? schoolBells : GZ_DEFAULT_BELLS;
   return {

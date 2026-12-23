@@ -1446,16 +1446,96 @@ test("学期配置：日期规范化、手动/自动解析、选项学习与校�
   assert.equal(cfg.list[0].startDate, "2026-08-31");
   assert.equal(tc.resolveTerm(cfg, "2026-12-08").term.name, "第一学期");
   assert.equal(tc.resolveTerm(cfg, "2027-03-01").term.name, "第二学期");
-  // 假期落在最接近的学期，而不是教务默认学期
+  // 假期延续上一学期，直到下一学期实际开学
   assert.equal(tc.resolveTerm(cfg, "2027-01-25").term.name, "第一学期");
+  assert.equal(tc.resolveTerm(cfg, "2027-01-25").source, "auto");
   assert.equal(tc.resolveTerm(cfg, "2027-02-20").term.name, "第一学期");
+  assert.equal(tc.resolveTerm(cfg, "2027-02-20").source, "auto");
   assert.equal(tc.resolveTerm(cfg, "2027-02-22").term.name, "第二学期");
+  assert.equal(tc.resolveTerm(cfg, "2027-02-22").source, "auto");
+  // 新学期课表未发布且教务未切换时，沿用上一学期，不提前跳到空课表
+  const onlyFirst = tc.cleanTermConfig({ mode: "auto", list: [{ xnm: "2026", xqm: "1", name: "第一学期", startDate: "2026-08-31", endDate: "2027-01-24" }] });
+  const hold = tc.resolveTerm(onlyFirst, "2027-08-05");
+  assert.equal(hold.term.key, "2026|1");
+  assert.equal(hold.source, "hold");
+  // 新学期课表已有缓存数据 → 自动切到新学期
+  const published = tc.resolveTerm(onlyFirst, "2027-08-05", { published: new Set(["2027|1"]) });
+  assert.equal(published.term.key, "2027|1");
+  assert.equal(published.source, "time");
+  // 教务已切到新学期 → 跟随教务
+  const portalSwitched = tc.resolveTerm(onlyFirst, "2027-08-05", { portalDefaultKey: "2027|1" });
+  assert.equal(portalSwitched.term.key, "2027|1");
+  // 教务指向的学期已有课表数据且与月份推断不同 → 跟随教务已发布的学期
+  const springPublished = tc.resolveTerm(onlyFirst, "2027-02-20", { portalDefaultKey: "2026|2", published: ["2026|2"] });
+  assert.equal(springPublished.term.key, "2026|2");
+  assert.equal(springPublished.source, "portal");
+  // 教务仍指向旧学期且旧学期有课表 → 假期保持旧学期
+  const portalOld = tc.resolveTerm(cfg, "2027-08-05", { portalDefaultKey: "2026|2", published: ["2026|1", "2026|2"] });
+  assert.equal(portalOld.term.key, "2026|2");
+  assert.equal(portalOld.source, "hold");
+  // 已知新学期真实开学日期还没到，即使有缓存也不提前跳
+  const withFuture = tc.cleanTermConfig({ mode: "auto", list: [
+    { xnm: "2026", xqm: "2", name: "第二学期", startDate: "2027-02-22" },
+    { xnm: "2027", xqm: "1", name: "第一学期", startDate: "2027-08-30" }
+  ] });
+  const beforeStart = tc.resolveTerm(withFuture, "2027-08-20", { published: ["2027|1"] });
+  assert.equal(beforeStart.term.key, "2026|2");
+  assert.equal(beforeStart.source, "auto");
+  const afterStart = tc.resolveTerm(withFuture, "2027-08-30");
+  assert.equal(afterStart.term.key, "2027|1");
+  assert.equal(afterStart.source, "auto");
   // 手动模式优先于日期
   const manual = tc.cleanTermConfig({ ...cfg, mode: "manual", manualKey: "2026|1" });
   assert.equal(tc.resolveTerm(manual, "2027-03-01").term.key, "2026|1");
   assert.equal(tc.resolveTerm(manual, "2027-03-01").source, "manual");
-  // 未配置带日期的学期时不覆盖教务默认
-  assert.equal(tc.resolveTerm({ mode: "auto", list: [{ xnm: "2026", xqm: "1" }] }, "2026-12-08"), null);
+  // 未配置日期时按今天日期推断学期，不沿用教务默认学期
+  const guessedDec = tc.resolveTerm({ mode: "auto", list: [{ xnm: "2026", xqm: "2" }] }, "2026-12-23");
+  assert.equal(guessedDec.term.key, "2026|1");
+  assert.equal(guessedDec.source, "time");
+  assert.equal(tc.guessTermForDate({}, "2026-12-23").key, "2026|1");
+  assert.equal(tc.guessTermForDate({}, "2027-01-10").key, "2026|1");
+  assert.equal(tc.guessTermForDate({}, "2027-02-20").key, "2026|1");
+  assert.equal(tc.guessTermForDate({}, "2027-03-01").key, "2026|2");
+  assert.equal(tc.guessTermForDate({}, "2027-07-31").key, "2026|2");
+  // 第二学期 7 月结束，第一学期从 8 月开始
+  assert.equal(tc.guessTermForDate({}, "2027-08-01").key, "2027|1");
+  assert.equal(tc.guessTermForDate({}, "2027-08-15").key, "2027|1");
+  assert.equal(tc.guessTermForDate({}, "2027-08-31").key, "2027|1");
+  assert.equal(tc.guessTermForDate({}, "2026-08-01").key, "2026|1");
+  assert.equal(tc.guessTermForDate({}, "2027-02-28").key, "2026|1");
+  assert.equal(tc.guessTermForDate({}, "2027-09-01").key, "2027|1");
+  // 任意未来年份都按日期动态换算，不写死年份
+  assert.equal(tc.guessTermForDate({}, "2032-10-15").key, "2032|1");
+  assert.equal(tc.guessTermForDate({}, "2033-02-28").key, "2032|1");
+  assert.equal(tc.guessTermForDate({}, "2033-04-01").key, "2032|2");
+  assert.equal(tc.guessTermForDate({}, "2033-07-31").key, "2032|2");
+  assert.equal(tc.guessTermForDate({}, "2033-08-01").key, "2033|1");
+  assert.equal(tc.guessTermForDate({}, "2033-09-01").key, "2033|1");
+  const labeled = tc.guessTermForDate({
+    years: [{ value: "2026", label: "2026–2027 学年" }],
+    termOptions: [{ value: "1", label: "第一学期" }, { value: "2", label: "第二学期" }]
+  }, "2026-12-23");
+  assert.equal(labeled.key, "2026|1");
+  assert.equal(labeled.name, "2026–2027 学年 · 第一学期");
+  // 校方教务的学期代码不是 1/2，而是 3/12/16，标签是 1/2/3：按学期序号映射，不能直接拿 1/2 当代码
+  const portalCfg = {
+    years: [{ value: "2026", label: "2026-2027" }],
+    termOptions: [{ value: "3", label: "1" }, { value: "12", label: "2" }, { value: "16", label: "3" }]
+  };
+  assert.equal(tc.semesterOrder({ value: "3", label: "1" }), 1);
+  assert.equal(tc.semesterOrder({ value: "12", label: "2" }), 2);
+  assert.equal(tc.semesterOrder({ value: "1", label: "第一学期" }), 1);
+  const realFirst = tc.guessTermForDate(portalCfg, "2026-12-23");
+  assert.equal(realFirst.key, "2026|3");
+  assert.equal(realFirst.termLabel, "1");
+  assert.equal(realFirst.name, "2026-2027 · 1");
+  const realSecond = tc.guessTermForDate(portalCfg, "2027-04-01");
+  assert.equal(realSecond.key, "2026|12");
+  assert.equal(realSecond.termLabel, "2");
+  // 十二月按真实代码自动匹配到第一学期，而不是教务当前的第二学期
+  const autoDec = tc.resolveTerm({ mode: "auto", list: [], ...portalCfg }, "2026-12-23");
+  assert.equal(autoDec.term.key, "2026|3");
+  assert.equal(autoDec.source, "time");
 
   const learned = tc.mergeOptions(cfg, {
     years: [{ value: "2026", label: "2026–2027 学年" }, { value: "2027", label: "2027–2028 学年" }],

@@ -144,7 +144,95 @@ function mergeOptions(config, options) {
   return cfg;
 }
 
-function resolveTerm(config, today = beijingDate()) {
+const CN_SEMESTER_NUM = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5 };
+
+// Map a portal option (value/label) to a semester ordinal: 1 = first term, 2 = second term.
+function semesterOrder(option) {
+  if (!option || typeof option !== "object") return 0;
+  const parse = (text) => {
+    const s = String(text ?? "").trim();
+    if (!s) return 0;
+    const m = s.match(/第?\s*([一二三四五1-5])\s*学期/);
+    if (m) return CN_SEMESTER_NUM[m[1]] || Number(m[1]) || 0;
+    if (/^[1-5]$/.test(s)) return Number(s);
+    if (CN_SEMESTER_NUM[s]) return CN_SEMESTER_NUM[s];
+    return 0;
+  };
+  return parse(option.label) || parse(option.value);
+}
+
+// Without configured dates, pick the semester from today's date rather than the
+// portal's default selection: the autumn term runs Aug-Feb (winter break
+// included) and the spring term Mar-Jul, matching the school calendar.
+function guessTermForDate(config, today = beijingDate()) {
+  const cfg = cleanTermConfig(config);
+  const day = normalizeDate(today) || beijingDate();
+  const year = Number(day.slice(0, 4));
+  const month = Number(day.slice(5, 7));
+  if (!year || !month) return null;
+  const xnm = String(month >= 8 ? year : year - 1);
+  const xqm = month >= 8 || month <= 2 ? "1" : "2";
+  const pickYear = () => {
+    if (!cfg.years.length) return { value: xnm, label: xnm };
+    const exact = cfg.years.find(o => o.value === xnm);
+    if (exact) return exact;
+    const numeric = cfg.years
+      .map(o => ({ option: o, num: Number(String(o.value).match(/\d{4}/)?.[0] || "") }))
+      .filter(x => Number.isFinite(x.num) && x.num > 0);
+    if (!numeric.length) return { value: xnm, label: xnm };
+    const target = Number(xnm);
+    numeric.sort((a, b) => Math.abs(a.num - target) - Math.abs(b.num - target) || b.num - a.num);
+    return numeric[0].option;
+  };
+  const wantSem = xqm === "1" ? 1 : 2;
+  const pickTerm = () => {
+    // Portals use opaque option values (e.g. 3/12/16) with labels like "1", "2", "第一学期".
+    const byOrder = cfg.termOptions.find(o => semesterOrder(o) === wantSem);
+    if (byOrder) return byOrder;
+    const exact = cfg.termOptions.find(o => o.value === xqm);
+    if (exact) return exact;
+    return { value: xqm, label: xqm === "1" ? "第一学期" : "第二学期" };
+  };
+  const yearOpt = pickYear();
+  const termOpt = pickTerm();
+  const key = termKey(yearOpt.value, termOpt.value);
+  const existing = cfg.list.find(t => t.key === key);
+  if (existing) return existing;
+  return cleanTerm({
+    xnm: yearOpt.value,
+    xqm: termOpt.value,
+    yearLabel: yearOpt.label,
+    termLabel: termOpt.label
+  });
+}
+
+function termHasPublishedData(context, key) {
+  if (!key) return false;
+  const src = context && context.published;
+  if (!src) return false;
+  if (typeof src === "function") return Boolean(src(key));
+  if (Array.isArray(src)) return src.includes(key);
+  if (typeof src.has === "function") return src.has(key);
+  if (typeof src === "object") return Boolean(src[key]);
+  return false;
+}
+
+function termFromKey(cfg, key) {
+  if (!key) return null;
+  const existing = cfg.list.find(t => t.key === key);
+  if (existing) return existing;
+  const { xnm, xqm } = splitTermKey(key);
+  if (!xnm || !xqm) return null;
+  return cleanTerm({ xnm, xqm });
+}
+
+// Calendar-aware resolution. Context comes from the live app state:
+//   portalDefaultKey: the term the academic portal currently selects
+//   published: keys of terms whose timetable actually has lessons cached
+// Configured/learned term dates win; each term holds until the next term starts.
+// Then today's date is used, except that we never jump to a newer term that has
+// no timetable yet unless the portal itself also points at it.
+function resolveTerm(config, today = beijingDate(), context = {}) {
   const cfg = cleanTermConfig(config);
   const day = normalizeDate(today) || beijingDate();
   if (cfg.mode === "manual" && cfg.manualKey) {
@@ -156,18 +244,57 @@ function resolveTerm(config, today = beijingDate()) {
     }
     return null;
   }
-  const dated = cfg.list.filter(t => t.startDate);
+  const dated = cfg.list
+    .filter(t => t.startDate)
+    .map(t => ({ term: t, start: t.startDate, end: t.endDate || defaultEndDate(t.startDate) }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+  for (let i = dated.length - 1; i >= 0; i--) {
+    const cur = dated[i];
+    const next = dated[i + 1];
+    let limit = cur.end;
+    if (next && next.start > cur.start) {
+      // Vacations belong to the term that just ended, until the next one starts.
+      const beforeNext = addDays(next.start, -1);
+      if (beforeNext > limit) limit = beforeNext;
+    }
+    if (day >= cur.start && day <= limit) return { term: cur.term, source: "auto" };
+  }
+  const guessed = guessTermForDate(cfg, day);
+  const recentEntry = [...dated].reverse().find(x => x.start <= day) || null;
+  const recent = recentEntry ? recentEntry.term : null;
+  const portalKey = String((context && context.portalDefaultKey) || "");
+  const portalTerm = termFromKey(cfg, portalKey);
+  if (guessed) {
+    const guessedDated = dated.find(x => x.term.key === guessed.key) || null;
+    if (guessedDated && guessedDated.start > day) {
+      // The guessed term has a known start date that hasn't arrived yet.
+      if (recent && recent.key !== guessed.key) return { term: recent, source: "hold" };
+      return { term: guessed, source: "time" };
+    }
+    if (termHasPublishedData(context, guessed.key)) return { term: guessed, source: "time" };
+    if (portalKey && portalKey === guessed.key) return { term: guessed, source: "time" };
+    if (portalTerm && termHasPublishedData(context, portalKey)) {
+      if (recent && portalTerm.key === recent.key) return { term: recent, source: "hold" };
+      return { term: portalTerm, source: "portal" };
+    }
+    if (recent && recent.key !== guessed.key) return { term: recent, source: "hold" };
+    if (portalTerm && portalTerm.key !== guessed.key) return { term: portalTerm, source: "portal" };
+    return { term: guessed, source: "time" };
+  }
   if (!dated.length) return null;
-  const covering = dated
-    .filter(t => day >= t.startDate && day <= (t.endDate || defaultEndDate(t.startDate)))
-    .sort((a, b) => b.startDate.localeCompare(a.startDate));
-  if (covering.length) return { term: covering[0], source: "auto" };
-  // Vacations fall back to the closest configured semester rather than the portal's default.
-  const past = dated.filter(t => t.startDate <= day).sort((a, b) => b.startDate.localeCompare(a.startDate));
-  if (past.length) return { term: past[0], source: "nearest" };
-  const future = [...dated].sort((a, b) => a.startDate.localeCompare(b.startDate));
-  if (future.length) return { term: future[0], source: "nearest" };
-  return null;
+  // Last resort: the closest configured semester.
+  if (recent) return { term: recent, source: "nearest" };
+  const future = dated[0];
+  return future ? { term: future.term, source: "nearest" } : null;
+}
+
+function guessTermMonday(term) {
+  const s = String(term || "").trim();
+  const m = s.match(/(\d{4})\s*[-–—]\s*(\d{4})/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const second = /(?:第二学期|第2学期|·\s*2$|\|\s*2$)/.test(s);
+  return mondayOf(second ? `${y + 1}-02-23` : `${y}-09-01`) || null;
 }
 
 function applyTermToSnapshot(snapshot, term) {
@@ -220,6 +347,9 @@ module.exports = {
   cleanOptionList,
   cleanTermConfig,
   mergeOptions,
+  semesterOrder,
+  guessTermForDate,
+  guessTermMonday,
   resolveTerm,
   applyTermToSnapshot,
   seedTermFromSnapshot
