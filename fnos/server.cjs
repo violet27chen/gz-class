@@ -9,7 +9,7 @@ function readAppVersion(){
   try{const v=JSON.parse(fs.readFileSync(path.join(__dirname,"version.json"),"utf8"))?.version;if(v)return String(v).trim();}catch{}
   try{const m=String(fs.readFileSync(path.join(__dirname,"..","manifest"),"utf8")||"").match(/^version=(.+)$/m);if(m&&m[1])return m[1].trim();}catch{}
   try{const v=JSON.parse(fs.readFileSync(path.join(__dirname,"..","package.json"),"utf8"))?.version;if(v)return String(v).trim();}catch{}
-  return "0.1.1";
+  return "0.1.2";
 }
 const appVersion = readAppVersion();
 const prefix = "/app/gzschedule";
