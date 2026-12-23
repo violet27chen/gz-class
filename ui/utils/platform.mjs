@@ -290,7 +290,7 @@ export function safeApi() {
   const noop=()=>{};
   return {
     onState:()=>noop, onClosePrompt:()=>noop, resolveClose:noop, ready:noop, sync:noop, online:noop, checkIntranet:noop,
-    login:noop, refreshCaptcha:noop, cancelLogin:noop, logout:noop, clearTimetable:noop,
+    login:noop, refreshCaptcha:noop, cancelLogin:noop, logout:noop, clearTimetable:noop, updateTermConfig:noop,
     startShare:noop, stopShare:noop, subscribeShare:noop, unsubscribeShare:noop,
     updateNotify:noop, testNotify:noop, openSystemSetting:noop, syncCalendarNow:noop,
     clearCalendarNow:noop, saveIcsFile:null, savePngFile:null, checkUpdate:noop, installUpdate:noop, ignoreUpdate:noop,

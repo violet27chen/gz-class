@@ -29,6 +29,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -56,6 +57,9 @@ public final class MainActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private volatile JSONObject saved = null;
+    private volatile JSONObject termConfig = TermConfig.emptyConfig();
+    private JSONObject termCache = new JSONObject();
+    private volatile String autoTermCheckedDay = "";
     private volatile boolean busy = false;
     private volatile boolean autoSyncPaused = false;
     private volatile boolean needsLogin = false;
@@ -143,6 +147,7 @@ public final class MainActivity extends Activity {
     private final Runnable pollTask = new Runnable() {
         @Override
         public void run() {
+            checkAutoTermBoundary();
             if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync(true);
             mainHandler.postDelayed(this, POLL_MS);
         }
@@ -231,6 +236,138 @@ public final class MainActivity extends Activity {
         try { return new JSONObject(raw); } catch (Exception e) { return null; }
     }
 
+    private void loadTermConfig() {
+        String raw = readPlainCache("term.config.json");
+        if (raw == null) return;
+        try { termConfig = TermConfig.cleanTermConfig(new JSONObject(raw)); } catch (Exception ignored) { }
+    }
+
+    private void persistTermConfig() {
+        try { writePlainCache("term.config.json", termConfig.toString()); } catch (Exception ignored) { }
+    }
+
+    private void loadTermCache() {
+        String raw = readPlainCache("timetable.terms.json");
+        if (raw == null) return;
+        try {
+            JSONObject loaded = new JSONObject(raw);
+            JSONObject out = new JSONObject();
+            java.util.Iterator<String> keys = loaded.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                JSONObject snap = loaded.optJSONObject(k);
+                if (snap != null && snap.optJSONArray("Lessons") != null) out.put(k, snap);
+            }
+            termCache = out;
+        } catch (Exception ignored) { }
+    }
+
+    private void persistTermCache() {
+        try { writePlainCache("timetable.terms.json", termCache.toString()); } catch (Exception ignored) { }
+    }
+
+    private void clearTermCache() {
+        termCache = new JSONObject();
+        removePlainCache("timetable.terms.json");
+    }
+
+    private boolean activateResolvedTerm(boolean allowSync) {
+        JSONObject res = TermConfig.resolveTerm(termConfig, TermConfig.beijingDate());
+        JSONObject term = res == null ? null : res.optJSONObject("term");
+        String desiredKey = term == null ? "" : TermConfig.str(term, "key");
+        if (desiredKey.isEmpty()) {
+            desiredKey = saved == null ? "" : TermConfig.str(saved, "DefaultTermKey");
+            if (!desiredKey.isEmpty()) {
+                JSONObject existing = TermConfig.findTerm(termConfig, desiredKey);
+                if (existing != null) term = existing;
+                else {
+                    String[] parts = desiredKey.split("\\|", 2);
+                    JSONObject raw = new JSONObject();
+                    TermConfig.put(raw, "xnm", parts.length > 0 ? parts[0] : "");
+                    TermConfig.put(raw, "xqm", parts.length > 1 ? parts[1] : "");
+                    TermConfig.put(raw, "name", saved.optString("Term", ""));
+                    term = TermConfig.cleanTerm(raw);
+                }
+            }
+        }
+        if (term == null || desiredKey.isEmpty()) return false;
+        String currentKey = saved == null ? "" : TermConfig.str(saved, "TermKey");
+        if (desiredKey.equals(currentKey)) {
+            if (saved != null) {
+                TermConfig.applyTermToSnapshot(saved, term);
+                try { termCache.put(desiredKey, new JSONObject(saved.toString())); } catch (Exception ignored) { }
+                persistTimetable(saved);
+                persistTermCache();
+            }
+            return false;
+        }
+        JSONObject cached = termCache.optJSONObject(desiredKey);
+        if (cached != null) {
+            try {
+                saved = new JSONObject(cached.toString());
+                TermConfig.applyTermToSnapshot(saved, term);
+                termCache.put(desiredKey, new JSONObject(saved.toString()));
+                persistTimetable(saved);
+                persistTermCache();
+                String label = saved.optString("Term", TermConfig.str(term, "name"));
+                status = "已切换到 " + label + "，正在校验最新课表…";
+                ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
+                publish();
+            } catch (Exception ignored) { }
+        } else {
+            saved = null;
+            store.remove("timetable.bin");
+            removePlainCache("timetable.cache.json");
+            ScheduleWidgetProvider.refreshAll(this);
+            ClassReminderReceiver.scheduleNext(this, null, false);
+            status = "正在切换到 " + TermConfig.str(term, "name") + " 并拉取课表…";
+            publish();
+        }
+        if (allowSync && client.hasCredentials() && !busy && !authBusy && !"shared".equals(shareMode)) {
+            syncAsync();
+        }
+        return true;
+    }
+
+    private void updateTermConfigAsync(String rawJson) {
+        io.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject(rawJson == null ? "{}" : rawJson);
+                JSONObject merged = new JSONObject();
+                merged.put("mode", payload.has("mode") ? payload.optString("mode", "auto") : TermConfig.str(termConfig, "mode"));
+                merged.put("manualKey", payload.has("manualKey") ? payload.optString("manualKey", "") : TermConfig.str(termConfig, "manualKey"));
+                merged.put("list", payload.has("list") ? payload.optJSONArray("list") : termConfig.optJSONArray("list"));
+                merged.put("years", termConfig.optJSONArray("years"));
+                merged.put("termOptions", termConfig.optJSONArray("termOptions"));
+                merged.put("learnedAt", TermConfig.str(termConfig, "learnedAt"));
+                termConfig = TermConfig.cleanTermConfig(merged);
+                persistTermConfig();
+                boolean switched = activateResolvedTerm(true);
+                if (!switched) publish();
+            } catch (Exception e) {
+                emitToast("error", "保存学期设置失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+                publish();
+            }
+        });
+    }
+
+    private void checkAutoTermBoundary() {
+        String day = TermConfig.beijingDate();
+        if (day.equals(autoTermCheckedDay)) return;
+        autoTermCheckedDay = day;
+        if ("shared".equals(shareMode)) return;
+        io.execute(() -> {
+            if (!"auto".equals(TermConfig.str(termConfig, "mode"))) return;
+            JSONObject res = TermConfig.resolveTerm(termConfig, day);
+            JSONObject term = res == null ? null : res.optJSONObject("term");
+            if (term == null) return;
+            String key = TermConfig.str(term, "key");
+            String cur = saved == null ? "" : TermConfig.str(saved, "TermKey");
+            if (key.isEmpty() || key.equals(cur)) return;
+            if (activateResolvedTerm(false) && client.hasCredentials() && !busy && !authBusy && !needsLogin) syncAsync(true);
+        });
+    }
+
     private void persistShareConfig() {
         try {
             JSONObject o = new JSONObject();
@@ -289,7 +426,21 @@ public final class MainActivity extends Activity {
         ClassReminderReceiver.ensureChannel(this);
         loadShareConfig();
         loadUpdateConfig();
+        loadTermConfig();
+        loadTermCache();
         saved = loadTimetable();
+        JSONObject startupRes = TermConfig.resolveTerm(termConfig, TermConfig.beijingDate());
+        JSONObject startupTerm = startupRes == null ? null : startupRes.optJSONObject("term");
+        if (startupTerm != null) {
+            String startupKey = TermConfig.str(startupTerm, "key");
+            JSONObject cached = termCache.optJSONObject(startupKey);
+            if (cached != null) {
+                try { saved = new JSONObject(cached.toString()); } catch (Exception ignored) { }
+            } else if (saved != null && !TermConfig.str(saved, "TermKey").isEmpty() && !startupKey.equals(TermConfig.str(saved, "TermKey"))) {
+                saved = null;
+            }
+            if (saved != null) TermConfig.applyTermToSnapshot(saved, startupTerm);
+        }
         if (saved != null) ClassReminderReceiver.scheduleNext(this, saved, notifyEnabled);
         String verifiedAccount = store.readString(SCHOOL_AUTH_MARKER);
         schoolAuthenticated = !"shared".equals(shareMode) && client.hasCredentials()
@@ -1091,6 +1242,7 @@ public final class MainActivity extends Activity {
         syncKeepAliveService();
         if (pageReady) {
             publish();
+            checkAutoTermBoundary();
             if ("shared".equals(shareMode) || (!needsLogin && !authBusy)) syncAsync();
         }
         if (pendingInstallAfterPermission && canInstallUnknownApps()) {
@@ -1330,6 +1482,7 @@ public final class MainActivity extends Activity {
             state.put("account", client.getSavedUsername());
             Object student = (snap != null && !snap.isNull("Student")) ? snap.optJSONObject("Student") : JSONObject.NULL;
             state.put("student", student == null ? JSONObject.NULL : student);
+            state.put("termConfig", TermConfig.publicTermState(termConfig, snap));
             state.put("hasCredentials", client.hasCredentials());
             state.put("schoolAuthenticated", authenticated);
             state.put("supportsSchoolChanges", true);
@@ -1403,9 +1556,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private JSONObject fetchWithAutoRelogin() throws Exception {
+    private JSONObject fetchWithAutoRelogin(String preferredXnm, String preferredXqm) throws Exception {
         try {
-            JSONObject data = client.fetchTimetable();
+            JSONObject data = client.fetchTimetable(preferredXnm, preferredXqm);
             intranetState = "ok";
             intranetMsg = "校园内网已连通";
             credState = "verified";
@@ -1421,7 +1574,7 @@ public final class MainActivity extends Activity {
             credState = "verified";
             credMsg = "账号密码验证通过";
             client.persistSession();
-            return client.fetchTimetable();
+            return client.fetchTimetable(preferredXnm, preferredXqm);
         }
         credentialsRejected = true;
         if ("needCaptcha".equals(res.status)) {
@@ -1549,11 +1702,43 @@ public final class MainActivity extends Activity {
             status = "正在连接校园内网获取课表…";
             publish();
             try {
-                JSONObject next = fetchWithAutoRelogin();
+                JSONObject resolution = TermConfig.resolveTerm(termConfig, TermConfig.beijingDate());
+                JSONObject targetTerm = resolution == null ? null : resolution.optJSONObject("term");
+                String prefXnm = targetTerm == null ? "" : TermConfig.str(targetTerm, "xnm");
+                String prefXqm = targetTerm == null ? "" : TermConfig.str(targetTerm, "xqm");
+                String requestedKey = !prefXnm.isEmpty() && !prefXqm.isEmpty() ? prefXnm + "|" + prefXqm : "";
+                JSONObject next = fetchWithAutoRelogin(prefXnm, prefXqm);
                 if (generation != schoolAuthGeneration || schoolLogoutPending) return;
                 JSONObject prev = saved;
+                if (next.has("TermOptions")) {
+                    JSONObject learned = TermConfig.mergeOptions(termConfig, next.optJSONObject("TermOptions"));
+                    if (!learned.toString().equals(termConfig.toString())) {
+                        termConfig = learned;
+                        persistTermConfig();
+                    }
+                }
+                String nextTermKey = TermConfig.str(next, "TermKey");
+                if (!nextTermKey.isEmpty()) {
+                    JSONObject seeded = TermConfig.seedTermFromSnapshot(termConfig, next);
+                    if (!seeded.toString().equals(termConfig.toString())) {
+                        termConfig = seeded;
+                        persistTermConfig();
+                    }
+                }
                 if (prev != null && next.optString("Term").equals(prev.optString("Term"))) {
                     SchoolClient.mergeClock(next.optJSONObject("Clock"), prev.optJSONObject("Clock"));
+                }
+                JSONObject matchedTerm = TermConfig.findTerm(termConfig, nextTermKey);
+                if (matchedTerm != null) TermConfig.applyTermToSnapshot(next, matchedTerm);
+                boolean termChanged = prev == null || !nextTermKey.equals(TermConfig.str(prev, "TermKey"));
+                if (!requestedKey.isEmpty() && !nextTermKey.isEmpty() && !nextTermKey.equals(requestedKey) && termChanged) {
+                    JSONObject wantedEntry = TermConfig.findTerm(termConfig, requestedKey);
+                    String wantedName = wantedEntry == null ? requestedKey : TermConfig.str(wantedEntry, "name");
+                    if (wantedName.isEmpty()) wantedName = requestedKey;
+                    emitToast("warn", "教务系统未提供 " + wantedName + "，已加载默认学期课表。");
+                } else if (matchedTerm != null && nextTermKey.equals(requestedKey)
+                        && next.optJSONArray("Lessons") != null && next.optJSONArray("Lessons").length() == 0 && termChanged) {
+                    emitToast("info", TermConfig.str(matchedTerm, "name") + " 暂未发布课表，教务返回了空课表。");
                 }
                 java.util.ArrayList<SchoolChanges.Entry> changes = SchoolChanges.differences(prev, next);
                 JSONObject recorded = SchoolChanges.record(prev, next, changes);
@@ -1563,6 +1748,10 @@ public final class MainActivity extends Activity {
                     persistTimetable(next);
                     saved = next;
                     needsLogin = false;
+                    if (!nextTermKey.isEmpty()) {
+                        try { termCache.put(nextTermKey, new JSONObject(next.toString())); } catch (Exception ignored) { }
+                        persistTermCache();
+                    }
                 }
                 if (recorded.optBoolean("compared")) notifyTimetableChanges(changes);
                 ClassReminderReceiver.scheduleNext(MainActivity.this, saved, notifyEnabled);
@@ -1634,6 +1823,7 @@ public final class MainActivity extends Activity {
                 if ("ok".equals(res.status)) {
                     if ("shared".equals(shareMode) || !username.equals(client.getSavedUsername())) {
                         saved = null;
+                        clearTermCache();
                         store.remove("timetable.bin");
                         removePlainCache("timetable.cache.json");
                         ClassReminderReceiver.scheduleNext(MainActivity.this, null, false);
@@ -1747,9 +1937,13 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void updateTermConfig(String json) { updateTermConfigAsync(json); }
+
+        @JavascriptInterface
         public void clearTimetable() {
             if (busy || authBusy) return;
             io.execute(() -> {
+                clearTermCache();
                 store.remove("timetable.bin");
                 removePlainCache("timetable.cache.json");
                 ScheduleWidgetProvider.refreshAll(MainActivity.this);
@@ -1791,6 +1985,7 @@ public final class MainActivity extends Activity {
             io.execute(() -> {
                 client.clearAuth();
                 if (publishEnabled && !publishKey.isEmpty()) ShareClient.delete(publishKey, publishToken);
+                clearTermCache();
                 store.remove("timetable.bin");
                 removePlainCache("timetable.cache.json");
                 ScheduleWidgetProvider.refreshAll(MainActivity.this);

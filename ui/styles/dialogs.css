@@ -2055,3 +2055,83 @@ footer {
     .campus-login-heading{margin-bottom:15px}
     .campus-login-form input[type=text],.campus-login-form input[type=password]{font-size:16px}
   }
+
+/* ==================== TERM SWITCHER & CALENDAR ==================== */
+.term-dialog { width: min(520px, calc(100vw - 24px)); }
+.term-box { display: flex; flex-direction: column; gap: 10px; }
+.term-mode-row .seg-control.full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.term-hint { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--label-2); }
+.term-current {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--accent-soft, var(--fill));
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--label-2);
+}
+.term-current strong { font-size: 13px; font-weight: 600; color: var(--label); }
+.term-current em { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--label-3); white-space: nowrap; }
+.term-list { display: flex; flex-direction: column; gap: 9px; max-height: min(46dvh, 420px); overflow-y: auto; padding-right: 2px; }
+.term-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 22px 16px;
+  text-align: center;
+  border: 1px dashed var(--hairline);
+  border-radius: 11px;
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.term-empty svg { color: var(--accent); }
+.term-card {
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  background: var(--canvas);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+:root[data-theme="dark"] .term-card { background: var(--bg-soft); }
+.term-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-ring); }
+.term-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.term-card-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.term-card-title strong { font-size: 13.5px; font-weight: 600; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-badge { flex: none; font-size: 10.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 2px 7px; border-radius: 999px; }
+.term-card-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.term-del { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--label-2); background: var(--fill); }
+.term-del:hover { color: var(--red); background: var(--red-soft); }
+.term-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.term-span-2 { grid-column: 1 / -1; }
+.term-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.term-field > span { font-size: 11.5px; color: var(--label-2); }
+.term-field input, .term-field select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 0 9px;
+  background: var(--elevated);
+  color: var(--label);
+  font-size: 12.5px;
+}
+:root[data-theme="dark"] .term-field input,
+:root[data-theme="dark"] .term-field select { background: var(--bg-soft); }
+.term-field input:focus, .term-field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); outline: none; }
+.term-add-btn { align-self: flex-start; }
+.term-tip { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--label-3); }
+.term-box footer { margin-top: 4px; }
+@media (max-width: 480px) {
+  .term-grid { grid-template-columns: minmax(0, 1fr); }
+  .term-span-2 { grid-column: auto; }
+  .term-card-head { align-items: flex-start; }
+  .term-current em { margin-left: 0; width: 100%; }
+}

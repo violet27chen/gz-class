@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("gzSchedule", {
   cancelLogin() { ipcRenderer.send("gz:cancelLogin"); },
   logout() { ipcRenderer.send("gz:logout"); },
   clearTimetable() { ipcRenderer.send("gz:clearTimetable"); },
+  updateTermConfig(payload) { ipcRenderer.send("gz:updateTermConfig", payload); },
   startShare(payload) { ipcRenderer.send("gz:startShare", payload); },
   stopShare() { ipcRenderer.send("gz:stopShare"); },
   subscribeShare(payload) { ipcRenderer.send("gz:subscribeShare", payload); },

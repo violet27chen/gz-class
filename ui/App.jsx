@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   academicCalendar, buildCourseColorMap, campusTime, courseToneIndex, findNextLesson,
   formatCountdown, lessonColorKey, lessonEndTime, lessonStartTime, lessonsForView,
-  level, parseRoomInfo, weekDates, weekNumber
+  level, mondayOfDate, parseRoomInfo, weekDates, weekNumber
 } from "./clock.mjs";
 import { timetable } from "./timetable.mjs";
 import { CampusMapDialog, prefetchAmapSdk } from "./campusMap.jsx";
@@ -22,6 +22,7 @@ import {
   ReminderDialog, UpdateDialog
 } from "./components/Dialogs.jsx";
 import { ThemeDialog } from "./components/ThemeDialog.jsx";
+import { TermDialog } from "./components/TermDialog.jsx";
 import { CompareDialog, PosterDialog, StatsDialog } from "./components/FeatureDialogs.jsx";
 import { ChaoxingDialog } from "./components/ChaoxingPanel.jsx";
 import {
@@ -155,6 +156,7 @@ function App() {
   const [closePromptOpen,setClosePromptOpen]=useState(false);
   const [aboutOpen,setAboutOpen]=useState(false);
   const [notifyOpen,setNotifyOpen]=useState(false);
+  const [termOpen,setTermOpen]=useState(false);
   const [mapState,setMapState]=useState(null);
   const [confirmAction,setConfirmAction]=useState(null);
   const lastUpdateNonceRef=useRef(0);
@@ -486,7 +488,13 @@ function App() {
 
   const net=model.intranet||{state:"checking",message:"检测内网中…"};
   const cred=model.credState||{state:"none",message:"尚未登录"};
-  const calendar=useMemo(()=>academicCalendar(snap?.Term,snap?.Clock,null),[snap?.Term,snap?.Clock]);
+  const termConfig=model.termConfig||null;
+  const termName=snap?.Term || termConfig?.activeName || "";
+  const manualCalendar=useMemo(()=>{
+    const monday=mondayOfDate(termConfig?.activeStartDate);
+    return monday ? {Monday:monday} : null;
+  },[termConfig?.activeStartDate]);
+  const calendar=useMemo(()=>academicCalendar(snap?.Term,snap?.Clock,manualCalendar),[snap?.Term,snap?.Clock,manualCalendar]);
   const week=weekNumber(calendar.Monday,now.date);
   const rawFiltered=useMemo(()=>lessonsForView(lessons,view,week),[lessons,view,week]);
   const activeViewWeek=view==="current"?week:(view==="all"?null:Number(view));
@@ -1118,6 +1126,7 @@ function App() {
         onOpenDetail={setDetail} onOpenMap={room=>setMapState({room})}
         aiOpen={aiOpen} onToggleAi={toggleAiDesktop} share={share} isSharedMode={isSharedMode}
         notifyEnabled={model.notify?.enabled!==false} onOpenNotify={()=>setNotifyOpen(true)}
+        onOpenTerm={isSharedMode || !termConfig ? null : ()=>setTermOpen(true)} termName={termName}
         onOpenAddCustom={()=>setAddCustomOpen(true)} onOpenCompare={()=>setCompareOpen(true)}
         cxLoggedIn={cxState.loggedIn} onOpenCx={()=>setCxOpen(true)}
         hasLessons={lessons.length>0} onOpenStats={()=>setStatsOpen(true)} onOpenPoster={()=>setPosterOpen(true)}
@@ -1330,6 +1339,7 @@ function App() {
               onOpenCompare={()=>setCompareOpen(true)} cxLoggedIn={cxState.loggedIn} onOpenCx={()=>setCxOpen(true)} onOpenStats={()=>setStatsOpen(true)}
               onOpenPoster={()=>setPosterOpen(true)} onCheckIntranet={triggerCheckIntranet}
               onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}
+              onOpenTerm={isSharedMode || !termConfig ? null : ()=>setTermOpen(true)} termSummary={termName || "未设置"}
               onOpenAbout={()=>setAboutOpen(true)} onClearTimetable={askClearTimetable} onLogout={askLogout}
             />
           ) : !filtered.length ? (
@@ -1338,6 +1348,10 @@ function App() {
               <h2>{waitingForWeek?"待校准校历":snap?"本周无课":net.state==="offline"?"未连接校园网":"广职课表"}</h2>
               {!snap && <div className="empty-actions">
                 <button type="button" className="btn-primary" onClick={()=>setLoginOpen(true)}>登录教务</button>
+                {!isSharedMode && termConfig && <button type="button" className="btn-ghost" onClick={()=>setTermOpen(true)}>切换学期</button>}
+              </div>}
+              {snap && !isSharedMode && termConfig && <div className="empty-actions">
+                <button type="button" className="btn-ghost" onClick={()=>setTermOpen(true)}>切换学期</button>
               </div>}
             </div>
           ) : (view==="all" || (isMobile && mobileTab==="all")) ? (
@@ -1638,6 +1652,7 @@ function App() {
 
     {loginOpen&&<LoginDialog model={model} api={api} close={()=>setLoginOpen(false)} openLegal={()=>setLegalOpen(true)} onRequestLogout={askLogout} onRequestClear={askClearTimetable} avatarUrl={avatarUrl} onPickAvatar={triggerPickAvatar} onClearAvatar={clearAvatar}/>}
     {notifyOpen&&<ReminderDialog model={model} api={api} close={()=>setNotifyOpen(false)} onExportIcs={handleExportIcs} onCheckUpdate={triggerCheckUpdate}/>}
+    {termOpen&&termConfig&&<TermDialog model={model} api={api} close={()=>setTermOpen(false)} onNotify={notifyUi}/>}
     {closePromptOpen&&<ClosePromptDialog onResolve={p=>api.resolveClose?.(p)} close={()=>setClosePromptOpen(false)}/>}
     {themeOpen&&<ThemeDialog themeMode={themeMode} setThemeMode={setThemeMode} palette={palette} setPalette={setPalette} layout={layout} updateLayout={updateLayout} wallpaper={wallpaper} updateWallpaper={updateWallpaper} appIcon={appIcon} onUpdateAppIcon={updateAppIcon} onPinCustomIcon={(label,dataUrl)=>api.pinCustomShortcut?.(label,dataUrl)} isAndroid={model.notify?.platform==="android"} isMobile={isMobile} onPreviewSplash={()=>{setThemeOpen(false);playWaterSplash({force:true,motion:layout});}} onNotify={notifyUi} close={()=>setThemeOpen(false)}/>}
     {compareOpen&&<CompareDialog allowShareImport={false} myLessons={lessons} currentWeek={activeViewWeek||week||1} displayNameFor={displayNameFor} onNotify={notifyUi} close={()=>setCompareOpen(false)}/>}

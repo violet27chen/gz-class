@@ -1273,6 +1273,12 @@ em { font-style: normal; }
   font-size: 11px;
   color: var(--label-3);
 }
+#term-btn .sb-tag {
+  max-width: 88px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .sb-foot {
   margin-top: auto;

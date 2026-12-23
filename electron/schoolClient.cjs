@@ -182,23 +182,40 @@ function looksLikeLoginPage(html) {
   return /<input\b[^>]*\btype\s*=\s*['"]?password\b|\blocation(?:\.href)?\s*=\s*['"][^'"]*(?:login_slogin|\/cas\/login)|action\s*=\s*['"][^'"]*login_slogin/i.test(String(html || ""));
 }
 
-function selectedOption(page, key) {
+function readOptions(page, key) {
   for (const sel of String(page || "").matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select\s*>/gi)) {
     if (attribute(sel[1], "id") !== key && attribute(sel[1], "name") !== key) continue;
-    let opts = [...sel[2].matchAll(/<option\b([^>]*)>([^<]*)/gi)];
-    if (key === "xnm" || key === "xqm") opts = opts.filter(o => attribute(o[1], "value") !== "");
-    const choice = opts.find(o => /(?:^|\s)selected(?:\s|=|$)/i.test(o[1])) || opts[0];
-    if (choice) {
-      return { key: attribute(choice[1], "value"), label: htmlDecode(choice[2].trim()) };
-    }
+    let opts = [...sel[2].matchAll(/<option\b([^>]*)>([^<]*)/gi)].map(o => ({
+      value: attribute(o[1], "value"),
+      label: htmlDecode(o[2].trim()),
+      selected: /(?:^|\s)selected(?:\s|=|$)/i.test(o[1])
+    }));
+    if (key === "xnm" || key === "xqm") opts = opts.filter(o => o.value !== "");
+    if (opts.length) return opts;
   }
   for (const input of String(page || "").matchAll(/<input\b([^>]*)>/gi)) {
     const attrs = input[1];
     if (attribute(attrs, "id") !== key && attribute(attrs, "name") !== key) continue;
     const v = attribute(attrs, "value");
-    if (v) return { key: v, label: v };
+    if (v) return [{ value: v, label: v, selected: true }];
+  }
+  return [];
+}
+
+function selectedOption(page, key) {
+  const opts = readOptions(page, key);
+  const choice = opts.find(o => o.selected) || opts[0];
+  if (choice) {
+    return { key: choice.value, label: choice.label };
   }
   throw new Error("未识别到教务页面的学年或学期。");
+}
+
+function pickOption(opts, wanted) {
+  const value = String(wanted ?? "").trim();
+  if (!value) return null;
+  const hit = opts.find(o => o.value === value);
+  return hit ? { key: hit.value, label: hit.label } : null;
 }
 
 function defaultTransport(urlStr, opts) {
@@ -560,10 +577,14 @@ class SchoolClient {
     throw new Error("教务课表页连续跳转，稍后会自动重试。");
   }
 
-  async fetchTimetable() {
+  async fetchTimetable(preferred = {}) {
     const html = await this._timetablePage();
-    const year = selectedOption(html, "xnm");
-    const term = selectedOption(html, "xqm");
+    const yearOpts = readOptions(html, "xnm");
+    const termOpts = readOptions(html, "xqm");
+    const pageYear = selectedOption(html, "xnm");
+    const pageTerm = selectedOption(html, "xqm");
+    const year = pickOption(yearOpts, preferred?.xnm) || pageYear;
+    const term = pickOption(termOpts, preferred?.xqm) || pageTerm;
     const fields = new URLSearchParams({ xnm: year.key, xqm: term.key, kzlx: "ck" });
     for (const key of ["xsdm", "kclbdm", "kclxdm"]) {
       try { fields.set(key, selectedOption(html, key).key); } catch { fields.set(key, ""); }
@@ -588,6 +609,16 @@ class SchoolClient {
     return {
       Saved: result.Saved,
       Term: result.Term,
+      TermKey: `${year.key}|${term.key}`,
+      TermXnm: year.key,
+      TermXqm: term.key,
+      TermYearLabel: year.label,
+      TermLabel: term.label,
+      DefaultTermKey: `${pageYear.key}|${pageTerm.key}`,
+      TermOptions: {
+        years: yearOpts.map(o => ({ value: o.value, label: o.label })),
+        terms: termOpts.map(o => ({ value: o.value, label: o.label }))
+      },
       Student: result.Student || null,
       Lessons: result.Lessons,
       Clock: result.Clock.toJSON()

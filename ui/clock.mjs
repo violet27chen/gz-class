@@ -26,6 +26,17 @@ export function weekNumber(first,date) {
   const diff=(Date.parse(date+"T00:00:00Z")-Date.parse(first+"T00:00:00Z"))/dayMs;
   return Number.isFinite(diff) ? Math.floor(diff/7)+1 : null;
 }
+// Snap a configured semester start date to the Monday of that week.
+export function mondayOfDate(value) {
+  const s=String(value||"").trim();
+  const m=s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if(!m) return "";
+  const [y,mo,d]=[Number(m[1]),Number(m[2]),Number(m[3])];
+  const dt=new Date(Date.UTC(y,mo-1,d));
+  if(dt.getUTCFullYear()!==y||dt.getUTCMonth()!==mo-1||dt.getUTCDate()!==d) return "";
+  const offset=(dt.getUTCDay()+6)%7;
+  return new Date(dt.getTime()-offset*dayMs).toISOString().slice(0,10);
+}
 function addDays(dateStr,offset) {
   const ms=Date.parse(dateStr+"T00:00:00Z")+offset*dayMs;
   return new Date(ms).toISOString().slice(0,10);

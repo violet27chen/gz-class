@@ -5,7 +5,7 @@ export function MobileMeView({
   avatarUrl, userInitial, isSharedMode, displayUser, student, snap, netShortText,
   avatarIdentity, share, notifyEnabled, themeSummary, hasLessons, hasCredentials,
   updated, onPickAvatar, onClearAvatar, onOpenAccount, onOpenShare, onOpenNotify,
-  onOpenTheme, onOpenCompare, cxLoggedIn, onOpenCx, onOpenStats, onOpenPoster, onCheckIntranet,
+  onOpenTheme, onOpenTerm, termSummary, onOpenCompare, cxLoggedIn, onOpenCx, onOpenStats, onOpenPoster, onCheckIntranet,
   onExportIcs, onCheckUpdate, onOpenAbout, onClearTimetable, onLogout
 }) {
   return (
@@ -42,6 +42,12 @@ export function MobileMeView({
           <span><Icon name="bell" size={16} />提醒与通知监听</span>
           <em>{notifyEnabled ? "已开启" : "已关闭"}<Icon name="right" size={14} /></em>
         </button>
+        {onOpenTerm && (
+          <button type="button" className="pref-action" onClick={onOpenTerm}>
+            <span><Icon name="calendar" size={16} />学期切换与校历</span>
+            <em>{termSummary}<Icon name="right" size={14} /></em>
+          </button>
+        )}
         <button type="button" className="pref-action" onClick={onOpenTheme}>
           <span><Icon name="palette" size={16} />主题、布局与图标</span>
           <em>{themeSummary}<Icon name="right" size={14} /></em>

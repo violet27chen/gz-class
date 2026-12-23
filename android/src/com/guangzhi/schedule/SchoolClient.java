@@ -601,9 +601,19 @@ final class SchoolClient {
     }
 
     JSONObject fetchTimetable() throws Exception {
+        return fetchTimetable("", "");
+    }
+
+    JSONObject fetchTimetable(String preferredXnm, String preferredXqm) throws Exception {
         String html = timetablePage();
-        String[] year = selectedOption(html, "xnm");
-        String[] term = selectedOption(html, "xqm");
+        List<String[]> yearOpts = readOptions(html, "xnm");
+        List<String[]> termOpts = readOptions(html, "xqm");
+        String[] pageYear = selectedOption(html, "xnm");
+        String[] pageTerm = selectedOption(html, "xqm");
+        String[] year = pickOption(yearOpts, preferredXnm);
+        if (year == null) year = pageYear;
+        String[] term = pickOption(termOpts, preferredXqm);
+        if (term == null) term = pageTerm;
         List<String[]> form = new ArrayList<>();
         form.add(new String[] { "xnm", year[0] });
         form.add(new String[] { "xqm", term[0] });
@@ -719,6 +729,16 @@ final class SchoolClient {
         snap.put("Student", student == null ? JSONObject.NULL : student);
         snap.put("Lessons", lessons);
         snap.put("Clock", clock);
+        snap.put("TermKey", year[0] + "|" + term[0]);
+        snap.put("TermXnm", year[0]);
+        snap.put("TermXqm", term[0]);
+        snap.put("TermYearLabel", year[1]);
+        snap.put("TermLabel", term[1]);
+        snap.put("DefaultTermKey", pageYear[0] + "|" + pageTerm[0]);
+        JSONObject termOptions = new JSONObject();
+        termOptions.put("years", optionArray(yearOpts));
+        termOptions.put("terms", optionArray(termOpts));
+        snap.put("TermOptions", termOptions);
         return snap;
     }
 
@@ -956,30 +976,62 @@ final class SchoolClient {
         return Pattern.compile("<input\\b[^>]*\\btype\\s*=\\s*['\"]?password\\b|\\blocation(?:\\.href)?\\s*=\\s*['\"][^'\"]*(?:login_slogin|/cas/login)|action\\s*=\\s*['\"][^'\"]*login_slogin", Pattern.CASE_INSENSITIVE).matcher(html).find();
     }
 
-    private static String[] selectedOption(String page, String key) throws IOException {
+    private static List<String[]> readOptions(String page, String key) {
+        List<String[]> out = new ArrayList<>();
         Matcher sel = Pattern.compile("<select\\b([^>]*)>([\\s\\S]*?)</select\\s*>", Pattern.CASE_INSENSITIVE).matcher(page);
         while (sel.find()) {
             String a = sel.group(1);
             if (!key.equals(attr(a, "id")) && !key.equals(attr(a, "name"))) continue;
             Matcher opt = Pattern.compile("<option\\b([^>]*)>([^<]*)", Pattern.CASE_INSENSITIVE).matcher(sel.group(2));
-            String[] first = null;
+            List<String[]> found = new ArrayList<>();
             while (opt.find()) {
                 String oa = opt.group(1);
                 String ov = attr(oa, "value");
                 if (("xnm".equals(key) || "xqm".equals(key)) && ov.isEmpty()) continue;
-                String[] pair = new String[] { ov, htmlDecode(opt.group(2).trim()) };
-                if (first == null) first = pair;
-                if (Pattern.compile("(?:^|\\s)selected(?:\\s|=|$)", Pattern.CASE_INSENSITIVE).matcher(oa).find()) return pair;
+                boolean selected = Pattern.compile("(?:^|\\s)selected(?:\\s|=|$)", Pattern.CASE_INSENSITIVE).matcher(oa).find();
+                found.add(new String[] { ov, htmlDecode(opt.group(2).trim()), selected ? "1" : "" });
             }
-            if (first != null) return first;
+            if (!found.isEmpty()) return found;
         }
         Matcher inp = Pattern.compile("<input\\b([^>]*)>", Pattern.CASE_INSENSITIVE).matcher(page);
         while (inp.find()) {
             String a = inp.group(1);
             if (!key.equals(attr(a, "id")) && !key.equals(attr(a, "name"))) continue;
             String v = attr(a, "value");
-            if (!v.isEmpty()) return new String[] { v, v };
+            if (!v.isEmpty()) {
+                out.add(new String[] { v, v, "1" });
+                return out;
+            }
         }
+        return out;
+    }
+
+    private static String[] selectedOption(String page, String key) throws IOException {
+        List<String[]> opts = readOptions(page, key);
+        String[] first = null;
+        for (String[] o : opts) {
+            if (first == null) first = o;
+            if ("1".equals(o[2])) return new String[] { o[0], o[1] };
+        }
+        if (first != null) return new String[] { first[0], first[1] };
         throw new IOException("未识别到教务页面的学年或学期。");
+    }
+
+    private static String[] pickOption(List<String[]> opts, String wanted) {
+        String w = wanted == null ? "" : wanted.trim();
+        if (w.isEmpty()) return null;
+        for (String[] o : opts) if (o[0].equals(w)) return new String[] { o[0], o[1] };
+        return null;
+    }
+
+    private static JSONArray optionArray(List<String[]> opts) {
+        JSONArray arr = new JSONArray();
+        for (String[] o : opts) {
+            JSONObject item = new JSONObject();
+            TermConfig.put(item, "value", o[0]);
+            TermConfig.put(item, "label", o[1]);
+            arr.put(item);
+        }
+        return arr;
     }
 }

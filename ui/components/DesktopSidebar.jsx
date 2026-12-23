@@ -10,7 +10,7 @@ export function DesktopSidebar({
   aiOpen, onToggleAi, share, isSharedMode, onOpenShare, notifyEnabled, onOpenNotify,
   onOpenAddCustom, onOpenCompare, hasLessons, onOpenStats, onOpenPoster, onExportIcs,
   onOpenTheme, cxLoggedIn, onOpenCx, avatarIdentity, avatarUrl, userInitial, onPickAvatar, displayUser,
-  netDotClass, netShortText, onOpenAccount
+  netDotClass, netShortText, onOpenAccount, onOpenTerm, termName
 }) {
   const [focusExpanded, setFocusExpanded] = useState(false);
 
@@ -92,6 +92,13 @@ export function DesktopSidebar({
           <span>提醒与偏好</span>
           {notifyEnabled && <em className="sb-tag">开</em>}
         </button>
+        {onOpenTerm && (
+          <button type="button" id="term-btn" className="sb-item" onClick={onOpenTerm}>
+            <Icon name="calendar" size={15} />
+            <span>学期与校历</span>
+            {termName && <em className="sb-tag" title={termName}>{termName}</em>}
+          </button>
+        )}
         <button type="button" id="add-custom-btn" className="sb-item" onClick={onOpenAddCustom}>
           <Icon name="plus" size={15} /><span>添加课程 / 考试</span>
         </button>

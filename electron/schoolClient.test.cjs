@@ -167,7 +167,7 @@ function createMockSchool() {
       return ok("<div>2026-2027学年 第1学期 第一周：2026-08-31</div>");
     }
     if (p === "/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html") {
-      return ok("<select id='xnm'><option selected value='2026'>2026–2027 学年</option></select><select name='xqm'><option value='3'>第一学期</option></select>");
+      return ok("<select id='xnm'><option value='2025'>2025–2026 学年</option><option selected value='2026'>2026–2027 学年</option></select><select name='xqm'><option value='2'>第二学期</option><option selected value='1'>第一学期</option></select>");
     }
     if (p === "/jwglxt/kbcx/xskbcx_cxRjc.html") {
       return ok(JSON.stringify([
@@ -177,6 +177,7 @@ function createMockSchool() {
     }
     if (p === "/jwglxt/kbcx/xskbcx_cxXsgrkb.html") {
       state.fetchCount++;
+      state.lastQuery = Object.fromEntries(new URLSearchParams(opts.body || ""));
       return ok(JSON.stringify({
         xsxx: { XM: "林测试", XH: "20240001", BJMC: "软工2401班", ZYMC: "软件工程" },
         kbList: [
@@ -241,6 +242,24 @@ test("直连 RSA 登录、302 跳转初始化会话、本地加密存储与无�
     assert.equal(snap.Clock.Bells["1"].Group, "1");
     assert.equal(snap.Clock.Bells["1"].Part, "上午");
     assert.equal(snap.Clock.Bells["2"].End, "09:25");
+    assert.equal(snap.TermKey, "2026|1");
+    assert.equal(snap.DefaultTermKey, "2026|1");
+    assert.deepEqual(snap.TermOptions.years.map(o => o.value), ["2025", "2026"]);
+    assert.deepEqual(snap.TermOptions.terms.map(o => o.value), ["2", "1"]);
+
+    // 指定学年/学期抓取：请求体使用所选值，返回对应学期标签
+    const second = await client.fetchTimetable({ xnm: "2025", xqm: "2" });
+    assert.equal(second.Term, "2025–2026 学年 · 第二学期");
+    assert.equal(second.TermKey, "2025|2");
+    assert.equal(second.TermXnm, "2025");
+    assert.equal(second.TermXqm, "2");
+    assert.equal(second.DefaultTermKey, "2026|1");
+    assert.equal(state.lastQuery.xnm, "2025");
+    assert.equal(state.lastQuery.xqm, "2");
+    // 教务页面不存在指定学期时回退到页面默认选项
+    const fallback = await client.fetchTimetable({ xnm: "1999", xqm: "9" });
+    assert.equal(fallback.TermKey, "2026|1");
+    assert.equal(fallback.Term, "2026–2027 学年 · 第一学期");
 
     // 模拟重启应用 & 服务端会话过期 -> 读取本地加密凭据自动重登并获取新教室 B306
     state.activeSession = "EXPIRED";
@@ -1405,4 +1424,64 @@ test("AI 流式防卡死：先输出一段文本再深度思考并调用工具 +
   } finally {
     global.fetch = origFetch;
   }
+});
+
+test("学期配置：日期规范化、手动/自动解析、选项学习与校历覆盖", () => {
+  const tc = require("./termConfig.cjs");
+  assert.equal(tc.mondayOf("2026-09-02"), "2026-08-31");
+  assert.equal(tc.mondayOf("2026-08-31"), "2026-08-31");
+  assert.equal(tc.normalizeDate("2026年2月30日"), "");
+  assert.equal(tc.defaultEndDate("2026-08-31"), "2027-01-17");
+
+  const cfg = tc.cleanTermConfig({
+    mode: "auto",
+    list: [
+      { xnm: "2026", xqm: "1", name: "第一学期", startDate: "2026-08-31", endDate: "2027-01-24" },
+      { xnm: "2026", xqm: "2", name: "第二学期", startDate: "2027-02-22", endDate: "2027-07-11" },
+      { xnm: "2026", xqm: "1", name: "重复项", startDate: "2026-09-01" },
+      { xnm: "", xqm: "2", startDate: "2027-02-22" }
+    ]
+  });
+  assert.equal(cfg.list.length, 2);
+  assert.equal(cfg.list[0].startDate, "2026-08-31");
+  assert.equal(tc.resolveTerm(cfg, "2026-12-08").term.name, "第一学期");
+  assert.equal(tc.resolveTerm(cfg, "2027-03-01").term.name, "第二学期");
+  // 假期落在最接近的学期，而不是教务默认学期
+  assert.equal(tc.resolveTerm(cfg, "2027-01-25").term.name, "第一学期");
+  assert.equal(tc.resolveTerm(cfg, "2027-02-20").term.name, "第一学期");
+  assert.equal(tc.resolveTerm(cfg, "2027-02-22").term.name, "第二学期");
+  // 手动模式优先于日期
+  const manual = tc.cleanTermConfig({ ...cfg, mode: "manual", manualKey: "2026|1" });
+  assert.equal(tc.resolveTerm(manual, "2027-03-01").term.key, "2026|1");
+  assert.equal(tc.resolveTerm(manual, "2027-03-01").source, "manual");
+  // 未配置带日期的学期时不覆盖教务默认
+  assert.equal(tc.resolveTerm({ mode: "auto", list: [{ xnm: "2026", xqm: "1" }] }, "2026-12-08"), null);
+
+  const learned = tc.mergeOptions(cfg, {
+    years: [{ value: "2026", label: "2026–2027 学年" }, { value: "2027", label: "2027–2028 学年" }],
+    terms: [{ value: "1", label: "第一学期" }, { value: "2", label: "第二学期" }]
+  });
+  assert.deepEqual(learned.years.map(o => o.value), ["2026", "2027"]);
+  assert.deepEqual(learned.termOptions.map(o => o.value), ["1", "2"]);
+
+  // 首次抓取到的学期缺少日期时自动补上开始日期（按周一）和默认结束日期
+  const seeded = tc.seedTermFromSnapshot(learned, {
+    TermKey: "2027|1",
+    TermXnm: "2027",
+    TermXqm: "1",
+    Term: "2027–2028 学年 · 第一学期",
+    Clock: { Monday: "2027-08-30", Bells: {} }
+  });
+  const added = seeded.list.find(t => t.key === "2027|1");
+  assert.ok(added);
+  assert.equal(added.startDate, "2027-08-30");
+  assert.equal(added.endDate, tc.defaultEndDate("2027-08-30"));
+
+  // 配置的开始日期覆盖教务校历，移除配置后恢复教务原始日期
+  const snap = { Clock: { Monday: "2026-09-07", Bells: {} } };
+  tc.applyTermToSnapshot(snap, { startDate: "2026-08-31" });
+  assert.equal(snap.OfficialMonday, "2026-09-07");
+  assert.equal(snap.Clock.Monday, "2026-08-31");
+  tc.applyTermToSnapshot(snap, { startDate: "" });
+  assert.equal(snap.Clock.Monday, "2026-09-07");
 });

@@ -1,0 +1,405 @@
+package com.guangzhi.schedule;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.GregorianCalendar;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TimeZone;
+
+// Semester preference model (mirrors electron/termConfig.cjs).
+// plain JSON only: which semester to show, configured date ranges, portal options.
+final class TermConfig {
+    private static final long DAY_MS = 86400000L;
+    private static final int DEFAULT_WEEKS = 20;
+
+    private TermConfig() {}
+
+    static void put(JSONObject o, String key, Object value) {
+        if (o == null) return;
+        try { o.put(key, value == null ? JSONObject.NULL : value); } catch (Exception ignored) { }
+    }
+
+    static String str(JSONObject o, String key) {
+        if (o == null || !o.has(key) || o.isNull(key)) return "";
+        Object v = o.opt(key);
+        return v == null ? "" : String.valueOf(v).trim();
+    }
+
+    static String beijingDate() {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("GMT+8"));
+        return f.format(new Date());
+    }
+
+    private static String pad2(int n) {
+        return n < 10 ? "0" + n : String.valueOf(n);
+    }
+
+    private static Calendar parseYmd(int y, int mo, int d) {
+        GregorianCalendar cal = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.US);
+        cal.setLenient(false);
+        cal.clear();
+        cal.set(Calendar.YEAR, y);
+        cal.set(Calendar.MONTH, mo - 1);
+        cal.set(Calendar.DAY_OF_MONTH, d);
+        try {
+            Date dt = cal.getTime();
+            if (cal.get(Calendar.YEAR) != y || cal.get(Calendar.MONTH) != mo - 1 || cal.get(Calendar.DAY_OF_MONTH) != d) return null;
+            return cal;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String normalizeDate(String value) {
+        if (value == null) return "";
+        String s = value.trim();
+        if (s.isEmpty()) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{4})[-/.年](\\d{1,2})[-/.月](\\d{1,2})日?$").matcher(s);
+        if (!m.matches()) m = java.util.regex.Pattern.compile("^(\\d{4})(\\d{2})(\\d{2})$").matcher(s);
+        if (!m.matches()) return "";
+        int y = Integer.parseInt(m.group(1));
+        int mo = Integer.parseInt(m.group(2));
+        int d = Integer.parseInt(m.group(3));
+        if (parseYmd(y, mo, d) == null) return "";
+        return y + "-" + pad2(mo) + "-" + pad2(d);
+    }
+
+    private static long dayMs(String dateStr) {
+        Calendar cal = parseYmd(Integer.parseInt(dateStr.substring(0, 4)), Integer.parseInt(dateStr.substring(5, 7)), Integer.parseInt(dateStr.substring(8, 10)));
+        return cal == null ? Long.MIN_VALUE : cal.getTimeInMillis();
+    }
+
+    static String addDays(String dateStr, int offset) {
+        String d = normalizeDate(dateStr);
+        if (d.isEmpty()) return "";
+        Calendar cal = parseYmd(Integer.parseInt(d.substring(0, 4)), Integer.parseInt(d.substring(5, 7)), Integer.parseInt(d.substring(8, 10)));
+        if (cal == null) return "";
+        cal.add(Calendar.DATE, offset);
+        return String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH));
+    }
+
+    static String mondayOf(String dateStr) {
+        String d = normalizeDate(dateStr);
+        if (d.isEmpty()) return "";
+        Calendar cal = parseYmd(Integer.parseInt(d.substring(0, 4)), Integer.parseInt(d.substring(5, 7)), Integer.parseInt(d.substring(8, 10)));
+        if (cal == null) return "";
+        int dow = cal.get(Calendar.DAY_OF_WEEK); // Sunday=1 ... Saturday=7
+        int offset = (dow + 5) % 7; // Monday=0 ... Sunday=6
+        return addDays(d, -offset);
+    }
+
+    static String defaultEndDate(String startDate) {
+        String monday = mondayOf(startDate);
+        return monday.isEmpty() ? "" : addDays(monday, DEFAULT_WEEKS * 7 - 1);
+    }
+
+    static String termKey(String xnm, String xqm) {
+        return (xnm == null ? "" : xnm.trim()) + "|" + (xqm == null ? "" : xqm.trim());
+    }
+
+    private static String[] splitKey(String key) {
+        String raw = key == null ? "" : key;
+        int idx = raw.indexOf('|');
+        if (idx < 0) return new String[] { "", "" };
+        return new String[] { raw.substring(0, idx).trim(), raw.substring(idx + 1).trim() };
+    }
+
+    private static String defaultTermName(String xnm, String yearLabel, String xqm, String termLabel) {
+        String year = yearLabel.isEmpty() ? xnm : yearLabel;
+        String tp = termLabel.isEmpty() ? xqm : termLabel;
+        if (!year.isEmpty() && !tp.isEmpty()) return year + " · " + tp;
+        return year.isEmpty() ? tp : year;
+    }
+
+    static JSONObject cleanTerm(JSONObject raw) {
+        if (raw == null) return null;
+        String xnm = str(raw, "xnm");
+        String xqm = str(raw, "xqm");
+        if (xnm.isEmpty() || xqm.isEmpty()) return null;
+        String startDate = mondayOf(str(raw, "startDate"));
+        String endDate = normalizeDate(str(raw, "endDate"));
+        if (!startDate.isEmpty() && endDate.isEmpty()) endDate = defaultEndDate(startDate);
+        if (!startDate.isEmpty() && !endDate.isEmpty() && endDate.compareTo(startDate) < 0) endDate = defaultEndDate(startDate);
+        String yearLabel = str(raw, "yearLabel");
+        String termLabel = str(raw, "termLabel");
+        String name = str(raw, "name");
+        if (name.isEmpty()) name = defaultTermName(xnm, yearLabel, xqm, termLabel);
+        JSONObject t = new JSONObject();
+        put(t, "key", termKey(xnm, xqm));
+        put(t, "xnm", xnm);
+        put(t, "xqm", xqm);
+        put(t, "yearLabel", yearLabel);
+        put(t, "termLabel", termLabel);
+        put(t, "name", name);
+        put(t, "startDate", startDate);
+        put(t, "endDate", endDate);
+        return t;
+    }
+
+    static JSONArray cleanOptionList(JSONArray input) {
+        JSONArray out = new JSONArray();
+        if (input == null) return out;
+        LinkedHashMap<String, String> map = new LinkedHashMap<>();
+        for (int i = 0; i < input.length(); i++) {
+            Object item = input.opt(i);
+            String value = "";
+            String label = "";
+            if (item instanceof JSONObject) {
+                JSONObject o = (JSONObject) item;
+                value = str(o, "value");
+                if (value.isEmpty()) value = str(o, "key");
+                label = str(o, "label");
+            } else if (item != null && !(item instanceof JSONObject) && item != JSONObject.NULL) {
+                value = String.valueOf(item).trim();
+            }
+            if (value.isEmpty()) continue;
+            if (label.isEmpty()) label = value;
+            map.put(value, label);
+        }
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            JSONObject o = new JSONObject();
+            put(o, "value", e.getKey());
+            put(o, "label", e.getValue());
+            out.put(o);
+        }
+        return out;
+    }
+
+    static JSONObject emptyConfig() {
+        return cleanTermConfig(new JSONObject());
+    }
+
+    static JSONObject cleanTermConfig(JSONObject raw) {
+        JSONObject src = raw == null ? new JSONObject() : raw;
+        JSONArray list = new JSONArray();
+        List<String> seen = new ArrayList<>();
+        JSONArray srcList = src.optJSONArray("list");
+        if (srcList != null) {
+            for (int i = 0; i < srcList.length(); i++) {
+                JSONObject term = cleanTerm(srcList.optJSONObject(i));
+                if (term == null) continue;
+                String key = str(term, "key");
+                if (seen.contains(key)) continue;
+                seen.add(key);
+                list.put(term);
+            }
+        }
+        String mode = "manual".equals(str(src, "mode")) ? "manual" : "auto";
+        String[] mk = splitKey(str(src, "manualKey"));
+        String manualKey = (!mk[0].isEmpty() && !mk[1].isEmpty()) ? termKey(mk[0], mk[1]) : "";
+        JSONObject cfg = new JSONObject();
+        put(cfg, "mode", mode);
+        put(cfg, "manualKey", manualKey);
+        put(cfg, "list", list);
+        put(cfg, "years", cleanOptionList(src.optJSONArray("years")));
+        put(cfg, "termOptions", cleanOptionList(src.optJSONArray("termOptions")));
+        put(cfg, "learnedAt", str(src, "learnedAt"));
+        return cfg;
+    }
+
+    static JSONObject mergeOptions(JSONObject config, JSONObject options) {
+        JSONObject cfg = cleanTermConfig(config);
+        if (options == null) return cfg;
+        JSONArray years = cfg.optJSONArray("years");
+        JSONArray terms = cfg.optJSONArray("termOptions");
+        JSONArray newYears = options.optJSONArray("years");
+        JSONArray newTerms = options.optJSONArray("terms");
+        if (newTerms == null) newTerms = options.optJSONArray("termOptions");
+        if (newYears != null && newYears.length() > 0) {
+            JSONArray combined = new JSONArray();
+            if (years != null) for (int i = 0; i < years.length(); i++) combined.put(years.opt(i));
+            for (int i = 0; i < newYears.length(); i++) combined.put(newYears.opt(i));
+            put(cfg, "years", cleanOptionList(combined));
+        }
+        if (newTerms != null && newTerms.length() > 0) {
+            JSONArray combined = new JSONArray();
+            if (terms != null) for (int i = 0; i < terms.length(); i++) combined.put(terms.opt(i));
+            for (int i = 0; i < newTerms.length(); i++) combined.put(newTerms.opt(i));
+            put(cfg, "termOptions", cleanOptionList(combined));
+        }
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        put(cfg, "learnedAt", f.format(new Date()));
+        return cfg;
+    }
+
+    static JSONObject findTerm(JSONObject config, String key) {
+        if (config == null || key == null || key.isEmpty()) return null;
+        JSONArray list = config.optJSONArray("list");
+        if (list == null) return null;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject t = list.optJSONObject(i);
+            if (t != null && key.equals(str(t, "key"))) return t;
+        }
+        return null;
+    }
+
+    static JSONObject findTerm(JSONArray list, String key) {
+        if (list == null || key == null || key.isEmpty()) return null;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject t = list.optJSONObject(i);
+            if (t != null && key.equals(str(t, "key"))) return t;
+        }
+        return null;
+    }
+
+    static JSONObject resolveTerm(JSONObject config, String today) {
+        JSONObject cfg = cleanTermConfig(config);
+        String day = normalizeDate(today);
+        if (day.isEmpty()) day = beijingDate();
+        if ("manual".equals(str(cfg, "mode"))) {
+            String manualKey = str(cfg, "manualKey");
+            if (manualKey.isEmpty()) return null;
+            JSONObject hit = findTerm(cfg, manualKey);
+            if (hit == null) {
+                String[] parts = splitKey(manualKey);
+                if (!parts[0].isEmpty() && !parts[1].isEmpty()) {
+                    JSONObject raw = new JSONObject();
+                    put(raw, "xnm", parts[0]);
+                    put(raw, "xqm", parts[1]);
+                    hit = cleanTerm(raw);
+                }
+            }
+            if (hit == null) return null;
+            JSONObject r = new JSONObject();
+            put(r, "term", hit);
+            put(r, "source", "manual");
+            return r;
+        }
+        JSONArray list = cfg.optJSONArray("list");
+        if (list == null) return null;
+        List<JSONObject> dated = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject t = list.optJSONObject(i);
+            if (t != null && !str(t, "startDate").isEmpty()) dated.add(t);
+        }
+        if (dated.isEmpty()) return null;
+        JSONObject covering = null;
+        for (JSONObject t : dated) {
+            String start = str(t, "startDate");
+            String end = str(t, "endDate");
+            if (end.isEmpty()) end = defaultEndDate(start);
+            if (day.compareTo(start) >= 0 && day.compareTo(end) <= 0) {
+                if (covering == null || start.compareTo(str(covering, "startDate")) > 0) covering = t;
+            }
+        }
+        if (covering != null) return packResolved(covering, "auto");
+        JSONObject past = null;
+        for (JSONObject t : dated) {
+            String start = str(t, "startDate");
+            if (day.compareTo(start) >= 0 && (past == null || start.compareTo(str(past, "startDate")) > 0)) past = t;
+        }
+        if (past != null) return packResolved(past, "nearest");
+        JSONObject future = null;
+        for (JSONObject t : dated) {
+            String start = str(t, "startDate");
+            if (future == null || start.compareTo(str(future, "startDate")) < 0) future = t;
+        }
+        return future == null ? null : packResolved(future, "nearest");
+    }
+
+    private static JSONObject packResolved(JSONObject term, String source) {
+        JSONObject r = new JSONObject();
+        put(r, "term", term);
+        put(r, "source", source);
+        return r;
+    }
+
+    static JSONObject applyTermToSnapshot(JSONObject snapshot, JSONObject term) {
+        if (snapshot == null) return snapshot;
+        JSONObject clock = snapshot.optJSONObject("Clock");
+        if (clock == null) {
+            clock = new JSONObject();
+            put(clock, "Monday", JSONObject.NULL);
+            put(clock, "Bells", new JSONObject());
+            put(snapshot, "Clock", clock);
+        }
+        if (!snapshot.has("OfficialMonday")) {
+            Object monday = clock.opt("Monday");
+            put(snapshot, "OfficialMonday", (monday == null || monday == JSONObject.NULL) ? JSONObject.NULL : String.valueOf(monday));
+        }
+        String official = snapshot.isNull("OfficialMonday") ? "" : str(snapshot, "OfficialMonday");
+        String configured = term != null ? mondayOf(str(term, "startDate")) : "";
+        put(clock, "Monday", !configured.isEmpty() ? configured : (official.isEmpty() ? JSONObject.NULL : official));
+        return snapshot;
+    }
+
+    static JSONObject seedTermFromSnapshot(JSONObject config, JSONObject snapshot) {
+        JSONObject cfg = cleanTermConfig(config);
+        if (snapshot == null) return cfg;
+        String key = str(snapshot, "TermKey");
+        if (key.isEmpty()) return cfg;
+        String[] split = splitKey(key);
+        String xnm = str(snapshot, "TermXnm");
+        String xqm = str(snapshot, "TermXqm");
+        if (xnm.isEmpty()) xnm = split[0];
+        if (xqm.isEmpty()) xqm = split[1];
+        if (xnm.isEmpty() || xqm.isEmpty()) return cfg;
+        String fullKey = termKey(xnm, xqm);
+        String officialMonday = "";
+        JSONObject clock = snapshot.optJSONObject("Clock");
+        if (clock != null) officialMonday = mondayOf(str(clock, "Monday"));
+        if (officialMonday.isEmpty()) {
+            String savedMonday = str(snapshot, "OfficialMonday");
+            if (!savedMonday.isEmpty()) officialMonday = mondayOf(savedMonday);
+        }
+        JSONObject existing = findTerm(cfg, fullKey);
+        if (existing == null) {
+            JSONObject raw = new JSONObject();
+            put(raw, "xnm", xnm);
+            put(raw, "xqm", xqm);
+            put(raw, "yearLabel", str(snapshot, "TermYearLabel"));
+            put(raw, "termLabel", str(snapshot, "TermLabel"));
+            put(raw, "name", str(snapshot, "Term"));
+            put(raw, "startDate", officialMonday);
+            put(raw, "endDate", officialMonday.isEmpty() ? "" : defaultEndDate(officialMonday));
+            JSONObject term = cleanTerm(raw);
+            if (term != null) {
+                JSONArray list = cfg.optJSONArray("list");
+                if (list == null) {
+                    list = new JSONArray();
+                    put(cfg, "list", list);
+                }
+                list.put(term);
+            }
+        } else if (str(existing, "startDate").isEmpty() && !officialMonday.isEmpty()) {
+            put(existing, "startDate", officialMonday);
+            put(existing, "endDate", defaultEndDate(officialMonday));
+        }
+        return cfg;
+    }
+
+    static JSONObject publicTermState(JSONObject config, JSONObject saved) {
+        JSONObject cfg = cleanTermConfig(config);
+        JSONObject res = resolveTerm(cfg, beijingDate());
+        JSONObject term = res == null ? null : res.optJSONObject("term");
+        String key = term == null ? "" : str(term, "key");
+        JSONObject active = key.isEmpty() ? null : findTerm(cfg, key);
+        if (active == null) active = term;
+        JSONObject out = new JSONObject();
+        put(out, "mode", str(cfg, "mode"));
+        put(out, "manualKey", str(cfg, "manualKey"));
+        put(out, "list", cfg.optJSONArray("list"));
+        put(out, "years", cfg.optJSONArray("years"));
+        put(out, "termOptions", cfg.optJSONArray("termOptions"));
+        put(out, "activeKey", key);
+        put(out, "activeName", active == null ? "" : str(active, "name"));
+        put(out, "activeSource", res == null ? "" : str(res, "source"));
+        put(out, "activeStartDate", active == null ? "" : str(active, "startDate"));
+        put(out, "activeEndDate", active == null ? "" : str(active, "endDate"));
+        put(out, "currentKey", saved == null ? "" : str(saved, "TermKey"));
+        put(out, "currentName", saved == null ? "" : str(saved, "Term"));
+        put(out, "today", beijingDate());
+        return out;
+    }
+}

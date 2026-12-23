@@ -11,6 +11,10 @@ const { SchoolClient, SignInRequired, NetworkError } = require("./schoolClient.c
 const { createShareKey, createShareToken, buildSharedPayload, publishShared, deleteShared, fetchShared } = require("./shareClient.cjs");
 const { findDueReminders, findNextClassSummary, beijingNow, diffTimetables, recordSchoolChanges } = require("./notifier.cjs");
 const {
+  beijingDate, cleanTermConfig, resolveTerm, mergeOptions, seedTermFromSnapshot,
+  applyTermToSnapshot, mondayOf, defaultEndDate
+} = require("./termConfig.cjs");
+const {
   shouldRunAutoCheck, evaluateUpdateState, fetchLatestUpdate,
   detectWindowsInstallMode, resolvePortableTarget, buildWindowsReplaceScript, downloadUpdateBinary
 } = require("./updater.cjs");
@@ -46,6 +50,9 @@ let widgetWin = null;
 let widgetTimer = null;
 let notifiedSet = new Set();
 let updateConfig = { lastAutoCheckAt: 0, ignoredVersion: "", cachedRemote: null };
+let termConfig = cleanTermConfig({});
+let termCache = {};
+let autoTermCheckedDay = "";
 let cxStoreCache = null; // { byAccount: { [acct]: { phone, password, uid, cookies, courses, updatedAt } } }
 let cxClient = null;
 let cxClientAcct = "";
@@ -273,6 +280,144 @@ function persistTimetable(snap) {
 
 function loadTimetable() {
   return store.readJson("timetable.bin") || readPlainCache("timetable.cache.json") || null;
+}
+
+function loadTermConfig() {
+  const loaded = readPlainCache("term.config.json");
+  if (loaded && typeof loaded === "object") termConfig = cleanTermConfig(loaded);
+}
+
+function persistTermConfig() {
+  savePlainCache("term.config.json", termConfig);
+}
+
+function loadTermCache() {
+  const loaded = readPlainCache("timetable.terms.json");
+  const out = {};
+  if (loaded && typeof loaded === "object" && !Array.isArray(loaded)) {
+    for (const [key, snap] of Object.entries(loaded)) {
+      if (snap && typeof snap === "object" && Array.isArray(snap.Lessons)) out[key] = snap;
+    }
+  }
+  termCache = out;
+}
+
+function persistTermCache() {
+  savePlainCache("timetable.terms.json", termCache);
+}
+
+function clearTermCache() {
+  termCache = {};
+  removePlainCache("timetable.terms.json");
+}
+
+function activeTermResolution(today = beijingDate()) {
+  return resolveTerm(termConfig, today);
+}
+
+function termEntryForKey(key) {
+  return termConfig.list.find(t => t.key === key) || null;
+}
+
+function publicTermConfig() {
+  const res = activeTermResolution();
+  const key = res?.term?.key || "";
+  const active = key ? (termEntryForKey(key) || res.term) : null;
+  return {
+    mode: termConfig.mode,
+    manualKey: termConfig.manualKey,
+    list: termConfig.list,
+    years: termConfig.years,
+    termOptions: termConfig.termOptions,
+    activeKey: key,
+    activeName: active?.name || "",
+    activeSource: res?.source || "",
+    activeStartDate: active?.startDate || "",
+    activeEndDate: active?.endDate || "",
+    currentKey: String(saved?.TermKey || ""),
+    currentName: saved?.Term || "",
+    today: beijingDate()
+  };
+}
+
+function activateResolvedTerm({ allowSync = true } = {}) {
+  const res = activeTermResolution();
+  let desiredKey = res?.term?.key || "";
+  let termEntry = res?.term || null;
+  if (!desiredKey) {
+    // No configured date match: fall back to the portal's own default selection.
+    desiredKey = String(saved?.DefaultTermKey || "");
+    if (desiredKey) {
+      const [xnm = "", xqm = ""] = desiredKey.split("|");
+      termEntry = termEntryForKey(desiredKey) || { key: desiredKey, xnm, xqm, name: saved?.Term || "", startDate: "", endDate: "" };
+    }
+  }
+  if (!desiredKey) return false;
+  const currentKey = String(saved?.TermKey || "");
+  if (desiredKey === currentKey) {
+    if (saved) {
+      applyTermToSnapshot(saved, termEntry);
+      termCache[desiredKey] = saved;
+      persistTimetable(saved);
+      persistTermCache();
+    }
+    return false;
+  }
+  const cached = termCache[desiredKey];
+  if (cached) {
+    saved = JSON.parse(JSON.stringify(cached));
+    applyTermToSnapshot(saved, termEntry);
+    termCache[desiredKey] = saved;
+    persistTimetable(saved);
+    persistTermCache();
+    status = `已切换到 ${saved.Term || termEntry.name}，正在校验最新课表…`;
+    checkReminders();
+    refreshDesktopWidget();
+    updateTrayTooltip();
+    publish();
+  } else {
+    saved = null;
+    store.remove("timetable.bin");
+    removePlainCache("timetable.cache.json");
+    status = `正在切换到 ${termEntry.name || "所选学期"} 并拉取课表…`;
+    updateTrayTooltip();
+    refreshDesktopWidget();
+    publish();
+  }
+  if (allowSync && client?.hasCredentials && !busy && !authBusy && shareConfig.mode !== "shared") {
+    Promise.resolve().then(() => sync(false)).catch(() => {});
+  }
+  return true;
+}
+
+function updateTermConfig(payload) {
+  if (!payload || typeof payload !== "object") return;
+  const next = cleanTermConfig({
+    mode: payload.mode ?? termConfig.mode,
+    manualKey: payload.manualKey ?? termConfig.manualKey,
+    list: payload.list !== undefined ? payload.list : termConfig.list
+  });
+  next.years = termConfig.years;
+  next.termOptions = termConfig.termOptions;
+  next.learnedAt = termConfig.learnedAt;
+  termConfig = next;
+  persistTermConfig();
+  const switched = activateResolvedTerm({ allowSync: true });
+  if (!switched) publish();
+}
+
+function checkAutoTermBoundary() {
+  const day = beijingDate();
+  if (day === autoTermCheckedDay) return;
+  autoTermCheckedDay = day;
+  if (shareConfig.mode === "shared" || termConfig.mode !== "auto") return;
+  const res = activeTermResolution(day);
+  if (!res?.term?.key) return;
+  if (String(saved?.TermKey || "") === res.term.key) return;
+  const switched = activateResolvedTerm({ allowSync: false });
+  if (switched && !busy && !authBusy && client?.hasCredentials && !needsLogin) {
+    sync(true).catch(() => {});
+  }
 }
 
 function persistShareConfig() {
@@ -886,6 +1031,7 @@ function buildState() {
     },
     update: buildUpdateState(),
     chaoxing: publicCxState(),
+    termConfig: publicTermConfig(),
     auth: {
       busy: authBusy,
       error: authError,
@@ -920,10 +1066,10 @@ async function checkIntranetNow() {
   publish();
 }
 
-async function fetchWithAutoRelogin(current, revision) {
+async function fetchWithAutoRelogin(current, revision, termTarget = null) {
   const ensureCurrent = () => { if (revision !== schoolAuthRevision) throw new Error("教务会话已更新"); };
   try {
-    const data = await current.fetchTimetable();
+    const data = await current.fetchTimetable(termTarget || undefined);
     ensureCurrent();
     intranet = { state: "ok", latencyMs: intranet.latencyMs || 1, message: "校园内网已连通" };
     credState = { state: "verified", message: "账号密码验证通过" };
@@ -939,7 +1085,7 @@ async function fetchWithAutoRelogin(current, revision) {
   if (login.status === "ok") {
     credState = { state: "verified", message: "账号密码验证通过" };
     try { current.persistSession(); } catch {}
-    return await current.fetchTimetable();
+    return await current.fetchTimetable(termTarget || undefined);
   }
   credentialsRejected = true;
   credState = login.status === "needCaptcha"
@@ -1017,8 +1163,25 @@ async function sync(isAuto = false) {
   status = "正在连接校园内网获取课表…";
   publish();
   try {
-    const next = await fetchWithAutoRelogin(current, revision);
+    const resolution = activeTermResolution();
+    const targetTerm = resolution?.term || null;
+    const termTarget = targetTerm ? { xnm: targetTerm.xnm, xqm: targetTerm.xqm } : null;
+    const requestedKey = termTarget ? `${termTarget.xnm}|${termTarget.xqm}` : "";
+    const next = await fetchWithAutoRelogin(current, revision, termTarget);
     if (revision !== schoolAuthRevision) return;
+    const prevSnap = saved;
+    if (next.TermOptions && typeof next.TermOptions === "object") {
+      const merged = mergeOptions(termConfig, next.TermOptions);
+      if (JSON.stringify(merged) !== JSON.stringify(termConfig)) {
+        termConfig = merged;
+        persistTermConfig();
+      }
+    }
+    if (next.TermKey) {
+      const beforeSeed = JSON.stringify(termConfig);
+      termConfig = seedTermFromSnapshot(termConfig, next);
+      if (JSON.stringify(termConfig) !== beforeSeed) persistTermConfig();
+    }
     if (saved && next.Term === saved.Term && saved.Clock) {
       if (!next.Clock.Monday && saved.Clock.Monday) next.Clock.Monday = saved.Clock.Monday;
       if (saved.Clock.Bells) {
@@ -1031,11 +1194,22 @@ async function sync(isAuto = false) {
         }
       }
     }
-    const prevSnap = saved;
+    const matchedTerm = next.TermKey ? termEntryForKey(next.TermKey) : null;
+    if (matchedTerm) applyTermToSnapshot(next, matchedTerm);
+    if (requestedKey && next.TermKey && next.TermKey !== requestedKey && prevSnap?.TermKey !== next.TermKey) {
+      const wanted = targetTerm?.name || requestedKey;
+      emitToast("warn", `教务系统未提供 ${wanted}，已加载默认学期课表。`);
+    } else if (matchedTerm && next.TermKey === requestedKey && Array.isArray(next.Lessons) && next.Lessons.length === 0 && prevSnap?.TermKey !== next.TermKey) {
+      emitToast("info", `${matchedTerm.name} 暂未发布课表，教务返回了空课表。`);
+    }
     const diff = diffTimetables(prevSnap, next);
     next.SchoolChanges = recordSchoolChanges(prevSnap, next, diff);
     persistTimetable(next);
     saved = next;
+    if (next.TermKey) {
+      termCache[next.TermKey] = next;
+      persistTermCache();
+    }
     needsLogin = false;
     notifyIfTimetableChanged(prevSnap, saved, diff);
     checkReminders();
@@ -1099,6 +1273,7 @@ async function loginAndSync(payload) {
     if (result.status === "ok") {
       if (current.savedUsername.toLowerCase() !== username.toLowerCase() || saved?.Student?.IsShared) {
         saved = null;
+        clearTermCache();
         store.remove("timetable.bin");
         removePlainCache("timetable.cache.json");
       }
@@ -1274,6 +1449,7 @@ async function refreshCaptcha() {
 
 function clearTimetable() {
   if (busy || authBusy || !client) return;
+  clearTermCache();
   store.remove("timetable.bin");
   removePlainCache("timetable.cache.json");
   removePlainCache("notified.cache.json");
@@ -1313,6 +1489,7 @@ function logout() {
   cxClientAcct = "";
   client.clearAuth();
   client = new SchoolClient(store, { baseUrl });
+  clearTermCache();
   store.remove("timetable.bin");
   removePlainCache("timetable.cache.json");
   removePlainCache("notified.cache.json");
@@ -1491,8 +1668,17 @@ app.whenReady().then(() => {
   loadShareConfig();
   loadNotifyConfig();
   loadUpdateConfig();
+  loadTermConfig();
+  loadTermCache();
   saved = loadTimetable();
   if (shareConfig.mode === "shared") { shareConfig.mode = "account"; persistShareConfig(); }
+  const startupTerm = activeTermResolution()?.term || null;
+  if (startupTerm?.key) {
+    const cached = termCache[startupTerm.key];
+    if (cached) saved = JSON.parse(JSON.stringify(cached));
+    else if (saved?.TermKey && saved.TermKey !== startupTerm.key) saved = null;
+    if (saved) applyTermToSnapshot(saved, startupTerm);
+  }
   const cachedStudent = String(saved?.Student?.Id || "").trim().toLowerCase();
   if (!client.hasCredentials || saved?.Student?.IsShared || (cachedStudent && cachedStudent !== client.savedUsername.toLowerCase())) saved = null;
   needsLogin = !client.hasCredentials;
@@ -1526,6 +1712,7 @@ app.whenReady().then(() => {
   }));
   ipcMain.on("gz:logout", safeRun(() => logout()));
   ipcMain.on("gz:clearTimetable", safeRun(() => clearTimetable()));
+  ipcMain.on("gz:updateTermConfig", safeRun((_, payload) => updateTermConfig(payload)));
   ipcMain.on("gz:startShare", safeRun((_, payload) => startShare(payload)));
   ipcMain.on("gz:stopShare", safeRun(() => stopShare()));
   ipcMain.on("gz:subscribeShare", safeRun((_, payload) => subscribeShare(payload)));
@@ -1728,10 +1915,12 @@ app.whenReady().then(() => {
   }, pollMs);
 
   reminderTimer = setInterval(() => {
+    checkAutoTermBoundary();
     checkReminders();
   }, 20000);
 
   powerMonitor.on("resume", () => {
+    checkAutoTermBoundary();
     checkReminders();
     if (shareConfig.mode === "shared" || (!needsLogin && !authBusy)) {
       sync(true).catch(() => {});
