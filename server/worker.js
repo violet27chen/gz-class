@@ -4,8 +4,8 @@
 //   SCHEDULES    -> Cloudflare KV Namespace
 //   AMAP_KEY     -> 高德 Web端 (JS API) Key（通过 wrangler secret put AMAP_KEY 设置）
 //   AMAP_JSCODE  -> 高德安全密钥（通过 wrangler secret put AMAP_JSCODE 设置）
-//   AI_API_KEY   -> OpenAI 兼容大模型 API Key（DeepSeek/千问/豆包/OpenAI 等）
-//   AI_BASE_URL  -> 可选，大模型接口基址（默认 https://api.deepseek.com/v1）
+//   AI_API_KEY   -> OpenAI 兼容大模型 API Key（通过 wrangler secret put 设置）
+//   AI_BASE_URL  -> 官方托管 AI 上游接口地址，仅通过 Cloudflare Secret 配置，禁止写入源码、客户端或对外返回
 //   AI_PROVIDERS -> 可选，多模型 JSON 配置；按权重分配请求并在失败时切换备用模型
 //   AI_MODELS    -> 可选，同一 AI_API_KEY / AI_BASE_URL 下的模型 JSON 数组；默认使用内置均衡模型池
 //   SEARCH_API_KEY / SEARCH_API_URL -> 可选，联网搜索增强（Tavily / Bocha）

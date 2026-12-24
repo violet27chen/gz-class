@@ -1,7 +1,9 @@
 // Cloudflare Worker AI Agent（统一服务端托管，支持工具调用：查课表/找空课/实时天气/联网搜索/执行端内操作）
 import { CORS_HEADERS, json } from "./common.js";
 
-const DEFAULT_AI_BASE_URL = "https://api.deepseek.com/v1";
+// 官方托管模式的模型上游地址只从 Worker Secret（AI_BASE_URL）读取，
+// 不在源码、客户端或接口响应中出现，避免私有网关地址对外泄露。
+const AI_UPSTREAM_MISSING = "服务端未配置官方 AI 接口地址，请联系管理员";
 const DEFAULT_AI_MODEL = "deepseek-chat";
 const DEFAULT_AI_MODELS = [
   "gpt-6-luna",
@@ -14,8 +16,23 @@ const MAX_TOOL_HISTORY_MESSAGES = 36;
 const MAX_TOOL_ROUNDS = 6;
 const MAX_PROVIDER_ATTEMPTS = 3;
 
+// 官方网关以域名根路径提供 OpenAI 兼容接口（/v1/chat/completions），
+// 因此未带路径的配置自动补全 /v1；已带路径的原样保留。
+function normalizeAiBaseUrl(raw) {
+  const value = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(value)) return "";
+  try {
+    const parsed = new URL(value);
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    return `${parsed.origin}${pathname || "/v1"}`;
+  } catch {
+    return "";
+  }
+}
+
 function resolveAiProviders(env) {
   const apiKey = String(env?.AI_API_KEY || "").trim();
+  const envBaseUrl = normalizeAiBaseUrl(env?.AI_BASE_URL);
   const raw = String(env?.AI_PROVIDERS || "").trim();
   if (raw && !apiKey) {
     let configured;
@@ -27,9 +44,9 @@ function resolveAiProviders(env) {
     }
     const providers = configured.slice(0, 8).map((item, index) => {
       const apiKey = String(item?.apiKey || "").trim();
-      const baseUrl = String(item?.baseUrl || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, "");
+      const baseUrl = normalizeAiBaseUrl(item?.baseUrl) || envBaseUrl;
       const model = String(item?.model || "").trim();
-      if (!apiKey || !model || !/^https?:\/\//i.test(baseUrl)) return null;
+      if (!apiKey || !model || !baseUrl) return null;
       const weight = Number(item?.weight);
       return {
         name: String(item?.name || model || `provider-${index + 1}`).trim().slice(0, 48),
@@ -45,6 +62,8 @@ function resolveAiProviders(env) {
   }
 
   if (!apiKey) return { providers: [], error: "" };
+  const baseUrl = envBaseUrl;
+  if (!baseUrl) return { providers: [], error: AI_UPSTREAM_MISSING };
   let models = DEFAULT_AI_MODELS.map((model) => ({ model, weight: 1 }));
   const modelsRaw = String(env?.AI_MODELS || "").trim();
   if (modelsRaw) {
@@ -63,7 +82,6 @@ function resolveAiProviders(env) {
     }).filter(Boolean);
     if (!models.length) return { providers: [], error: "AI_MODELS 中没有有效模型" };
   }
-  const baseUrl = String(env?.AI_BASE_URL || DEFAULT_AI_BASE_URL).trim().replace(/\/+$/, "");
   return {
     providers: models.map(({ model, weight }) => ({
       name: model,

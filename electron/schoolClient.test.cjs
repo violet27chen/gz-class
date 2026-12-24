@@ -1007,7 +1007,7 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: "查今天课表，帮我导航去第一节课并加周五晚上高数期末考" }], context: sampleCtx })
-    }), { AI_API_KEY: "sk-test-demo", AI_MODEL: "deepseek-chat" });
+    }), { AI_API_KEY: "sk-test-demo", AI_BASE_URL: "https://mock.llm/v1", AI_MODEL: "deepseek-chat" });
     assert.equal(rLlm.status, 200);
     const jLlm = await rLlm.json();
     assert.equal(jLlm.ok, true);
@@ -1045,7 +1045,7 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: "把明天中午开班会加到课表" }], context: sampleCtx })
-    }), { AI_API_KEY: "sk-test-demo", AI_MODEL: "deepseek-chat" });
+    }), { AI_API_KEY: "sk-test-demo", AI_BASE_URL: "https://mock.llm/v1", AI_MODEL: "deepseek-chat" });
     const jBrk = await rBrk.json();
     const added = jBrk.actions.find((a) => a.type === "add_custom")?.item;
     assert.ok(added);
@@ -1087,7 +1087,7 @@ test("Cloudflare Worker AI Agent：状态查询、无 Key 内置课表/空课/�
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: "流式查今天课表" }], context: sampleCtx, stream: true })
-    }), { AI_API_KEY: "sk-test-demo", AI_MODEL: "deepseek-chat" });
+    }), { AI_API_KEY: "sk-test-demo", AI_BASE_URL: "https://mock.llm/v1", AI_MODEL: "deepseek-chat" });
     assert.equal(rSse.status, 200);
     assert.match(rSse.headers.get("Content-Type") || "", /text\/event-stream/);
     const sseBody = await rSse.text();
@@ -1564,4 +1564,63 @@ test("学期配置：日期规范化、手动/自动解析、选项学习与校�
   assert.equal(snap.Clock.Monday, "2026-08-31");
   tc.applyTermToSnapshot(snap, { startDate: "" });
   assert.equal(snap.Clock.Monday, "2026-09-07");
+});
+
+test("官方 AI 上游地址仅从服务端 Secret 读取：根地址自动补 /v1，且不向客户端或错误信息泄露", async () => {
+  const workerMod = await import("../server/worker.js");
+  const worker = workerMod.default;
+  const secretHost = "gateway.internal.test";
+  const env = { AI_API_KEY: "test-key", AI_BASE_URL: `https://${secretHost}/` };
+  const origFetch = globalThis.fetch;
+  try {
+    // 状态接口只返回模型信息，不包含上游地址
+    const stRes = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/status"), env);
+    const stText = await stRes.text();
+    assert.equal(JSON.parse(stText).configured, true);
+    assert.ok(!stText.includes(secretHost), "status must not expose the upstream host");
+
+    let seenUrl = "";
+    globalThis.fetch = async (url) => {
+      seenUrl = String(url);
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: "assistant", content: "你好，我是课表助手。" } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const chatRes = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "你好" }] })
+    }), env);
+    const chatText = await chatRes.text();
+    assert.equal(chatRes.status, 200);
+    assert.equal(seenUrl, `https://${secretHost}/v1/chat/completions`);
+    assert.ok(!chatText.includes(secretHost), "chat response must not expose the upstream host");
+
+    // 上游异常时只提示 HTTP 状态，不回显地址
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: `upstream ${secretHost} rejected` }), { status: 401 });
+    const failRes = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "你好" }] })
+    }), env);
+    const failText = await failRes.text();
+    assert.equal(failRes.status, 502);
+    assert.ok(!failText.includes(secretHost), "error response must not expose the upstream host");
+
+    // 已配置 Key 但缺失上游地址时给出通用提示，不带出任何地址
+    const missingEnv = { AI_API_KEY: "test-key" };
+    const missingStatus = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/status"), missingEnv);
+    const missingJson = await missingStatus.json();
+    assert.equal(missingJson.configured, false);
+    assert.match(missingJson.configurationError, /未配置官方 AI 接口地址/);
+    const missingChat = await worker.fetch(new Request("https://class.violet27chen.com/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "你好" }] })
+    }), missingEnv);
+    assert.equal(missingChat.status, 500);
+    assert.match((await missingChat.json()).error, /未配置官方 AI 接口地址/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

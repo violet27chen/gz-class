@@ -205,6 +205,7 @@ cd server
 npx wrangler secret put AMAP_KEY
 npx wrangler secret put AMAP_JSCODE
 npx wrangler secret put AI_API_KEY      # 可选：开启官网托管 AI 大模型模式
+npx wrangler secret put AI_BASE_URL     # 官网托管 AI 上游接口地址（仅存服务端 Secret，切勿写入源码或客户端）
 
 # 2. 部署 Worker
 npx wrangler deploy --config wrangler.toml
