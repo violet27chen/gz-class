@@ -16,7 +16,7 @@
 .btn-primary.full, .btn-danger.full { width: 100%; }
 .btn-primary {
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-primary.copied-ok { background: var(--green) !important; }
@@ -34,16 +34,16 @@
 .btn-danger:hover { opacity: 0.86; }
 .btn-danger-solid {
   background: var(--red);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .btn-danger-solid:hover { opacity: 0.9; }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
+button:disabled { opacity: 0.5; cursor: default; }
 
 dialog {
   border: 1px solid var(--hairline);
   border-radius: 14px;
   padding: 20px;
-  width: min(440px, calc(100% - 24px));
+  width: min(440px, calc(100vw - 24px));
   max-height: 88dvh;
   overflow-y: auto;
   color: var(--label);
@@ -77,7 +77,7 @@ dialog::backdrop {
 }
 .icon-close:hover { background: var(--fill-strong); color: var(--label); }
 
-.confirm-dialog { width: min(390px, calc(100% - 28px)); }
+.confirm-dialog { width: min(390px, calc(100vw - 28px)); }
 .confirm-msg { font-size: 13.5px; line-height: 1.65; color: var(--label-2); }
 
 /* Grouped Preference List & Native iOS Switch */
@@ -166,7 +166,7 @@ dialog::backdrop {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--color-paper-hi);
+  background: #FFFFFF;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -239,7 +239,7 @@ dialog::backdrop {
   font-size: 15px;
   font-weight: 600;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .profile-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
 .profile-avatar-acts { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
@@ -407,7 +407,7 @@ footer {
 .custom-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 
 /* Legal, About & Update Dialogs */
-.legal-dialog { width: min(540px, calc(100% - 24px)); }
+.legal-dialog { width: min(540px, calc(100vw - 24px)); }
 .legal-content { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.65; color: var(--label-2); }
 .legal-badge {
   display: inline-flex;
@@ -444,12 +444,12 @@ footer {
 }
 .about-repo-url { font-size: 12px; color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
 
-.update-dialog { width: min(460px, calc(100% - 24px)); }
+.update-dialog { width: min(460px, calc(100vw - 24px)); }
 .update-box { display: flex; flex-direction: column; gap: 12px; }
 .update-ver-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .uv-cur { padding: 3px 9px; border-radius: 999px; background: var(--fill); color: var(--label-2); font-weight: 500; }
 .uv-arrow { color: var(--label-3); }
-.uv-new { padding: 3px 10px; border-radius: 999px; background: var(--accent); color: var(--color-on-ink); font-weight: 600; }
+.uv-new { padding: 3px 10px; border-radius: 999px; background: var(--accent); color: #FFFFFF; font-weight: 600; }
 .uv-size { margin-left: auto; font-size: 12px; color: var(--label-3); }
 .update-notes {
   max-height: 240px;
@@ -555,7 +555,7 @@ footer {
   height: 100%;
   border-radius: 999px;
   background: var(--accent);
-  transition: opacity var(--dur-micro, 120ms) var(--ease-out, ease-out);
+  transition: width 0.2s ease;
 }
 .update-prog-fill.indet {
   width: 40%;
@@ -629,12 +629,12 @@ footer {
   white-space: nowrap;
 }
 .more-menu button svg { color: var(--label-2); }
-.more-menu button:hover { background: var(--accent); color: var(--color-on-ink); }
-.more-menu button:hover svg { color: var(--color-on-ink); }
+.more-menu button:hover { background: var(--accent); color: #FFFFFF; }
+.more-menu button:hover svg { color: #FFFFFF; }
 .more-menu button.danger { color: var(--red); }
 .more-menu button.danger svg { color: var(--red); }
-.more-menu button.danger:hover { background: var(--red); color: var(--color-on-ink); }
-.more-menu button.danger:hover svg { color: var(--color-on-ink); }
+.more-menu button.danger:hover { background: var(--red); color: #FFFFFF; }
+.more-menu button.danger:hover svg { color: #FFFFFF; }
 .more-sep { height: 1px; background: var(--hairline-soft); margin: 4px 6px; }
 
 /* Toast, Progress Bar & Crash Screen */
@@ -644,7 +644,7 @@ footer {
   left: 50%;
   transform: translateX(-50%);
   z-index: 900;
-  max-width: min(460px, calc(100% - 24px));
+  max-width: min(460px, calc(100vw - 24px));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -706,7 +706,7 @@ footer {
 .crash-card p { font-size: 13px; color: var(--label-2); }
 
 /* ==================== THEME & PALETTE PICKER DIALOG ==================== */
-.theme-dialog { width: min(490px, calc(100% - 24px)); }
+.theme-dialog { width: min(490px, calc(100vw - 24px)); }
 .theme-box { display: flex; flex-direction: column; gap: 15px; }
 .theme-box > *,
 .notify-box > *,
@@ -756,7 +756,7 @@ footer {
 .theme-cat-pill:hover { color: var(--label); background: var(--fill-strong); }
 .theme-cat-pill.active {
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   font-weight: 600;
 }
 .theme-card.is-cool .tc-preview {
@@ -909,7 +909,7 @@ footer {
   height: 20px;
   border-radius: 50%;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   display: grid;
   place-items: center;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
@@ -1063,11 +1063,11 @@ footer {
 }
 .cs-filled {
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .cs-gradient {
-  background: linear-gradient(135deg, var(--accent), color-mix(in oklab, var(--accent) 70%, var(--color-ink)));
-  color: var(--color-on-ink);
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #8B5CF6));
+  color: #FFFFFF;
 }
 .cs-topband {
   background: var(--elevated);
@@ -1137,14 +1137,14 @@ footer {
 }
 @media (max-width: 360px), (max-height: 540px) {
   dialog {
-    width: calc(100% - 14px);
+    width: calc(100vw - 14px);
     max-height: 92%;
     padding: 13px 14px;
     border-radius: 12px;
   }
   .dialog-head { margin-bottom: 10px; }
   .dialog-head h2 { font-size: 15px; }
-  .theme-dialog { width: calc(100% - 14px); }
+  .theme-dialog { width: calc(100vw - 14px); }
   .theme-grid { grid-template-columns: 1fr; gap: 8px; }
   .custom-grid-2 { grid-template-columns: 1fr; gap: 8px; }
   .theme-mode-seg button { height: 30px; font-size: 11.5px; gap: 4px; }
@@ -1339,7 +1339,7 @@ footer {
 .cc-bg-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* 通用功能弹窗 */
-.feature-dialog { width: min(540px, calc(100% - 20px)); }
+.feature-dialog { width: min(540px, calc(100vw - 20px)); }
 
 /* 双人课表对比 */
 .cmp-import-form { margin-bottom: 10px; }
@@ -1619,7 +1619,7 @@ footer {
 
 
 /* ==================== CHAOXING (学习通) PANEL & DIALOG ==================== */
-.cx-dialog { width: min(440px, calc(100% - 24px)); }
+.cx-dialog { width: min(440px, calc(100vw - 24px)); }
 .cx-login-form,
 .cx-account-box { display: flex; flex-direction: column; gap: 12px; }
 .cx-acc-card {
@@ -1741,7 +1741,7 @@ footer {
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), var(--accent-hover));
-  transition: opacity var(--dur-short, 220ms) var(--ease-out, ease-out);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cx-sub-tabs {
@@ -1798,7 +1798,7 @@ footer {
 }
 .cx-task-item.is-active .cx-task-type {
   background: var(--orange);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .cx-task-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .cx-task-copy strong { font-size: 12px; font-weight: 500; color: var(--label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1846,7 +1846,7 @@ footer {
   background: var(--fill);
   border-color: var(--hairline);
 }
-.cx-mat-item:disabled { cursor: not-allowed; }
+.cx-mat-item:disabled { cursor: default; }
 .cx-mat-ext {
   flex: none;
   min-width: 34px;
@@ -1981,7 +1981,7 @@ footer {
 }
 .cx-mem-chip.is-leader { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
-.close-prompt-dialog { width: min(400px, calc(100% - 24px)); }
+.close-prompt-dialog { width: min(400px, calc(100vw - 24px)); }
 .close-remember-row {
   display: inline-flex;
   align-items: center;
@@ -2013,7 +2013,7 @@ footer {
   .campus-login-shell{margin:auto;width:min(880px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);background:var(--elevated);border:1px solid var(--hairline);border-radius:24px;overflow:hidden;box-shadow:0 12px 42px rgba(20,39,78,.07)}
   .campus-login-brand{min-width:0;display:flex;flex-direction:column;justify-content:center;padding:clamp(24px,4.8vw,48px);background:#edf3fd;color:#173057;border-right:1px solid #e1e9f6;gap:33px}
   .campus-login-brandline{display:flex;align-items:center;gap:10px;font-size:16px;letter-spacing:.025em}
-  .campus-login-mark{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:#2f5eaa;color:var(--color-on-ink)}
+  .campus-login-mark{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:#2f5eaa;color:#fff}
   .campus-login-kicker{margin:0 0 8px;font-size:12px;font-weight:600;color:#3a5b86}
   .campus-login-brand h2{margin:0;font-size:clamp(27px,4.5vw,42px);line-height:1.22;font-weight:700;letter-spacing:-.05em}
   .campus-login-sketch{max-width:265px;background:rgba(255,255,255,.62);border:1px solid #dce7fa;border-radius:14px;padding:14px;transform:rotate(-4deg)}
@@ -2057,7 +2057,7 @@ footer {
   }
 
 /* ==================== TERM SWITCHER & CALENDAR ==================== */
-.term-dialog { width: min(520px, calc(100% - 24px)); }
+.term-dialog { width: min(520px, calc(100vw - 24px)); }
 .term-box { display: flex; flex-direction: column; gap: 10px; }
 .term-mode-row .seg-control.full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
 .term-hint { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--label-2); }

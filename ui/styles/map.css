@@ -1,6 +1,6 @@
 /* ==================== APPLE MAPS STYLE CAMPUS MAP & NAV HUD ==================== */
 .map-dialog {
-  width: min(980px, calc(100% - 24px));
+  width: min(980px, calc(100vw - 24px));
   max-height: 92dvh;
   padding: 16px 18px;
 }
@@ -30,9 +30,9 @@
   justify-content: center;
 }
 .map-mini-btn:hover { background: var(--fill-strong); }
-.map-mini-btn.primary-search { background: var(--accent); color: var(--color-on-ink); }
+.map-mini-btn.primary-search { background: var(--accent); color: #FFFFFF; }
 .map-mini-btn.primary-search:hover { background: var(--accent-hover); }
-.map-mini-btn.active-pick { background: var(--accent); color: var(--color-on-ink); }
+.map-mini-btn.active-pick { background: var(--accent); color: #FFFFFF; }
 
 .map-info-bar {
   display: flex;
@@ -75,10 +75,10 @@
 .mib-route-btn.primary-nav {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .mib-route-btn.primary-nav:hover { background: var(--accent-hover); }
-.mib-route-btn.active-pin { background: var(--accent); border-color: var(--accent); color: var(--color-on-ink); }
+.mib-route-btn.active-pin { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
 .mib-route-btn.clear { color: var(--label-2); }
 
 .map-pin-banner {
@@ -106,7 +106,7 @@
   padding: 5px 12px;
   border-radius: 7px;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   font-size: 12px;
   font-weight: 600;
 }
@@ -141,7 +141,7 @@
   background: var(--fill);
   color: var(--label-2);
 }
-.poi-hit.active { background: var(--accent); color: var(--color-on-ink); }
+.poi-hit.active { background: var(--accent); color: #FFFFFF; }
 
 .map-amap-wrap {
   position: relative;
@@ -216,7 +216,7 @@
   border-radius: 12px;
   overflow: hidden;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .nav-hud.arrived { background: var(--green); }
 .nav-hud-main {
@@ -237,7 +237,7 @@
   background: rgba(255, 255, 255, 0.18);
   display: grid;
   place-items: center;
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .nav-hud-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .nav-hud-primary {
@@ -262,16 +262,16 @@
   padding: 5px 10px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.16);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
 .nav-ctrl-btn:hover { background: rgba(255, 255, 255, 0.25); }
-.nav-ctrl-btn.active { background: var(--color-paper-hi); color: var(--accent); }
+.nav-ctrl-btn.active { background: #FFFFFF; color: var(--accent); }
 .nav-ctrl-btn.muted { opacity: 0.7; }
 .nav-ctrl-btn.sim { background: rgba(255, 255, 255, 0.24); }
-.nav-ctrl-btn.stop { margin-left: auto; background: var(--red); color: var(--color-on-ink); }
+.nav-ctrl-btn.stop { margin-left: auto; background: var(--red); color: #FFFFFF; }
 .nav-voice-caption {
   margin-top: 8px;
   padding: 7px 12px;
@@ -294,7 +294,7 @@
   padding: 5px 10px;
   border-radius: 9px;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   white-space: nowrap;
   box-shadow: 0 4px 14px var(--accent-ring);
 }
@@ -347,7 +347,7 @@
   transform: rotate(-45deg);
   background: var(--accent);
   border: 2px solid #FFFFFF;
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   display: grid;
   place-items: center;
   font-size: 0;
@@ -384,10 +384,10 @@
   padding: 1px 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
-.mmr-chip.active { background: var(--accent); color: var(--color-on-ink); }
-.mmr-chip.active em { background: rgba(255, 255, 255, 0.25); color: var(--color-on-ink); }
+.mmr-chip.active { background: var(--accent); color: #FFFFFF; }
+.mmr-chip.active em { background: rgba(255, 255, 255, 0.25); color: #FFFFFF; }
 .mmr-ok { width: 5px; height: 5px; border-radius: 50%; background: var(--green); flex: none; }
 
 @media (min-width: 1280px) and (min-height: 780px) {
@@ -416,7 +416,7 @@
 }
 
 @media (max-width: 768px) {
-  .map-dialog { width: calc(100% - 12px); max-height: 92dvh; padding: 12px; }
+  .map-dialog { width: calc(100vw - 12px); max-height: 92dvh; padding: 12px; }
   .map-tool-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .map-amap-wrap { height: 46dvh; min-height: 250px; }
   .aw-grid { grid-template-columns: 1fr; }

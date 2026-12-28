@@ -19,9 +19,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="广职课表"
-            android:textColor="#F7F9FB"
+            android:textColor="#F8FAFC"
             android:textSize="13sp"
-            android:textStyle="normal"
+            android:textStyle="bold"
             android:singleLine="true"
             android:ellipsize="end" />
 
@@ -35,9 +35,9 @@
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
             android:text="今日课表"
-            android:textColor="#1B2330"
+            android:textColor="#FFFFFF"
             android:textSize="11sp"
-            android:textStyle="normal"
+            android:textStyle="bold"
             android:singleLine="true" />
     </LinearLayout>
 
@@ -47,9 +47,9 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:text="点击打开广职课表同步课程"
-        android:textColor="#E58A36"
+        android:textColor="#409CFF"
         android:textSize="13.5sp"
-        android:textStyle="normal"
+        android:textStyle="bold"
         android:singleLine="true"
         android:ellipsize="end" />
 
@@ -60,7 +60,7 @@
         android:layout_weight="1"
         android:layout_marginTop="5dp"
         android:text=""
-        android:textColor="#C8D0DC"
+        android:textColor="#D1D1D6"
         android:textSize="12sp"
         android:lineSpacingExtra="3dp"
         android:maxLines="5"

@@ -100,7 +100,7 @@
   background: var(--ev-bar, var(--accent));
   border-color: transparent;
   border-left-color: rgba(255, 255, 255, 0.32);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 :root[data-card-style="filled"] .event-block:not(.live):hover,
 :root[data-card-style="filled"] .mw-tile:not(.live):hover,
@@ -118,7 +118,7 @@
 :root[data-card-style="filled"] .event-block:not(.live) .floor-tag,
 :root[data-card-style="filled"] .ar-card:not(.live) .floor-tag {
   background: rgba(255, 255, 255, 0.22);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 :root[data-card-style="filled"] .event-block.next,
 :root[data-card-style="filled"] .mw-tile.next,
@@ -378,7 +378,7 @@
     color-mix(in srgb, var(--ev-bar, var(--accent)) 68%, var(--accent)) 100%
   );
   border: 0;
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--ev-bar, var(--accent)) 55%, transparent);
 }
 :root[data-card-style="gradient"] .event-block:not(.live):hover,
@@ -396,7 +396,7 @@
 :root[data-card-style="gradient"] .event-block:not(.live) .floor-tag,
 :root[data-card-style="gradient"] .ar-card:not(.live) .floor-tag {
   background: rgba(255, 255, 255, 0.22);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 
 /* 15. 精细自由排版：文字对齐 / 圆角大小 / 字号 / 网格线风格 */
@@ -581,10 +581,10 @@
 .app-wp-dim {
   position: absolute;
   inset: 0;
-  background: var(--color-paper-hi);
+  background: #FFFFFF;
 }
 :root[data-theme="dark"] .app-wp-dim {
-  background: var(--color-ink-solid);
+  background: #000000;
 }
 :root[data-has-wallpaper="1"] .app-shell,
 :root[data-has-wallpaper="1"] .workspace,
@@ -639,14 +639,14 @@
     var(--card-bg-img) !important;
   background-size: cover !important;
   background-position: center !important;
-  color: var(--color-on-ink) !important;
+  color: #FFFFFF !important;
   border-color: rgba(255, 255, 255, 0.22) !important;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 .event-block.has-card-bg .ev-title,
 .mw-tile.has-card-bg strong,
 .ar-card.has-card-bg .ar-head strong {
-  color: var(--color-on-ink) !important;
+  color: #FFFFFF !important;
 }
 .event-block.has-card-bg .ev-room,
 .event-block.has-card-bg .ev-sub,
@@ -659,7 +659,7 @@
 .event-block.has-card-bg .floor-tag,
 .ar-card.has-card-bg .floor-tag {
   background: rgba(0, 0, 0, 0.36);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 
 
@@ -747,12 +747,12 @@
 }
 .dyn-aurora .b2 {
   top: 12vmax; right: -16vmax;
-  background: radial-gradient(circle, color-mix(in oklab, var(--accent) 72%, var(--color-paper)), transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 55%, #A855F7), transparent 70%);
   animation: dynAuroraB 21s ease-in-out infinite alternate;
 }
 .dyn-aurora .b3 {
   bottom: -20vmax; left: 22vmax;
-  background: radial-gradient(circle, color-mix(in oklab, var(--accent) 58%, var(--color-paper)), transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 55%, #06B6D4), transparent 70%);
   animation: dynAuroraC 19s ease-in-out infinite alternate;
 }
 @keyframes dynAuroraA {

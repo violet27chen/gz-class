@@ -15,7 +15,7 @@ export function ConfirmDialog({title,message,confirmText,onConfirm,close}) {
 export function LegalDialog({close}) {
   return <Dialog title="隐私政策与免责声明" close={close} className="legal-dialog">
     <div className="legal-content">
-      <div className="legal-badge"><Icon name="shield" size={14}/>更新日期：2026 年 12 月 7 日，本地加密保护，无广告零追踪</div>
+      <div className="legal-badge"><Icon name="shield" size={14}/>更新日期：2026 年 12 月 7 日 · 本地加密保护 · 无广告零追踪</div>
       <div className="legal-section">
         <h3>一、服务性质</h3>
         <p>「广职课表」系独立开发的开源校园课表与学习辅助工具，非学校、教务管理平台或超星学习通的官方产品，与上述机构及运营方不存在隶属、授权或代理关系。</p>
@@ -82,7 +82,7 @@ export function AboutDialog({api,close,openLegal,onNotify}) {
   }
   return <Dialog title="关于广职课表" close={close} className="about-dialog">
     <div className="legal-content">
-      <div className="legal-badge"><Icon name="shield" size={14}/>GNU GPL-3.0，免费开源，零广告</div>
+      <div className="legal-badge"><Icon name="shield" size={14}/>GNU GPL-3.0 · 免费开源 · 零广告</div>
       <div className="about-repo-row">
         <code className="about-repo-url">github.com/violet27chen/gz-class</code>
         <button type="button" className="btn-ghost" onClick={handleCopyRepo}>

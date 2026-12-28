@@ -107,7 +107,7 @@ export const THEME_PALETTES=[
   {id:"lavender",group:"soft",name:"梦幻香芋紫",desc:"温柔淡紫",motif:"微光星芒",swatch:"#8B6CFF",swatch2:"#C4B5FD",bg:"#F4F0FF"},
   {id:"matcha",group:"soft",name:"清新抹茶绿",desc:"护眼日系",motif:"竹叶清风",swatch:"#2EA875",swatch2:"#86EFAC",bg:"#EEF7F2"},
   {id:"sky",group:"soft",name:"海盐奶蓝",desc:"马卡龙学院",motif:"晴空浮云",swatch:"#3898EC",swatch2:"#93C5FD",bg:"#EEF6FD"},
-  {id:"apple",group:"soft",name:"校样墨纸",desc:"Hallmark 冷白纸 · 墨色 · 单一橙",motif:"无装饰",swatch:"#1E2B3A",swatch2:"#E0682A",bg:"#F7F8F9"}
+  {id:"apple",group:"soft",name:"经典蓝",desc:"Apple 原色",motif:"极简纯净",swatch:"#007AFF",bg:"#F5F5F7"}
 ];
 export const CUSTOM_LESSONS_KEY="gz_custom_lessons_v1";
 export const COURSE_NOTES_KEY="gz_course_notes_v1";

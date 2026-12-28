@@ -514,7 +514,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.1.4";
+  const cur = app.getVersion ? app.getVersion() : "0.1.5";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
@@ -1634,7 +1634,7 @@ function createWindow() {
     minHeight: 480,
     title: "广职课表",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#171b24" : "#f7f9fb",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0d12" : "#f4f6fb",
     show: !headlessTest && !startHidden,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),

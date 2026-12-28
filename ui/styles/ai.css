@@ -24,7 +24,7 @@
   display: grid;
   place-items: center;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   border: 3px solid var(--canvas);
   box-shadow: 0 6px 18px var(--accent-ring);
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
@@ -113,7 +113,7 @@
   display: grid;
   place-items: center;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
 .ai-head-title strong {
   display: block;
@@ -378,7 +378,7 @@
 }
 .ai-msg.user .ai-bubble {
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   border-bottom-right-radius: 4px;
 }
 .ai-user-text {
@@ -591,7 +591,7 @@
 }
 .ai-msg-act:hover:not(:disabled) { background: var(--fill); color: var(--label); }
 .ai-msg-act.danger:hover:not(:disabled) { background: rgba(255, 59, 48, 0.12); color: var(--red); }
-.ai-msg-act:disabled { opacity: 0.4; cursor: not-allowed; }
+.ai-msg-act:disabled { opacity: 0.4; cursor: default; }
 
 /* 原地编辑对话框 */
 .ai-edit-box {
@@ -635,9 +635,9 @@
   color: var(--label);
 }
 .ai-mini-btn:hover:not(:disabled) { background: var(--fill-strong); }
-.ai-mini-btn.primary { background: var(--accent); color: var(--color-on-ink); }
-.ai-mini-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.ai-mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ai-mini-btn.primary { background: var(--accent); color: #FFFFFF; }
+.ai-mini-btn.primary:hover:not(:disabled) { opacity: 0.9; }
+.ai-mini-btn:disabled { opacity: 0.45; cursor: default; }
 
 /* Agent 执行动作卡片 */
 .ai-action-list {
@@ -654,7 +654,7 @@
   padding: 8px 12px;
   border-radius: 9px;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   font-size: 12.5px;
   font-weight: 600;
   transition: opacity 0.14s;
@@ -720,7 +720,7 @@
   display: grid;
   place-items: center;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
   transition: opacity 0.14s, background-color 0.14s;
 }
 .ai-send-btn.stop {
@@ -728,7 +728,7 @@
 }
 .ai-send-btn:disabled {
   opacity: 0.42;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 @media (max-width: 768px) {
@@ -773,7 +773,7 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
-.ai-cfg-dialog { width: min(460px, calc(100% - 24px)); }
+.ai-cfg-dialog { width: min(460px, calc(100vw - 24px)); }
 .ai-cfg-form { display: flex; flex-direction: column; gap: 13px; }
 .ai-cfg-official-card {
   padding: 13px 14px;
@@ -913,7 +913,7 @@
 }
 .ai-attach-btn:hover:not(:disabled) { background: var(--fill-strong); color: var(--label); }
 .ai-attach-btn.has-doc { background: var(--accent-soft); color: var(--accent); }
-.ai-attach-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ai-attach-btn:disabled { opacity: 0.45; cursor: default; }
 .ai-msg-att {
   display: inline-flex;
   align-items: center;
@@ -954,7 +954,7 @@
   transition: background-color 0.14s ease, opacity 0.14s ease;
 }
 .ai-action-btn.docx:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
-.ai-action-btn.docx.is-expired { opacity: 0.55; cursor: not-allowed; }
+.ai-action-btn.docx.is-expired { opacity: 0.55; cursor: default; }
 .ai-action-btn.docx span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-docx-tag {
   margin-left: auto;
@@ -964,5 +964,5 @@
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--color-on-ink);
+  color: #FFFFFF;
 }
