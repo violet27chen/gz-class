@@ -331,6 +331,7 @@
   white-space: nowrap;
 }
 
+.event-block.next .ev-room, .ar-card.next .ar-meta, .mw-tile.next .mw-room { opacity: 1; }
 .ev-live-dot {
   width: 6px;
   height: 6px;
@@ -342,13 +343,14 @@
 .ev-next-tag {
   flex: none;
   margin-left: auto;
-  font-size: 9.5px;
-  font-weight: 600;
-  padding: 0 5px;
-  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 6px;
   background: var(--accent);
   color: #FFFFFF;
-  line-height: 1.45;
+  line-height: 1.5;
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.35);
 }
 
 /* Live Event: Solid Apple Blue + Crisp White Text (Zero Glow, Zero Neon) */
@@ -367,11 +369,12 @@
   color: #FFFFFF;
 }
 
-/* Next Event: Clean Apple Blue Outline on Subtle Surface */
+/* Next Event: solid accent frame + soft ring so the position reads at a glance */
 .event-block.next, .ar-card.next, .mw-tile.next {
-  border: 1.5px solid var(--accent);
-  border-left-width: 3px;
+  border: 2px solid var(--accent);
+  border-left-width: 4px;
   border-left-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 10px 20px -12px rgba(0, 0, 0, 0.35);
 }
 
 /* 14 Apple System Color Event Palettes (12% Light / 22% Dark) */

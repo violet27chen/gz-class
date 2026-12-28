@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { formatCountdown, lessonEndTime, lessonStartTime } from "../clock.mjs";
 import { Icon } from "./Primitives.jsx";
 import { MiniMonthCalendar } from "./ScheduleViews.jsx";
@@ -12,8 +12,6 @@ export function DesktopSidebar({
   onOpenTheme, cxLoggedIn, onOpenCx, avatarIdentity, avatarUrl, userInitial, onPickAvatar, displayUser,
   netDotClass, netShortText, onOpenAccount, onOpenTerm, termName
 }) {
-  const [focusExpanded, setFocusExpanded] = useState(false);
-
   return (
     <aside className="sidebar" aria-label="侧边导航">
       <div className="sb-brand">
@@ -42,37 +40,28 @@ export function DesktopSidebar({
       />
 
       {focusLesson && (
-        <div className={"sb-focus" + (liveLesson ? " is-live" : "") + (focusExpanded ? "" : " is-collapsed")}>
-          <button
-            type="button"
-            className="sbf-head is-toggle"
-            aria-expanded={focusExpanded}
-            onClick={() => setFocusExpanded((v) => !v)}
-          >
+        <div className={"sb-focus" + (liveLesson ? " is-live" : "")}>
+          <div className="sbf-head">
             <span className="sbf-kicker">
               <i />
-              {liveLesson ? "正在上课" : (activeBreak ? `${activeBreak.kind === "lunch" ? "午休中" : "休息中"} · 下节课` : "即将开始")}
+              {liveLesson ? "正在上课" : "下节课"}
             </span>
             <span className="sbf-head-right">
               {!liveLesson && nextInfo && <span className="sbf-count">{formatCountdown(nextInfo.minutesUntil)}</span>}
-              <Icon name="chevron" size={12} className={"sb-fold-chev" + (focusExpanded ? " is-open" : "")} />
             </span>
+          </div>
+          <button type="button" className="sbf-body" onClick={() => onOpenDetail(focusLesson)}>
+            <strong>{focusLesson.Name}</strong>
+            <div className="sbf-meta">
+              <span>{liveLesson ? `${lessonStartTime(liveLesson, calendar)}–${lessonEndTime(liveLesson, calendar)}` : `${nextInfo.dayLabel} ${nextInfo.start}${nextInfo.end ? `–${nextInfo.end}` : ""}`}</span>
+              {focusLesson.Room && <span>· {focusLesson.Room}</span>}
+            </div>
+            {!liveLesson && activeBreak && <div className="sbf-meta sbf-break">现在{activeBreak.kind === "lunch" ? "午休中" : "休息中"}</div>}
           </button>
-          {focusExpanded && (
-            <>
-              <button type="button" className="sbf-body" onClick={() => onOpenDetail(focusLesson)}>
-                <strong>{focusLesson.Name}</strong>
-                <div className="sbf-meta">
-                  <span>{liveLesson ? `${lessonStartTime(liveLesson, calendar)}–${lessonEndTime(liveLesson, calendar)}` : `${nextInfo.dayLabel} ${nextInfo.start}`}</span>
-                  {focusLesson.Room && <span>· {focusLesson.Room}</span>}
-                </div>
-              </button>
-              {focusLesson.Room && (
-                <button type="button" className="sbf-nav-btn" onClick={() => onOpenMap(focusLesson.Room)}>
-                  <Icon name="nav" size={12} /><span>地图导航</span>
-                </button>
-              )}
-            </>
+          {focusLesson.Room && (
+            <button type="button" className="sbf-nav-btn" onClick={() => onOpenMap(focusLesson.Room)}>
+              <Icon name="nav" size={12} /><span>地图导航</span>
+            </button>
           )}
         </div>
       )}

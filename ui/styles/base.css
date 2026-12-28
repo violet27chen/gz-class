@@ -1147,22 +1147,21 @@ em { font-style: normal; }
   margin: 0 auto;
 }
 
-/* Sidebar Focus Card (Quiet Next/Live Card, Zero Neon) */
+/* Sidebar Focus Card: the next / live class, always showing the course itself */
 .sb-focus {
-  padding: 10px 11px;
-  border-radius: 10px;
+  padding: 11px 12px 12px;
+  border-radius: 12px;
   background: var(--canvas);
-  border: 1px solid var(--hairline);
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-.sb-focus.is-collapsed {
-  padding: 8px 11px;
-  gap: 0;
+  gap: 7px;
 }
 .sb-focus.is-live {
+  background: var(--accent);
   border-color: var(--accent);
+  color: #FFFFFF;
 }
 .sbf-head {
   display: flex;
@@ -1170,66 +1169,73 @@ em { font-style: normal; }
   justify-content: space-between;
   gap: 6px;
 }
-.sbf-head.is-toggle {
-  width: 100%;
-  cursor: pointer;
-}
 .sbf-kicker {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   color: var(--accent);
 }
 .sbf-kicker i {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--accent);
 }
-.sb-focus.is-live .sbf-kicker { color: var(--accent); }
+.sb-focus.is-live .sbf-kicker { color: #FFFFFF; }
+.sb-focus.is-live .sbf-kicker i { background: #FFFFFF; }
 .sbf-count {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #FFFFFF;
+  background: var(--accent);
+  padding: 1px 8px;
+  border-radius: 999px;
   font-variant-numeric: tabular-nums;
 }
+.sb-focus.is-live .sbf-count { background: rgba(255, 255, 255, 0.24); }
 .sbf-body {
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .sbf-body strong {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--label);
   line-height: 1.3;
+  word-break: break-word;
 }
 .sbf-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--label-2);
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
   font-variant-numeric: tabular-nums;
 }
+.sbf-break { color: var(--accent); font-weight: 600; }
+.sb-focus.is-live .sbf-body strong,
+.sb-focus.is-live .sbf-meta { color: #FFFFFF; }
 .sbf-nav-btn {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 2px;
-  padding: 4px 9px;
-  border-radius: 6px;
+  margin-top: 1px;
+  padding: 5px 10px;
+  border-radius: 7px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
   transition: background-color 0.14s;
 }
 .sbf-nav-btn:hover { background: rgba(0, 122, 255, 0.18); }
+.sb-focus.is-live .sbf-nav-btn { background: rgba(255, 255, 255, 0.24); color: #FFFFFF; }
 
 /* Sidebar Source List */
 .sb-nav {
