@@ -178,10 +178,10 @@ export function LessonInspectorBody({
   const pomoRem=String(pomoSec%60).padStart(2,"0");
   const start=lessonStartTime(lesson,calendar);
   const end=lessonEndTime(lesson,calendar);
-  const timeText=[lesson.Day,lesson.Period,start?`${start}–${end||""}`:""].filter(Boolean).join(" · ");
+  const timeText=[lesson.Day,lesson.Period,start?`${start}–${end||""}`:""].filter(Boolean).join(" ");
   const displayName=(courseOverride?.alias||"").trim() || lesson.Name;
   const isHiddenThisWeek=Boolean(activeViewWeek>0 && Array.isArray(courseOverride?.hiddenWeeks) && courseOverride.hiddenWeeks.includes(activeViewWeek));
-  const swatches=["#007AFF","#FF2D55","#FF9500","#AF52DE","#30B0C7","#5856D6","#34C759","#FF3B30","#32ADE6","#A2845E","#00C7BE","#D97706","#E11D48","#636366"];
+  const swatches=["var(--color-ink-blue)","var(--color-ink-ochre)","var(--color-ink-pine)","var(--color-ink-oxide)","var(--color-ink-slate)","var(--color-ink-teal)","var(--color-ink-olive)"];
 
   async function handlePickCourseBg(e) {
     const file=e.target?.files?.[0];
@@ -507,7 +507,7 @@ export function AllWeeksView({lessons,calendar,currentWeek,now,nextInfo,colorFor
 
 export function EventBlock({lesson,displayName,cardBg,tone,colorIdx,isSelected,onOpen,style,tall,noteText,floorBadge}) {
   const palette=(tone==="live") ? "" : " p-"+colorIdx;
-  const subText=[lesson.Teacher,lesson.Weeks].filter(Boolean).join(" · ");
+  const subText=[lesson.Teacher,lesson.Weeks].filter(Boolean).join("，");
   const hasBg=Boolean(cardBg && tone!=="live");
   const isVidBg=hasBg && isIdbMediaRef(cardBg);
   const mergedStyle=(hasBg && !isVidBg) ? {...style,"--card-bg-img":`url(${cardBg})`} : style;
@@ -657,11 +657,11 @@ export function DayAgenda({
           })}
           {!hideBreaks && g.part==="中午休息" && lunchFree.length>0 && <div className={"agenda-break-row"+(lunchActive?" active":"")}>
             <div className="ar-time"><b>休息</b><span>剩余</span></div>
-            <div className="abr-card"><strong>中午休息</strong><span>{lunchFree.join(" · ")}</span></div>
+            <div className="abr-card"><strong>中午休息</strong><span>{lunchFree.join("、")}</span></div>
           </div>}
           {!hideBreaks && g.part==="下午休息" && dinnerFree.length>0 && <div className={"agenda-break-row"+(dinnerActive?" active":"")}>
             <div className="ar-time"><b>休息</b><span>剩余</span></div>
-            <div className="abr-card"><strong>下午休息</strong><span>{dinnerFree.join(" · ")}</span></div>
+            <div className="abr-card"><strong>下午休息</strong><span>{dinnerFree.join("、")}</span></div>
           </div>}
         </React.Fragment>)}
       </div>

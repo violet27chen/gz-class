@@ -642,7 +642,7 @@ export function PosterDialog({
       const doc = iframe.contentDocument || iframe.contentWindow?.document;
       if (!doc) { iframe.remove(); onNotify?.("warn", "当前环境不支持直接打印，请先保存高清 PNG。"); return; }
       doc.open();
-      doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>广职课表 - ${weekTitle}</title><style>@page{size:A4 landscape;margin:6mm;}html,body{margin:0;padding:0;background:#fff;width:100%;height:100%;display:flex;align-items:center;justify-content:center;}img{max-width:100%;max-height:100vh;object-fit:contain;display:block;}</style></head><body><img src="${previewUrl}" onload="window.focus();window.print();"/></body></html>`);
+      doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>广职课表 - ${weekTitle}</title><style>@page{size:A4 landscape;margin:6mm;}html,body{margin:0;padding:0;background:#f7f9fb;width:100%;height:100%;display:flex;align-items:center;justify-content:center;}img{max-width:100%;max-height:100vh;object-fit:contain;display:block;}</style></head><body><img src="${previewUrl}" onload="window.focus();window.print();"/></body></html>`);
       doc.close();
       setTimeout(() => { try { iframe.remove(); } catch {} }, 15000);
       onNotify?.("ok", "已唤起系统打印对话框，可在打印机列表中选择「另存为 PDF」导出 A4 美化 PDF！");

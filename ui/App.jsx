@@ -314,7 +314,7 @@ function App() {
   const activePalette=THEME_PALETTES.find(p=>p.id===palette) || THEME_PALETTES[0];
   const activeLayoutPreset=LAYOUT_PRESETS.find(l=>l.id===layout.preset) || LAYOUT_PRESETS[0];
   const themeLabel=themeMode==="auto"?"自动":themeMode==="dark"?"深色":"浅色";
-  const themeSummary=`${activePalette.name} · ${activeLayoutPreset.name}`;
+  const themeSummary=`${activePalette.name}，${activeLayoutPreset.name}`;
 
   const getNote=l=>{
     if(!l) return "";

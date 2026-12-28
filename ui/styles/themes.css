@@ -157,12 +157,12 @@
 /* ---------- 6. 赛博霓虹青：HUD 坐标网格 + 四角取景框 + 扫描光 ---------- */
 :root[data-palette="cyber"] .canvas-pane {
   background-image:
-    radial-gradient(circle, rgba(0, 184, 212, 0.14) 1px, transparent 1px);
+    radial-gradient(circle, color-mix(in oklab, var(--color-rule) 55%, transparent) 1px, transparent 1px);
   background-size: 26px 26px;
 }
 :root[data-theme="dark"][data-palette="cyber"] .canvas-pane {
   background-image:
-    radial-gradient(circle, rgba(0, 229, 255, 0.16) 1px, transparent 1px);
+    radial-gradient(circle, color-mix(in oklab, var(--color-rule) 60%, transparent) 1px, transparent 1px);
 }
 .td-hud-bracket {
   position: absolute;
@@ -264,11 +264,11 @@
 :root[data-theme="dark"] .td-aurora-ribbon { opacity: 0.24; }
 .td-aurora-ribbon.r1 {
   left: 10%;
-  background: linear-gradient(90deg, #6D5EF8, #22D3EE);
+  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 55%, var(--color-paper)));
 }
 .td-aurora-ribbon.r2 {
   right: 6%;
-  background: linear-gradient(90deg, #22D3EE, #A855F7);
+  background: linear-gradient(90deg, color-mix(in oklab, var(--accent) 55%, var(--color-paper)), var(--accent));
   animation-delay: -7s;
 }
 @keyframes tdAuroraShift {
@@ -409,7 +409,7 @@
   font-size: 11px;
   font-weight: 700;
   line-height: 1.2;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
   writing-mode: vertical-rl;
   display: grid;
   place-items: center;
@@ -491,13 +491,13 @@
   right: 0;
   bottom: 0;
   height: 3px;
-  background: linear-gradient(90deg, #D946EF, #22D3EE, #D946EF);
+  background: var(--accent);
   opacity: 0.5;
 }
 :root[data-theme="dark"][data-palette="vapor"] .canvas-pane {
   background-image:
-    linear-gradient(to right, rgba(34, 211, 238, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(217, 70, 239, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, color-mix(in oklab, var(--color-rule) 35%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--color-rule) 35%, transparent) 1px, transparent 1px);
   background-size: 36px 36px;
 }
 

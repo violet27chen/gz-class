@@ -23,7 +23,7 @@ function rowKey(row) {
 function rowTitle(row) {
   const name = row.name.trim();
   if (name) return name;
-  return [row.yearLabel || row.xnm, row.termLabel || row.xqm].filter(Boolean).join(" · ") || "新学期";
+  return [row.yearLabel || row.xnm, row.termLabel || row.xqm].filter(Boolean).join(" ") || "新学期";
 }
 
 export function TermDialog({ model, api, close, onNotify }) {
@@ -126,7 +126,7 @@ export function TermDialog({ model, api, close, onNotify }) {
             ? "教务当前学期"
             : tc.activeSource === "nearest" ? "按最接近的学期" : "";
   const currentText = activeKey
-    ? `${tc.activeName || activeKey}${sourceText ? ` · ${sourceText}` : ""}`
+    ? `${tc.activeName || activeKey}${sourceText ? `，${sourceText}` : ""}`
     : "教务默认学期";
 
   return (

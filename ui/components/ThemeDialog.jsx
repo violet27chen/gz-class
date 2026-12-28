@@ -654,7 +654,7 @@ export function ThemeDialog({
             </div>
             <div className="icon-current-meta">
               <strong>{curIcon.mode==="custom" ? "自定义图片图标" : `${activePresetObj.name} · 预设图标`}</strong>
-              <span>{isAndroid ? "预设直切桌面图标 · 自定义可添加到桌面" : "实时同步窗口、任务栏与托盘图标"}</span>
+              <span>{isAndroid ? "预设直切桌面图标，自定义可添加到桌面" : "实时同步窗口、任务栏与托盘图标"}</span>
             </div>
           </div>
 

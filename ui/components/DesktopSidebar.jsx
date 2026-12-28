@@ -51,7 +51,7 @@ export function DesktopSidebar({
           >
             <span className="sbf-kicker">
               <i />
-              {liveLesson ? "正在上课" : (activeBreak ? `${activeBreak.kind === "lunch" ? "午休中" : "休息中"} · 下节课` : "即将开始")}
+              {liveLesson ? "正在上课" : (activeBreak ? `${activeBreak.kind === "lunch" ? "午休中" : "休息中"}，下节课` : "即将开始")}
             </span>
             <span className="sbf-head-right">
               {!liveLesson && nextInfo && <span className="sbf-count">{formatCountdown(nextInfo.minutesUntil)}</span>}
