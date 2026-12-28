@@ -514,7 +514,7 @@ function persistUpdateConfig() {
 }
 
 function buildUpdateState() {
-  const cur = app.getVersion ? app.getVersion() : "0.1.2";
+  const cur = app.getVersion ? app.getVersion() : "0.1.3";
   const ev = evaluateUpdateState(cur, updateConfig.cachedRemote, updateConfig.ignoredVersion);
   const plat = process.platform === "darwin" ? "macos" : (process.platform === "linux" ? "linux" : "windows");
   const installMode = plat === "windows" ? detectWindowsInstallMode(process.execPath, process.env) : plat;
@@ -1210,7 +1210,10 @@ async function sync(isAuto = false) {
       }
     }
     const prevSnap = saved;
-    if (next.TermKey) {
+    // Only learn dates from the term we actually requested. Seeding the portal's
+    // default term during a fallback would record its calendar under the wrong
+    // semester and lock auto-matching to an unpublished timetable.
+    if (next.TermKey && next.TermKey === requestedKey) {
       const beforeSeed = JSON.stringify(termConfig);
       termConfig = seedTermFromSnapshot(termConfig, next);
       if (JSON.stringify(termConfig) !== beforeSeed) persistTermConfig();

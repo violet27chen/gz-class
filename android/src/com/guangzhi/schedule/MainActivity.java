@@ -1531,7 +1531,8 @@ public final class MainActivity extends Activity {
             state.put("account", client.getSavedUsername());
             Object student = (snap != null && !snap.isNull("Student")) ? snap.optJSONObject("Student") : JSONObject.NULL;
             state.put("student", student == null ? JSONObject.NULL : student);
-            state.put("termConfig", TermConfig.publicTermState(termConfig, snap));
+            state.put("termConfig", TermConfig.publicTermState(termConfig, snap,
+                    snap == null ? "" : TermConfig.str(snap, "DefaultTermKey"), publishedTermKeys()));
             state.put("hasCredentials", client.hasCredentials());
             state.put("schoolAuthenticated", authenticated);
             state.put("supportsSchoolChanges", true);
@@ -1789,7 +1790,9 @@ public final class MainActivity extends Activity {
                 }
                 JSONObject prev = saved;
                 String nextTermKey = TermConfig.str(next, "TermKey");
-                if (!nextTermKey.isEmpty()) {
+                // Only learn dates from the term we actually requested; seeding the
+                // portal's fallback default would bind its calendar to the wrong term.
+                if (!nextTermKey.isEmpty() && nextTermKey.equals(requestedKey)) {
                     JSONObject seeded = TermConfig.seedTermFromSnapshot(termConfig, next);
                     if (!seeded.toString().equals(termConfig.toString())) {
                         termConfig = seeded;

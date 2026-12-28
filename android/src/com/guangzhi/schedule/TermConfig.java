@@ -179,8 +179,28 @@ final class TermConfig {
         return cleanTermConfig(new JSONObject());
     }
 
+    // Reject implausible dates seeded from the portal's default semester calendar
+    // into a different semester (e.g. an autumn Monday recorded as spring's start).
+    private static boolean plausibleTermDates(JSONObject term, JSONArray termOptions) {
+        String startDate = str(term, "startDate");
+        if (startDate.isEmpty() || termOptions == null) return true;
+        String xqm = str(term, "xqm");
+        int order = 0;
+        for (int i = 0; i < termOptions.length(); i++) {
+            JSONObject o = termOptions.optJSONObject(i);
+            if (o != null && xqm.equals(str(o, "value"))) { order = semesterOrder(o); break; }
+        }
+        if (order <= 0 || order > 2) return true;
+        int month = Integer.parseInt(startDate.substring(5, 7));
+        if (order == 2 && month >= 8) return false;
+        if (order == 1 && month >= 3 && month <= 7) return false;
+        return true;
+    }
+
     static JSONObject cleanTermConfig(JSONObject raw) {
         JSONObject src = raw == null ? new JSONObject() : raw;
+        JSONArray years = cleanOptionList(src.optJSONArray("years"));
+        JSONArray termOptions = cleanOptionList(src.optJSONArray("termOptions"));
         JSONArray list = new JSONArray();
         List<String> seen = new ArrayList<>();
         JSONArray srcList = src.optJSONArray("list");
@@ -191,6 +211,10 @@ final class TermConfig {
                 String key = str(term, "key");
                 if (seen.contains(key)) continue;
                 seen.add(key);
+                if (!plausibleTermDates(term, termOptions)) {
+                    put(term, "startDate", "");
+                    put(term, "endDate", "");
+                }
                 list.put(term);
             }
         }
@@ -201,8 +225,8 @@ final class TermConfig {
         put(cfg, "mode", mode);
         put(cfg, "manualKey", manualKey);
         put(cfg, "list", list);
-        put(cfg, "years", cleanOptionList(src.optJSONArray("years")));
-        put(cfg, "termOptions", cleanOptionList(src.optJSONArray("termOptions")));
+        put(cfg, "years", years);
+        put(cfg, "termOptions", termOptions);
         put(cfg, "learnedAt", str(src, "learnedAt"));
         return cfg;
     }
@@ -428,7 +452,8 @@ final class TermConfig {
                 return packResolved(portalTerm, "portal");
             }
             if (recent != null && !str(recent, "key").equals(guessedKey)) return packResolved(recent, "hold");
-            if (portalTerm != null && !str(portalTerm, "key").equals(guessedKey)) return packResolved(portalTerm, "portal");
+            // Never let the portal's default override today's inferred semester
+            // when the timetable for that default semester has not been published.
             return packResolved(guessed, "time");
         }
         if (dated.isEmpty()) return null;
@@ -528,8 +553,12 @@ final class TermConfig {
     }
 
     static JSONObject publicTermState(JSONObject config, JSONObject saved) {
+        return publicTermState(config, saved, "", null);
+    }
+
+    static JSONObject publicTermState(JSONObject config, JSONObject saved, String portalDefaultKey, JSONArray publishedKeys) {
         JSONObject cfg = cleanTermConfig(config);
-        JSONObject res = resolveTerm(cfg, beijingDate());
+        JSONObject res = resolveTerm(cfg, beijingDate(), portalDefaultKey, publishedKeys);
         JSONObject term = res == null ? null : res.optJSONObject("term");
         String key = term == null ? "" : str(term, "key");
         JSONObject active = key.isEmpty() ? null : findTerm(cfg, key);

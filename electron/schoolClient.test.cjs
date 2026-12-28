@@ -1536,6 +1536,32 @@ test("学期配置：日期规范化、手动/自动解析、选项学习与校�
   const autoDec = tc.resolveTerm({ mode: "auto", list: [], ...portalCfg }, "2026-12-23");
   assert.equal(autoDec.term.key, "2026|3");
   assert.equal(autoDec.source, "time");
+  // 教务默认已切到第二学期但课表未发布时，仍按当前日期显示第一学期
+  const autoDecWithPortal = tc.resolveTerm({ mode: "auto", list: [], ...portalCfg }, "2026-12-28", {
+    portalDefaultKey: "2026|12",
+    published: new Set()
+  });
+  assert.equal(autoDecWithPortal.term.key, "2026|3");
+  assert.equal(autoDecWithPortal.source, "time");
+  // 历史版本把教务默认学期校历误写成第二学期开始日期的旧配置，加载时自动清除错误日期
+  const pollutedCfg = tc.cleanTermConfig({
+    mode: "auto",
+    ...portalCfg,
+    list: [{ xnm: "2026", xqm: "12", name: "2026-2027 · 2", startDate: "2026-09-07", endDate: "2027-01-24" }]
+  });
+  assert.equal(pollutedCfg.list[0].startDate, "");
+  const pollutedResolved = tc.resolveTerm(pollutedCfg, "2026-12-28", {
+    portalDefaultKey: "2026|12",
+    published: new Set()
+  });
+  assert.equal(pollutedResolved.term.key, "2026|3");
+  // 正常的第二学期开始日期（2 月底）不受影响
+  const normalSpring = tc.cleanTermConfig({
+    mode: "auto",
+    ...portalCfg,
+    list: [{ xnm: "2026", xqm: "12", name: "2026-2027 · 2", startDate: "2027-02-22" }]
+  });
+  assert.equal(normalSpring.list[0].startDate, "2027-02-22");
 
   const learned = tc.mergeOptions(cfg, {
     years: [{ value: "2026", label: "2026–2027 学年" }, { value: "2027", label: "2027–2028 学年" }],

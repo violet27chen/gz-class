@@ -110,14 +110,34 @@ function cleanOptionList(input) {
   return out;
 }
 
+// Reject implausible dates that were seeded from the portal's default semester
+// calendar into a different semester (e.g. an autumn Monday recorded as the
+// start date of the upcoming spring term). Keep the term itself, drop its dates.
+function plausibleTermDates(term, termOptions) {
+  if (!term.startDate) return true;
+  const opt = termOptions.find(o => o.value === term.xqm);
+  const order = semesterOrder(opt);
+  if (!order || order > 2) return true;
+  const month = Number(term.startDate.slice(5, 7));
+  if (order === 2 && month >= 8) return false;
+  if (order === 1 && month >= 3 && month <= 7) return false;
+  return true;
+}
+
 function cleanTermConfig(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const years = cleanOptionList(src.years);
+  const termOptions = cleanOptionList(src.termOptions);
   const list = [];
   const seen = new Set();
   for (const item of Array.isArray(src.list) ? src.list : []) {
     const term = cleanTerm(item);
     if (!term || seen.has(term.key)) continue;
     seen.add(term.key);
+    if (!plausibleTermDates(term, termOptions)) {
+      term.startDate = "";
+      term.endDate = "";
+    }
     list.push(term);
   }
   const mode = src.mode === "manual" ? "manual" : "auto";
@@ -127,8 +147,8 @@ function cleanTermConfig(raw) {
     mode,
     manualKey,
     list,
-    years: cleanOptionList(src.years),
-    termOptions: cleanOptionList(src.termOptions),
+    years,
+    termOptions,
     learnedAt: String(src.learnedAt || "")
   };
 }
@@ -278,7 +298,9 @@ function resolveTerm(config, today = beijingDate(), context = {}) {
       return { term: portalTerm, source: "portal" };
     }
     if (recent && recent.key !== guessed.key) return { term: recent, source: "hold" };
-    if (portalTerm && portalTerm.key !== guessed.key) return { term: portalTerm, source: "portal" };
+    // Never override today's inferred semester with the portal's default just
+    // because it points elsewhere: the portal can already default to next term
+    // before that term's timetable is published.
     return { term: guessed, source: "time" };
   }
   if (!dated.length) return null;
